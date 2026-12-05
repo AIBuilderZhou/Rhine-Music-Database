@@ -38,6 +38,7 @@ class MusicPlayer : public QObject {
     void refreshQualityPreference();
     void setMode(const QString &value);
     void setAlternative(bool enabled);
+    void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
     QJsonObject clearPlayHistory();
     void registerStorageOperations(StorageCoordinator &storage);
@@ -64,6 +65,8 @@ class MusicPlayer : public QObject {
     QString quality;
     bool alternative = false;
     bool previewRequested = false;
+    bool pauseAfterCurrentTrack = false;
+    qint64 sleepStopSerial = 0;
     std::function<void()> onEnd;
 
   signals:

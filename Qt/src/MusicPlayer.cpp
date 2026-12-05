@@ -739,7 +739,7 @@ void MusicPlayer::prepareAppleTransition() {
         !state["playing"].toBool() || state["buffering"].toBool()) {
         return;
     }
-    if (previewRequested || trial) {
+    if (previewRequested || trial || pauseAfterCurrentTrack) {
         m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
         return;
     }
@@ -940,6 +940,14 @@ void MusicPlayer::tick(double time, bool force) {
     if (!current.isEmpty() && !loading && state.contains("ended") &&
         state["ended"].toInteger() != m_endSerial) {
         m_endSerial = state["ended"].toInteger();
+        if (pauseAfterCurrentTrack) {
+            pauseAfterCurrentTrack = false;
+            ++sleepStopSerial;
+            qInfo().noquote() << "曲目结束，按定时停止播放";
+            setPaused(true);
+            emit changed();
+            return;
+        }
         qInfo().noquote() << "曲目结束，推进下一首";
         if (onEnd) {
             onEnd();
@@ -1189,6 +1197,25 @@ void MusicPlayer::setAlternative(bool enabled) {
     emit changed();
 }
 
+void MusicPlayer::setPauseAfterCurrentTrack(bool enabled) {
+    if (remoteCommand("pauseAfterTrack", {{"enabled", enabled}})) {
+        return;
+    }
+    if (pauseAfterCurrentTrack == enabled) {
+        return;
+    }
+    pauseAfterCurrentTrack = enabled;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (enabled) {
+        invalidateAppleTransition();
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+    } else {
+        m_appleTransitionAttempted = false;
+    }
+#endif
+    emit changed();
+}
+
 void MusicPlayer::clearHistory() {
     if (remoteCommand("clearHistory")) {
         return;
@@ -1252,6 +1279,8 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"quality", quality},
             {"actualQuality", actualQuality},
             {"alternative", alternative},
+            {"pauseAfterCurrentTrack", pauseAfterCurrentTrack},
+            {"sleepStopSerial", sleepStopSerial},
             {"lyrics", lyrics.playbackSnapshot()}};
 }
 
@@ -1281,6 +1310,8 @@ void MusicPlayer::applyPlaybackSnapshot() {
     quality = snapshot["quality"].toString();
     actualQuality = snapshot["actualQuality"].toString();
     alternative = snapshot["alternative"].toBool();
+    pauseAfterCurrentTrack = snapshot["pauseAfterCurrentTrack"].toBool();
+    sleepStopSerial = snapshot["sleepStopSerial"].toInteger();
     lyrics.applyPlaybackSnapshot(snapshot["lyrics"].toObject());
     const auto cover = current["cover"].toString();
     if (m_remoteCover != cover) {

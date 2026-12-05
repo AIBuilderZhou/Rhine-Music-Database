@@ -1,14 +1,15 @@
 #include "SleepTimerController.h"
 #include <algorithm>
-#include <cmath>
 
 SleepTimerController::SleepTimerController(QObject *parent) : QObject(parent) {
     m_timer.setInterval(250);
     connect(&m_timer, &QTimer::timeout, this, &SleepTimerController::onTick);
 }
 
-void SleepTimerController::setPauseCallback(std::function<void()> pausePlayback) {
+void SleepTimerController::setCallbacks(std::function<void()> pausePlayback,
+                                        std::function<void(bool)> setPauseAfterTrack) {
     m_pausePlayback = std::move(pausePlayback);
+    m_setPauseAfterTrack = std::move(setPauseAfterTrack);
 }
 
 void SleepTimerController::setFinishCurrentTrack(bool enabled) {
@@ -16,6 +17,7 @@ void SleepTimerController::setFinishCurrentTrack(bool enabled) {
         return;
     }
     m_finishCurrentTrack = enabled;
+    syncTransitionGuard();
     emit changed();
 }
 
@@ -31,12 +33,6 @@ int SleepTimerController::remainingSeconds() const {
     if (m_mode == Mode::Countdown) {
         return m_remainingMs > 0 ? int((m_remainingMs + 999) / 1000) : 0;
     }
-    if (m_mode == Mode::AfterTrack) {
-        if (m_trackActive && m_trackRemainingMs >= 0.) {
-            return int(std::ceil(m_trackRemainingMs / 1000.));
-        }
-        return -1;
-    }
     return -1;
 }
 
@@ -50,14 +46,10 @@ QString SleepTimerController::formatCountdown(int totalSeconds) {
 }
 
 QString SleepTimerController::badgeText() const {
-    if (m_mode == Mode::Off) {
+    if (m_mode != Mode::Countdown) {
         return {};
     }
-    const int seconds = remainingSeconds();
-    if (seconds >= 0) {
-        return formatCountdown(seconds);
-    }
-    return QStringLiteral("曲终");
+    return formatCountdown(remainingSeconds());
 }
 
 void SleepTimerController::startMinutes(int minutes) {
@@ -66,47 +58,48 @@ void SleepTimerController::startMinutes(int minutes) {
     m_remainingMs = qint64(clamped) * 60 * 1000;
     m_lastNotifiedSecond = remainingSeconds();
     m_statusMessage.clear();
+    syncTransitionGuard();
     syncTimer();
     emit changed();
 }
 
 void SleepTimerController::cancel() {
     if (m_mode == Mode::Off) {
+        setPlayerPauseAfterTrack(false);
         return;
     }
     m_mode = Mode::Off;
     m_remainingMs = 0;
     m_lastNotifiedSecond = -1;
     m_statusMessage.clear();
+    setPlayerPauseAfterTrack(false);
     syncTimer();
     emit changed();
 }
 
 void SleepTimerController::observePlayback(bool hasTrack, bool playing, qint64 endSerial,
-                                           double remainingTrackMs) {
+                                           qint64 sleepStopSerial, double remainingTrackMs) {
+    m_trackActive = hasTrack;
+    m_trackPlaying = playing;
+    m_trackRemainingMs = hasTrack && remainingTrackMs >= 0. ? remainingTrackMs : -1.;
     if (m_mode == Mode::AfterTrack) {
-        if (endSerial != m_anchorEndSerial) {
+        if (sleepStopSerial != m_anchorSleepStopSerial) {
+            m_anchorSleepStopSerial = sleepStopSerial;
             m_anchorEndSerial = endSerial;
-            m_trackActive = hasTrack;
-            m_trackPlaying = playing;
-            m_trackRemainingMs = hasTrack && remainingTrackMs >= 0. ? remainingTrackMs : -1.;
-            triggerStop();
+            // 播放服务侧已完成曲终暂停，界面侧同步归位即可。
+            triggerStop(false);
             return;
         }
-        m_trackActive = hasTrack;
-        m_trackPlaying = playing;
-        m_trackRemainingMs = hasTrack && remainingTrackMs >= 0. ? remainingTrackMs : -1.;
-        const int currentSecond = remainingSeconds();
-        if (currentSecond != m_lastNotifiedSecond) {
-            m_lastNotifiedSecond = currentSecond;
-            emit changed();
+        if (endSerial != m_anchorEndSerial) {
+            m_anchorEndSerial = endSerial;
+            triggerStop(true);
+            return;
         }
         return;
     }
-    m_trackActive = hasTrack;
-    m_trackPlaying = playing;
     m_anchorEndSerial = endSerial;
-    m_trackRemainingMs = hasTrack && remainingTrackMs >= 0. ? remainingTrackMs : -1.;
+    m_anchorSleepStopSerial = sleepStopSerial;
+    syncTransitionGuard();
 }
 
 void SleepTimerController::onTick() {
@@ -126,15 +119,17 @@ void SleepTimerController::advanceMs(qint64 elapsedMs) {
     if (m_remainingMs == 0) {
         if (m_finishCurrentTrack && m_trackActive && m_trackPlaying) {
             m_mode = Mode::AfterTrack;
-            m_lastNotifiedSecond = remainingSeconds();
-            m_statusMessage = QStringLiteral("定时已到，当前歌曲播完后停止");
+            m_lastNotifiedSecond = -1;
+            m_statusMessage = QStringLiteral("定时已到，等待当前歌曲播完后停止");
+            setPlayerPauseAfterTrack(true);
             syncTimer();
             emit changed();
             return;
         }
-        triggerStop();
+        triggerStop(true);
         return;
     }
+    syncTransitionGuard();
     const int currentSecond = remainingSeconds();
     if (currentSecond != m_lastNotifiedSecond) {
         m_lastNotifiedSecond = currentSecond;
@@ -142,8 +137,9 @@ void SleepTimerController::advanceMs(qint64 elapsedMs) {
     }
 }
 
-void SleepTimerController::triggerStop() {
-    if (m_pausePlayback) {
+void SleepTimerController::triggerStop(bool invokePause) {
+    setPlayerPauseAfterTrack(false);
+    if (invokePause && m_pausePlayback) {
         m_pausePlayback();
     }
     m_mode = Mode::Off;
@@ -152,6 +148,28 @@ void SleepTimerController::triggerStop() {
     m_statusMessage = QStringLiteral("定时已到，播放已暂停");
     syncTimer();
     emit changed();
+}
+
+void SleepTimerController::setPlayerPauseAfterTrack(bool enabled) {
+    if (m_playerPauseArmed == enabled) {
+        return;
+    }
+    m_playerPauseArmed = enabled;
+    if (m_setPauseAfterTrack) {
+        m_setPauseAfterTrack(enabled);
+    }
+}
+
+void SleepTimerController::syncTransitionGuard() {
+    if (m_mode == Mode::AfterTrack) {
+        setPlayerPauseAfterTrack(true);
+        return;
+    }
+    // 倒计时进入最后 15 秒且确定会在当前曲目播完前归零时，提前抑制自动过渡，避免曲尾抢跑混音切歌。
+    const bool guard = m_mode == Mode::Countdown && m_finishCurrentTrack && m_trackActive && m_trackPlaying &&
+                       m_remainingMs > 0 && m_remainingMs <= TransitionGuardMs &&
+                       m_trackRemainingMs > double(m_remainingMs);
+    setPlayerPauseAfterTrack(guard);
 }
 
 void SleepTimerController::syncTimer() {

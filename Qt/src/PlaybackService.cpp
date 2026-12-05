@@ -634,6 +634,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
         m_player.setMode(arguments["value"].toString());
     } else if (method == "alternative") {
         m_player.setAlternative(arguments["enabled"].toBool());
+    } else if (method == "pauseAfterTrack") {
+        m_player.setPauseAfterCurrentTrack(arguments["enabled"].toBool());
     } else if (method == "clearHistory") {
         m_player.clearHistory();
     } else {

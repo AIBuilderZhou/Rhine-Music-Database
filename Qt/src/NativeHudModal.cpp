@@ -4,6 +4,7 @@
 #include "NativeHud.h"
 #include "PlatformFeatures.h"
 #include "ProviderRegistry.h"
+#include "ResponsiveHudCanvas.h"
 #include <algorithm>
 
 namespace {
@@ -170,10 +171,13 @@ void NativeHud::paintModal(double width, bool glass) {
         const double presetW = (innerWidth - presetGap * 3) / 4.;
         for (int i = 0; i < 4; ++i) {
             const bool selected = displayMinutes == presets[i];
-            const auto label = (selected ? QStringLiteral("✓ ") : QString()) +
-                               QString::number(presets[i]) + QStringLiteral("分");
-            button(label, x + i * (presetW + presetGap), y + 90, presetW, 38,
+            const double px = x + i * (presetW + presetGap);
+            const auto label = QString::number(presets[i]) + QStringLiteral("分");
+            button(label, px, y + 90, presetW, 38,
                    "player:sleep-preset:" + QString::number(presets[i]), 13);
+            if (selected) {
+                fill(px, y + 125.5, presetW, 2.5, amber);
+            }
         }
         // 自定义分钟数（按钮步进 + 键盘直接数字输入）
         text("自定义时长（可直接键入数字，点击确定开始）", x, y + 142, 12, "regular", 0, muted);
@@ -189,11 +193,27 @@ void NativeHud::paintModal(double width, bool glass) {
              "demibold");
         button("+1", valueX + valueW + 6, stepY, 42, 38, "player:sleep-custom:+1", 13);
         button("+5", valueX + valueW + 54, stepY, 46, 38, "player:sleep-custom:+5", 13);
-        // 复选开关：到点时若正在播放则播完当前歌曲再停止
-        const auto finishTrackLabel =
-            (m_sleepDraftAfterTrack ? QStringLiteral("☑ ") : QStringLiteral("☐ ")) +
-            QStringLiteral("定时结束后播完当前歌曲再停止");
-        button(finishTrackLabel, x, y + 220, innerWidth, 40, "player:sleep-after-track", 13);
+        // 原生折角 Checkbox（与拖动选择歌单界面 cornerChoice 样式一致，不使用文字/系统 Checkbox）
+        const double checkY = y + 220;
+        constexpr double checkH = 42.;
+        const auto borderColor = ink();
+        const QString borderPath = QStringLiteral("M %1 %2 L %3 %2 L %3 %4 L %1 %4 Z")
+                                       .arg(x)
+                                       .arg(checkY)
+                                       .arg(x + innerWidth)
+                                       .arg(checkY + checkH);
+        op({"path", borderPath, 1.4, borderColor});
+        const QString checkText = QStringLiteral("定时结束后播完当前歌曲再停止");
+        const auto checkBounds = m_glyphs->bounds(checkText, 13, "demibold");
+        text(checkText, x + 14. - checkBounds["x"].toDouble(),
+             checkY + (checkH - checkBounds["height"].toDouble()) / 2. - checkBounds["y"].toDouble(), 13,
+             "demibold");
+        if (m_sleepDraftAfterTrack) {
+            ResponsiveHudCanvas::checkedCorner(commands, x + innerWidth, checkY, borderColor,
+                                               dark ? QJsonArray{.09, .1, .1, 1} : QJsonArray{1, 1, 1, 1});
+        }
+        hit(x, checkY, innerWidth, checkH, "player:sleep-after-track",
+            checkText + (m_sleepDraftAfterTrack ? QStringLiteral("，已选中") : QStringLiteral("，未选中")));
         // 底部左右对半按钮：左侧取消（关闭弹窗），右侧确定（开始计时并关闭弹窗）。
         const double confirmY = y + 276;
         const double halfW = (innerWidth - 12.) / 2.;

@@ -48,7 +48,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         m_lyricsWidth = 0;
         m_host->invalidate();
     });
-    m_sleepTimer.setPauseCallback([this] { m_music->player.setPaused(true); });
+    m_sleepTimer.setCallbacks(
+        [this] { m_music->player.setPaused(true); },
+        [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });
     connect(&m_sleepTimer, &SleepTimerController::changed, this, [this] { m_host->invalidate(); });
     const auto observeSleepTrack = [this] {
         const auto &player = m_music->player;
@@ -57,16 +59,10 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         const double duration = player.state["duration"].toDouble();
         const double position = player.state["position"].toDouble();
         const double remaining = hasTrack && duration > 0. ? std::max(0., duration - position) : -1.;
-        m_sleepTimer.observePlayback(hasTrack, playing, player.state["ended"].toInteger(), remaining);
+        m_sleepTimer.observePlayback(hasTrack, playing, player.state["ended"].toInteger(),
+                                     player.sleepStopSerial, remaining);
     };
     connect(&music->player, &MusicPlayer::changed, this, observeSleepTrack);
-    music->player.onEnd = [this, observeSleepTrack] {
-        if (m_sleepTimer.mode() == SleepTimerController::Mode::AfterTrack) {
-            observeSleepTrack();
-            return;
-        }
-        m_music->player.next(1, true);
-    };
     if constexpr (PlatformFeatures::InterfaceSounds) {
         if (!host->offline) {
             m_uiSounds = new UiSoundFeedback(host, &music->player, this);
@@ -855,7 +851,8 @@ void NativeHud::playerAction(const QStringList &parts) {
         const double position = player.state["position"].toDouble();
         const double remaining = hasTrack && duration > 0. ? std::max(0., duration - position) : -1.;
         m_sleepTimer.setFinishCurrentTrack(m_sleepDraftAfterTrack);
-        m_sleepTimer.observePlayback(hasTrack, playing, player.state["ended"].toInteger(), remaining);
+        m_sleepTimer.observePlayback(hasTrack, playing, player.state["ended"].toInteger(),
+                                     player.sleepStopSerial, remaining);
         m_sleepTimer.startMinutes(m_sleepCustomMinutes);
         closeModal();
     } else if (name == "sleep-cancel") {
@@ -2302,7 +2299,8 @@ bool NativeHud::animating(double time) const {
     // 播放键变形期间保持出帧，否则引擎休眠会让图标停在半变形状态。
     const bool playMorphing = m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration;
     const bool revealingId = m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
-    if (revealingId || marqueeActive() || !motion.finished() || !m_playerModeMotion.finished() ||
+    if (revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
+        !m_playerModeMotion.finished() ||
         !m_lyricsControlsMotion.finished() || lyrics || adaptiveColors || trackList || playMorphing ||
         (m_glassPlayerActive && !m_glassSeekMotion.finished()) ||
         closing || time - m_resultStart < 0.5) {

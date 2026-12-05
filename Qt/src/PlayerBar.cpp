@@ -269,7 +269,9 @@ void playbackMode(Painter &paint, const State &state, double x, double y) {
 }
 
 void sleepTimer(Painter &paint, const State &state, double x, double y) {
-    const bool active = state.sleepTimerActive && !state.sleepTimerLabel.isEmpty();
+    const bool waitingTrack = state.sleepTimerWaitingTrack;
+    const bool countdown = state.sleepTimerActive && !waitingTrack && !state.sleepTimerLabel.isEmpty();
+    const bool active = waitingTrack || countdown;
     const auto &handColor = active ? paint.amber : paint.ink;
     paint.drawing.commands.append(QJsonArray{"save"});
     paint.drawing.commands.append(QJsonArray{"translate", x, active ? y - 9. : y});
@@ -282,11 +284,34 @@ void sleepTimer(Painter &paint, const State &state, double x, double y) {
                paint.ink);
     paint.path("M 0 1 L 0 -5 M 0 1 L 4 3", handColor);
     paint.drawing.commands.append(QJsonArray{"restore"});
-    if (active) {
+    if (waitingTrack) {
+        // 定时已到、等待当前歌曲播完：使用卫戍协议风格的三点错峰跳动省略号，避免与歌曲剩余时间混淆。
+        constexpr double dotSize = 3.6;
+        constexpr double spacing = 7.5;
+        constexpr double cycle = 1.05;
+        constexpr double stagger = 0.18;
+        constexpr double pulseWindow = 0.44;
+        const double baseY = y + 14.5;
+        for (int i = 0; i < 3; ++i) {
+            double bounce = 0.;
+            if (state.sleepTimerAnimTime >= 0.) {
+                const double phase = std::fmod(state.sleepTimerAnimTime - i * stagger + cycle * 4., cycle);
+                if (phase < pulseWindow) {
+                    bounce = std::sin(3.14159265358979323846 * (phase / pulseWindow));
+                }
+            }
+            const auto &color = bounce > 0.35 || state.sleepTimerAnimTime < 0. ? paint.amber : paint.ink;
+            const double dotX = x + (i - 1) * spacing - dotSize / 2.;
+            const double dotY = baseY - bounce * 3.8 - dotSize / 2.;
+            paint.fill({dotX, dotY, dotSize, dotSize}, color);
+        }
+    } else if (countdown) {
         paint.centeredLabel(state.sleepTimerLabel, {x, y + 14.}, 10.5, "demibold", paint.ink);
     }
-    const QString tooltip = active ? QStringLiteral("定时停止播放（") + state.sleepTimerLabel + QStringLiteral("）")
-                                   : QStringLiteral("定时停止播放");
+    const QString tooltip =
+        waitingTrack ? QStringLiteral("定时已到，等待当前歌曲播完后停止")
+                     : (countdown ? QStringLiteral("定时停止播放（") + state.sleepTimerLabel + QStringLiteral("）")
+                                  : QStringLiteral("定时停止播放"));
     paint.hit({x - 26, y - 26, 52, 52}, "player:sleep-timer", tooltip);
 }
 
