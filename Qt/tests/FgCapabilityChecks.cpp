@@ -6,6 +6,7 @@
 #include "fg/FgConfig.h"
 #include "fg/FgFrameTap.h"
 #include "fg/FgStats.h"
+#include "fg/AcquireBackoff.h"
 
 #include <QByteArray>
 #include <QPointF>
@@ -308,11 +309,60 @@ bool statsChannel()
     return ok;
 }
 
+/// acquire 超时退避：窗口被盖住时不能全速空转，恢复可见时必须以最快速度回到全速。
+/// 这条链路只有在「窗口被别人盖住」时才走，而那个场景没法按需重现，所以必须钉在用例里。
+bool acquireBackoffPolicy()
+{
+    bool ok = true;
+    RhineFg::AcquireBackoff backoff;
+    ok &= check(backoff.retryDelayMs() == 0 && !backoff.occluded(), "初始状态必须立即重试且不判遮挡");
+
+    // 前几次超时仍立即重试：前台窗口偶尔超时是正常的，退避会拖慢出帧。
+    for (int i = 1; i <= RhineFg::AcquireBackoff::retryImmediateTimes; ++i) {
+        backoff.noteTimeout();
+        ok &= check(backoff.consecutive() == i && backoff.retryDelayMs() == 0,
+                    "前几次连续超时必须仍然立即重试");
+        ok &= check(!backoff.occluded(), "刚超时几次不能判成遮挡");
+    }
+
+    // 超过立即重试次数后改用定时重试，但仍不算遮挡。
+    backoff.noteTimeout();
+    ok &= check(backoff.retryDelayMs() == RhineFg::AcquireBackoff::backoffMs, "连续超时要退到定时重试");
+    ok &= check(!backoff.occluded(), "退避不等于遮挡");
+
+    // 阈值边界：到这里为止仍是轻退避、仍不冻结场景层。
+    while (backoff.consecutive() < RhineFg::AcquireBackoff::deepBackoffAfter) {
+        backoff.noteTimeout();
+    }
+    ok &= check(backoff.retryDelayMs() == RhineFg::AcquireBackoff::backoffMs, "阈值前仍是轻退避");
+    ok &= check(!backoff.occluded(), "阈值边界不该提前判遮挡");
+
+    // 越过阈值：判遮挡（冻结场景层）并降到低频重试。
+    backoff.noteTimeout();
+    ok &= check(backoff.occluded(), "超过阈值必须判遮挡");
+    ok &= check(backoff.retryDelayMs() == RhineFg::AcquireBackoff::deepBackoffMs, "遮挡时降到深层退避");
+
+    // 一帧成功上屏就回到全速，不能还留在退避状态里。
+    backoff.notePresented();
+    ok &= check(backoff.consecutive() == 0 && !backoff.occluded() && backoff.retryDelayMs() == 0,
+                "成功呈现后必须立刻回到全速重试");
+
+    // 窗口事件同理：恢复可见时不该再等一个退避周期，否则切回来第一下就是卡顿。
+    for (int i = 0; i < RhineFg::AcquireBackoff::deepBackoffAfter + 5; ++i) {
+        backoff.noteTimeout();
+    }
+    ok &= check(backoff.occluded(), "连续超时要能再次进入遮挡判定");
+    backoff.noteWindowVisible();
+    ok &= check(backoff.consecutive() == 0 && backoff.retryDelayMs() == 0, "窗口可见必须清零退避");
+    return ok;
+}
+
 } // namespace
 
 int main()
 {
     bool ok = true;
+    ok &= acquireBackoffPolicy();
     ok &= parsesBooleans();
 #ifdef Q_OS_DARWIN
     ok &= metalPresentationConfiguration();

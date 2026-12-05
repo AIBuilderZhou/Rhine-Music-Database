@@ -4,6 +4,7 @@
 #include "../DeferredWindowTransition.h"
 #include "../fg/FgStats.h"
 #include "../fg/FgFrameTap.h"
+#include "../fg/AcquireBackoff.h"
 #include "PresentationBackend.h"
 #include "PresentationStartupProbe.h"
 #include "FrameGenerator.h"
@@ -259,6 +260,9 @@ class PresentationShell : public QObject {
     /// 排障计数：acquire 超时 / OutOfDate 的次数（空转时靠它们判断卡在哪条提前返回）。
     quint64 m_acquireTimeoutCount = 0;
     quint64 m_outOfDateCount = 0;
+    /// 连续 acquire 超时次数（成功呈现或窗口事件清零）。窗口被别的窗口盖住时合成器
+    /// 不取图，acquire 会一直超时；用它决定要不要从"立即重试"退到定时重试。
+    RhineFg::AcquireBackoff m_acquireBackoff;
     /// 连续强制重建的次数（有一帧成功上屏就清零）。用来区分"重建能救活"和
     /// "这台设备就是不能呈现"：后者重建多少次都没用，要尽快判定失败让上层回退。
     int m_recreateStreak = 0;
