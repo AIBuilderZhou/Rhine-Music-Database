@@ -340,8 +340,10 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     QJsonArray pickRects;
     for (qsizetype index = 0; index < m_drawnCells.size(); ++index) {
         const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
+        // 投影**拾取带**那一层（y≈3.25、z≈0.1），不是卡片中心 y=2.1：
+        // 两层不一致时，这张栅格图证明不了拾取对应关系。
         const auto at = [&](double lx) {
-            const auto value = projection.point({lx, 2.1, 0});
+            const auto value = projection.point({lx, 3.25, 0.1});
             return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
         };
         const auto centre = at(0.);
@@ -349,6 +351,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         const auto right = at(2.6);
         pickRects.append(QJsonObject{{"lane", m_drawnCells.at(index).lane},
                                      {"row", m_drawnCells.at(index).row},
+                                     {"track", archiveTrackIndex(m_drawnCells.at(index))},
                                      {"x", centre.x()},
                                      {"y", centre.y()},
                                      {"halfWidth", std::abs(right.x() - left.x()) / 2}});
