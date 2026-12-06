@@ -896,11 +896,18 @@ void NativeHud::desktopSettingsPanel(bool glass) {
                 break;
             }
         }
-        if (!focusRect.isEmpty()) {
+        if (!focusRect.isEmpty() && (!settingsFocusControl || viewport.intersects(focusRect))) {
+            if (settingsFocusControl) {
+                save();
+                clip(viewport.left(), viewport.top(), viewport.width(), viewport.height());
+            }
             fill(focusRect.left(), focusRect.top(), focusRect.width(), 2., accent);
             fill(focusRect.left(), focusRect.bottom() - 2., focusRect.width(), 2., accent);
             fill(focusRect.left(), focusRect.top(), 2., focusRect.height(), accent);
             fill(focusRect.right() - 2., focusRect.top(), 2., focusRect.height(), accent);
+            if (settingsFocusControl) {
+                restore();
+            }
         }
     }
 }
