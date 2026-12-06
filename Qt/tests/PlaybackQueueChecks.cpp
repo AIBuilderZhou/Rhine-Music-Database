@@ -1,4 +1,5 @@
 #include "PlaybackQueue.h"
+#include "MusicPlayer.h"
 #include "AppStorage.h"
 #include "MusicApi.h"
 #include <QElapsedTimer>
@@ -135,6 +136,24 @@ int main(int argc, char **argv) {
         return 1;
     }
     Host host(directory.path(), true);
+    {
+        MusicApi localApi(&host);
+        localApi.provider = "local";
+        MusicPlayer player(&host, &localApi);
+        auto first = song("repeat-first");
+        first["provider"] = "local";
+        auto second = song("repeat-second");
+        second["provider"] = "local";
+        player.setMode("one");
+        player.play(first, QJsonArray{first, second});
+        player.next(1, false);
+        check(player.current == second && player.mode == "one",
+              "manual next advances while keeping single-track repeat");
+        player.next(1, true);
+        check(player.current == second, "natural completion still repeats the selected track");
+        player.next(1, false);
+        check(player.current == first, "manual next wraps from the end of a single-track repeat queue");
+    }
     MusicApi api(&host);
     api.provider = "alpha";
     PlaybackQueue hydrated(&api);
