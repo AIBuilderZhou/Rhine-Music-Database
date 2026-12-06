@@ -597,8 +597,8 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 116,
              .titleEn = "TASKBAR TITLE",
              .titleZh = "任务栏标题",
-             .defaultValue = "app",
-             .choices = {{"app", QStringLiteral("软件名称")}, {"track", QStringLiteral("歌名 - 歌手")}}});
+             .defaultValue = "track",
+             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")}, {"app", QStringLiteral("软件名称")}}});
 #endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",

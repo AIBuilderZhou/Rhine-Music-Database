@@ -1,4 +1,5 @@
 #include "WindowsTaskbar.h"
+#include "AppIdentity.h"
 #include "Engine.h"
 #include "MusicData.h"
 #include <QCoreApplication>
@@ -124,10 +125,10 @@ HICON createButtonIcon(int kind) {
 }
 
 WindowsTaskbar::WindowsTaskbar(Engine *engine, QWindow *window) : m_engine(engine) {
-    m_showTrackTitle = engine->host.preference(QStringLiteral("taskbar-title")) == "track";
+    m_showTrackTitle = engine->host.preference(QStringLiteral("taskbar-title")) != "app";
     connect(&engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == QLatin1String("taskbar-title")) {
-            m_showTrackTitle = value == "track";
+            m_showTrackTitle = value != "app";
             updateTitle();
         }
     });
@@ -273,11 +274,14 @@ void WindowsTaskbar::updateTitle() {
     if (m_showTrackTitle && track["kind"] == "song") {
         title = track["title"].toString().simplified();
         const auto artist = track["artist"].toString().simplified();
-        if (!title.isEmpty() && !artist.isEmpty()) {
-            title += QStringLiteral(" - ") + artist;
+        if (!title.isEmpty()) {
+            if (!artist.isEmpty()) {
+                title += QStringLiteral(" - ") + artist;
+            }
+            title += QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
         }
     }
-    // Explorer 读取原生窗口标题。直接设置 caption，避免 Qt 在歌名后追加应用名称。
+    // Explorer 读取原生窗口标题，直接设置 caption 以统一分隔符和软件名称。
     updateWindowCaption(m_handle, title, m_windowCaption);
     updateWindowCaption(m_previewHandle, title, m_previewCaption);
 }
