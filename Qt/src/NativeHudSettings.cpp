@@ -853,9 +853,16 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         // 看起来像强调圈整体偏移。这里记录整块控件，焦点圈统一贴住滑块外框。
         for (const auto &section : layout.sections) {
             for (const auto &row : section.rows) {
-                const auto kind = row.row->descriptor->kind;
-                if ((kind == SettingsSchema::SettingKind::Stepper ||
-                     kind == SettingsSchema::SettingKind::Slider) &&
+                const auto &descriptor = *row.row->descriptor;
+                const auto kind = descriptor.kind;
+                if (kind != SettingsSchema::SettingKind::Stepper &&
+                    kind != SettingsSchema::SettingKind::Slider) {
+                    continue;
+                }
+                // 滑块的焦点可能落在轨道上的任意一档、减号或加号；它们共用
+                // actionPrefix，只要前缀匹配就把强调圈画在整块控件上。
+                const auto prefix = descriptor.binding.actionPrefix;
+                if ((!prefix.isEmpty() && m_settingsFocus.startsWith(prefix)) ||
                     settingFocusAction(*row.row) == m_settingsFocus) {
                     settingsFocusControl = row.control;
                     break;
