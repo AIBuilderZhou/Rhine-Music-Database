@@ -766,6 +766,36 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
         }
     }
 
+    // 会话恢复后 m_archivePlaybackFolder 还没建立，但队列记得自己的来源歌单。
+    // 一首曲目同时属于多个歌单时，「第一个含它的列」会把播放来源认成别的歌单，
+    // 重启后第一下切歌就看见场景在两张唱片之间飞；来源明确时必须以来源为准。
+    const auto sourceKey = player.queue.collectionKey();
+    if (!sourceKey.isEmpty()) {
+        QString sourceColumn;
+        std::shared_ptr<MusicDirectory> sourceFolder;
+        if (const auto direct = m_archiveEntries.constFind(sourceKey); direct != m_archiveEntries.cend()) {
+            sourceColumn = sourceKey;
+            sourceFolder = direct->folder;
+        } else {
+            // 队列存的是 archiveItemKey 口径，列 key 是另一个名字（如 archive:discover）。
+            for (auto i = m_archiveEntries.cbegin(); i != m_archiveEntries.cend(); ++i) {
+                if (i->folder && archiveItemKey(i->folder->item) == sourceKey) {
+                    sourceColumn = i.key();
+                    sourceFolder = i->folder;
+                    break;
+                }
+            }
+        }
+        if (sourceFolder) {
+            const int index = findTrack(sourceFolder->orderedSongs());
+            if (index >= 0) {
+                m_archivePlaybackFolder = sourceFolder;
+                m_archivePlaybackKey = sourceColumn;
+                return select(sourceColumn, index);
+            }
+        }
+    }
+
     auto order = archiveColumnOrder();
     order.removeAll(PlaybackQueueKey);
     if (order.removeAll(m_archiveKey)) {

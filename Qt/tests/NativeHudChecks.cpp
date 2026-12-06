@@ -6894,6 +6894,35 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     return app.hud.compactLayout() && app.hud.state()["settingsScrollRect"].isObject();
 }
 
+/// 一首歌同时属于多个歌单时，会话恢复后必须把播放来源接回原歌单。
+/// 否则资料库只剩「第一个含它的列」这条兜底，重启后第一下切歌就会在两张唱片之间飞。
+bool checkArchivePlaybackSourceAfterRestore(Host &host, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.setDesktopArchiveEnabled(true);
+    auto shared = song(120);
+    auto other = song(121);
+    shared["provider"] = music.provider;
+    other["provider"] = music.provider;
+    // 两个列都含这首歌：发现列才是真正的播放来源，搜索列排在列顺序最前、
+    // 是「第一个含它的列」这条兜底最容易误选的那一个。
+    if (!music.openArchiveSnapshot("发现结果", QJsonArray{shared, other}, shared, false, true) ||
+        !music.openArchiveSnapshot("搜索结果", QJsonArray{shared}, shared, false)) {
+        qCritical() << "Unable to open the snapshot columns for the restore check";
+        return false;
+    }
+    // 重启后的状态：队列带着来源歌单身份，资料库还没建立来源文件夹。
+    music.player.current = shared;
+    music.player.state["playing"] = true;
+    music.player.queue.syncSnapshot(QJsonArray{shared, other}, 0,
+                                    music.provider + QStringLiteral(":playlist:archive:discover"));
+    music.restoreArchivePlaybackSelection();
+    if (music.archivePlaybackKey() != QStringLiteral("archive:discover")) {
+        qCritical() << "Restored playback source column" << music.archivePlaybackKey() << "expected archive:discover";
+        return false;
+    }
+    return music.current["id"] == shared["id"];
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -7041,6 +7070,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
+    ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(host, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
