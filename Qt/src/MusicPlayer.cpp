@@ -17,13 +17,13 @@
 #include <cmath>
 
 namespace {
-#ifdef Q_OS_WIN
+// 重连上限与退避/风控预算：跨平台（之前整块被 #ifdef Q_OS_WIN 包着，
+// 非 Windows 平台既没有上限也没有重连，一次网络抖动就永久停播）。
 constexpr int MaxPlaybackRecoveryAttempts = 6;
 constexpr int MaxRecoveryDelayMs = 4000;
 // 风控预算：60 秒窗口内最多 8 次重连（连续失败一整张歌单也只会花掉这个上限）。
 constexpr qint64 RecoveryWindowMs = 60000;
 constexpr int MaxRecoveryPerWindow = 8;
-#endif
 
 /** 试听信息判断 */
 bool isTrialPlayback(const QJsonObject &audio) {
