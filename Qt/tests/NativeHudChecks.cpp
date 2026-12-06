@@ -1884,6 +1884,41 @@ bool checkArchivePickRectLattice(const QString &root) {
         qCritical() << "Archive pick lattice had too few adjacent rows" << checked;
         return false;
     }
+    // 缝隙兜底：两张相邻卡片中心之间的中点必须仍能点中某张卡（不能返回空），
+    // 否则用户点在唱片之间的缝上会完全没反应（#103）。
+    {
+        QHash<int, QMap<int, QJsonObject>> gapLanes;
+        for (const auto &entry : rects) {
+            const auto rect = entry.toObject();
+            gapLanes[rect.value("lane").toInt()][rect.value("row").toInt()] = rect;
+        }
+        int gapChecked = 0;
+        for (auto lane = gapLanes.cbegin(); lane != gapLanes.cend(); ++lane) {
+            const auto rows = lane.value();
+            QVector<QJsonObject> ordered;
+            for (auto row = rows.cbegin(); row != rows.cend(); ++row) {
+                ordered.append(row.value());
+            }
+            for (int index = 1; index < ordered.size(); ++index) {
+                const double x = ordered.at(index).value("x").toDouble();
+                const double upper = ordered.at(index - 1).value("y").toDouble();
+                const double lower = ordered.at(index).value("y").toDouble();
+                const double mid = (upper + lower) / 2;
+                if (x < 0. || x > 1920. || mid < 0. || mid > 1080.) {
+                    continue;
+                }
+                if (!scene.archivePick(x, mid)) {
+                    qCritical() << "Archive gap: no card under the seam" << lane.key() << mid;
+                    return false;
+                }
+                ++gapChecked;
+            }
+        }
+        if (gapChecked < 2) {
+            qCritical() << "Archive gap: too few seams probed" << gapChecked;
+            return false;
+        }
+    }
     // 拾取成本自测：拿一张真实卡片的屏幕中心反复点，给出单次耗时（#103 性能要求）。
     QJsonObject first;
     for (const auto &entry : rects) {

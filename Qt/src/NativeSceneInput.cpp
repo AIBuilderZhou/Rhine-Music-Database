@@ -102,8 +102,37 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
     for (const auto &actor : m_returning) {
         card(Matrix::compose(actor.position, actor.rotation), actor.cell, true);
     }
-    // 可见带宽 0.9 > 行距 0.62，射线必然落在某张卡上（前面的卡在物理上挡住后面的），
-    // 不再按屏幕位置兜底——兜底会把相邻列算进来，反而串列。
+    if (result) {
+        return result;
+    }
+    // 射线完全没命中：点落在两张唱片之间的缝上（那里没有任何网格）。按屏幕位置补到
+    // **同一列里最近的一张**，否则这些位置点了没反应，用户就以为"点不动"或"点到隔壁"。
+    // 排序只在这里生效，绝不和上面的深度命中抢结果——玻璃主题的盒脊必须继续走精确命中
+    // 那条路（frozen contract：glass archive picking）。
+    double nearestScreen = 1e100;
+    for (int index = 0; index < m_drawnCells.size(); ++index) {
+        const Cell cell = m_drawnCells.at(index);
+        if (archiveLayout() && m_mode == "archive" && archiveTrackIndex(cell) < 0) {
+            continue;
+        }
+        const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
+        const auto at = [&](double lx, double ly) {
+            const auto value = projection.point({lx, ly, 0.19});
+            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
+        };
+        // 标签中心：用户视觉对齐的那一点（Printed_Label y 2.835..3.245 的中心）。
+        const auto centre = at(0., 3.04);
+        const auto left = at(-2.5, 3.04);
+        const auto right = at(2.5, 3.04);
+        if (std::abs(x - centre.x()) > std::abs(right.x() - left.x()) / 2) {
+            continue;
+        }
+        const double distance = std::hypot(x - centre.x(), y - centre.y());
+        if (distance < nearestScreen) {
+            nearestScreen = distance;
+            result = cell;
+        }
+    }
     return result;
 }
 
