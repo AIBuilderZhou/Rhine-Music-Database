@@ -20,6 +20,7 @@ class LyricsBackdrop : public QQuickRhiItem {
     Q_PROPERTY(bool playbackActive READ playbackActive WRITE setPlaybackActive NOTIFY playbackActiveChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(bool darkTheme READ darkTheme WRITE setDarkTheme NOTIFY darkThemeChanged)
+    Q_PROPERTY(bool glassTheme READ glassTheme WRITE setGlassTheme NOTIFY glassThemeChanged)
     Q_PROPERTY(
         double controlsOpacity READ controlsOpacity WRITE setControlsOpacity NOTIFY controlsOpacityChanged)
     Q_PROPERTY(double controlsTop READ controlsTop WRITE setControlsTop NOTIFY controlsTopChanged)
@@ -42,6 +43,10 @@ class LyricsBackdrop : public QQuickRhiItem {
         return m_darkTheme;
     }
     void setDarkTheme(bool value);
+    bool glassTheme() const {
+        return m_glassTheme;
+    }
+    void setGlassTheme(bool value);
     double controlsOpacity() const {
         return m_controlsOpacity;
     }
@@ -80,6 +85,7 @@ class LyricsBackdrop : public QQuickRhiItem {
     void playbackActiveChanged();
     void reducedMotionChanged();
     void darkThemeChanged();
+    void glassThemeChanged();
     void controlsOpacityChanged();
     void controlsTopChanged();
 
@@ -115,6 +121,7 @@ class LyricsBackdrop : public QQuickRhiItem {
     bool m_playbackActive = false;
     bool m_reducedMotion = false;
     bool m_darkTheme = false;
+    bool m_glassTheme = false;
     double m_controlsOpacity = 0;
     double m_controlsTop = .68;
 };

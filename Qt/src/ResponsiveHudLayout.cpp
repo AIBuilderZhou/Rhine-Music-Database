@@ -70,7 +70,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     prepare(scope, home);
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
-    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool());
+    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool());
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }

@@ -45,21 +45,25 @@ QString settingNote(const SettingsSchema::SettingDescriptor &descriptor) {
 void acousticAperture(ResponsiveHudCanvas &c, const QRectF &face) {
     const double x = face.right() - 80.;
     const double y = face.center().y() - 3.;
+    const bool glass = c.glass();
     const auto oval = [&](double w, double h, double dy, const QJsonArray &color) {
         c.commands.append(QJsonArray{"ellipse", color, x - w / 2., y + dy - h / 2., w, h});
     };
     c.save();
     c.clip(face);
-    c.fill({face.left() + 194., y, face.width() - 194., .8}, {.67, .73, .69, .37});
-    oval(110., 66., 8., {.04, .05, .05, .55});
-    oval(110., 66., 4., {.19, .23, .22, 1.});
-    oval(110., 66., 0., {.30, .35, .32, 1});
-    c.ellipseOutline({x - 55., y - 33., 110., 66.}, {.73, .77, .71, .66}, 1.);
-    oval(96., 54., 0., {.10, .13, .12, 1});
-    oval(84., 43., -1., {.42, .45, .40, 1});
-    oval(75., 37., 1., {.085, .10, .10, 1});
-    c.fill({x - 50., y, 100., .8}, {.80, .82, .76, .49});
-    c.fill({x - .4, y - 37., .8, 72.}, {.80, .82, .76, .34});
+    c.fill({face.left() + 194., y, face.width() - 194., .8},
+           glass ? QJsonArray{.58, .67, .82, .37} : QJsonArray{.67, .73, .69, .37});
+    oval(110., 66., 8., glass ? QJsonArray{.03, .05, .09, .55} : QJsonArray{.04, .05, .05, .55});
+    oval(110., 66., 4., glass ? QJsonArray{.14, .20, .30, 1.} : QJsonArray{.19, .23, .22, 1.});
+    oval(110., 66., 0., glass ? QJsonArray{.23, .31, .44, 1.} : QJsonArray{.30, .35, .32, 1.});
+    c.ellipseOutline({x - 55., y - 33., 110., 66.},
+                     glass ? QJsonArray{.65, .74, .88, .66} : QJsonArray{.73, .77, .71, .66}, 1.);
+    oval(96., 54., 0., glass ? QJsonArray{.08, .12, .19, 1.} : QJsonArray{.10, .13, .12, 1.});
+    oval(84., 43., -1., glass ? QJsonArray{.34, .42, .56, 1.} : QJsonArray{.42, .45, .40, 1.});
+    oval(75., 37., 1., glass ? QJsonArray{.06, .09, .15, 1.} : QJsonArray{.085, .10, .10, 1.});
+    c.fill({x - 50., y, 100., .8}, glass ? QJsonArray{.74, .81, .92, .49} : QJsonArray{.80, .82, .76, .49});
+    c.fill({x - .4, y - 37., .8, 72.},
+           glass ? QJsonArray{.74, .81, .92, .34} : QJsonArray{.80, .82, .76, .34});
     c.fill({x - 3., y - 2.5, 6., 6.}, {0.949, 0.675, 0.161, 1.});
     c.restore();
 }
@@ -74,14 +78,15 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         }
         const auto route = "settings:category:" + category->id;
         if (featured) {
-            const QJsonArray face{.105, .135, .123, 1.};
-            const QJsonArray label{.965, .96, .935, 1.};
+            const bool glass = c.glass();
+            const QJsonArray face = glass ? c.surface : QJsonArray{.105, .135, .123, 1.};
+            const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
+            const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
             c.fill(rect, face);
             acousticAperture(c, rect);
             c.fill({rect.left() + 14., rect.top() + 15., 16., 2.}, {.949, .675, .161, 1.});
             c.text(category->name, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
-            c.text("音质 · 输出设备", rect.left() + 15., rect.top() + 58., 12., 164., "regular",
-                   {.76, .80, .74, 1.});
+            c.text("音质 · 输出设备", rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
             c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
         } else {
             const double y = rect.center().y();

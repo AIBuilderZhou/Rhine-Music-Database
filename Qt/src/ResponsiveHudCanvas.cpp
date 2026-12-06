@@ -3,21 +3,35 @@
 #include <cmath>
 #include <utility>
 
-ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark)
-    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark) {
-    ink = dark ? QJsonArray{.925, .933, .886, 1} : QJsonArray{.082, .110, .090, 1};
-    muted = dark ? QJsonArray{.63, .68, .60, 1} : QJsonArray{.404, .431, .388, 1};
-    line = dark ? QJsonArray{.23, .28, .24, 1} : QJsonArray{.741, .753, .702, 1};
-    paper = paperColor(dark);
-    surface = dark ? QJsonArray{.125, .165, .137, 1} : QJsonArray{.910, .902, .863, 1};
-    raised = dark ? QJsonArray{.165, .208, .173, 1} : QJsonArray{.871, .875, .820, 1};
+ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass)
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass) {
+    paper = paperColor(dark, glass);
     amber = {.780, .608, .224, 1};
-    terminal = {.133, .165, .145, 1};
-    terminalText = {.929, .941, .875, 1};
+    if (m_glass) {
+        // 竖屏透明主题沿用 3D 场景的深蓝底色，并派生同色相的层级表面与分隔线。
+        ink = {236. / 255., 241. / 255., 248. / 255., 1};
+        muted = {154. / 255., 168. / 255., 190. / 255., 1};
+        line = {50. / 255., 66. / 255., 94. / 255., 1};
+        surface = {24. / 255., 33. / 255., 50. / 255., 1};
+        raised = {33. / 255., 45. / 255., 66. / 255., 1};
+        terminal = {28. / 255., 39. / 255., 59. / 255., 1};
+        terminalText = {236. / 255., 241. / 255., 248. / 255., 1};
+    } else {
+        ink = dark ? QJsonArray{.925, .933, .886, 1} : QJsonArray{.082, .110, .090, 1};
+        muted = dark ? QJsonArray{.63, .68, .60, 1} : QJsonArray{.404, .431, .388, 1};
+        line = dark ? QJsonArray{.23, .28, .24, 1} : QJsonArray{.741, .753, .702, 1};
+        surface = dark ? QJsonArray{.125, .165, .137, 1} : QJsonArray{.910, .902, .863, 1};
+        raised = dark ? QJsonArray{.165, .208, .173, 1} : QJsonArray{.871, .875, .820, 1};
+        terminal = {.133, .165, .145, 1};
+        terminalText = {.929, .941, .875, 1};
+    }
     commands.append(QJsonArray{"save"});
     commands.append(QJsonArray{"scale", unit, unit});
 }
-QJsonArray ResponsiveHudCanvas::paperColor(bool dark) {
+QJsonArray ResponsiveHudCanvas::paperColor(bool dark, bool glass) {
+    if (dark && glass) {
+        return {14. / 255., 20. / 255., 32. / 255., 1};
+    }
     return dark ? QJsonArray{.075, .110, .094, 1} : QJsonArray{.933, .925, .894, 1};
 }
 void ResponsiveHudCanvas::setForeground(const QJsonObject &colors) {
@@ -239,8 +253,10 @@ void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool p
     if (!primary) {
         border(r, line);
     }
+    const QJsonArray primaryInk = m_glass ? QJsonArray{14. / 255., 20. / 255., 32. / 255., 1}
+                                          : QJsonArray{.09, .125, .08, 1};
     text(title, r.x() + 12, r.y() + (r.height() - 13) / 2 - 1, 13, r.width() - 24,
-         primary ? "demibold" : "regular", primary ? QJsonArray{.09, .125, .08, 1} : ink);
+         primary ? "demibold" : "regular", primary ? primaryInk : ink);
     hit(r, action, title);
 }
 void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title, QString action,

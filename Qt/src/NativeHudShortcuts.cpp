@@ -42,7 +42,11 @@ void NativeHud::paintShortcutSettings(double stageWidth) {
     const auto soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
     const auto muted = dark ? QJsonArray{1, 1, 1, 0.55} : QJsonArray{0, 0, 0, 0.55};
     const QJsonArray gold{0.835, 0.639, 0.282, 1};
-    fill(0, 0, width, height, dark ? QJsonArray{.12, .14, .13, 1} : QJsonArray{.96, .95, .92, 1});
+    QJsonArray surface = dark ? QJsonArray{.12, .14, .13, 1} : QJsonArray{.96, .95, .92, 1};
+    if (m_responsive.compact() && dark && frame["glassCase"].toBool()) {
+        surface = {24. / 255., 33. / 255., 50. / 255., 1};
+    }
+    fill(0, 0, width, height, surface);
     fill(0, 0, width, 2, gold);
     const auto title =
         m_archiveShortcutSettings ? QStringLiteral("资料库快捷键") : QStringLiteral("全局快捷键");

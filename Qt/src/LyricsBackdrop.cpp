@@ -203,6 +203,7 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
         const auto *backdrop = static_cast<LyricsBackdrop *>(item);
         m_phase = float(backdrop->phase());
         m_darkTheme = backdrop->darkTheme();
+        m_glassTheme = backdrop->glassTheme();
         m_controlsOpacity = float(backdrop->controlsOpacity());
         m_controlsTop = float(backdrop->controlsTop());
         m_hasCover = backdrop->coverRevision() != 0 && !backdrop->coverImage().isNull();
@@ -223,8 +224,12 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
         const auto targetSize = m_target->pixelSize();
         data.viewport = {float(targetSize.width()), float(targetSize.height()), m_phase,
                          m_hasCover ? 1.f : 0.f};
-        data.paper = m_darkTheme ? std::array<float, 4>{.075f, .110f, .094f, 1.f}
-                                 : std::array<float, 4>{.933f, .925f, .894f, .84f};
+        std::array<float, 4> paperColor{.933f, .925f, .894f, .84f};
+        if (m_darkTheme) {
+            paperColor = m_glassTheme ? std::array<float, 4>{14.f / 255.f, 20.f / 255.f, 32.f / 255.f, 1.f}
+                                      : std::array<float, 4>{.075f, .110f, .094f, 1.f};
+        }
+        data.paper = paperColor;
         data.parameters = {m_darkTheme ? 1.f : 0.f, m_controlsOpacity, m_controlsTop, 0.f};
         configurePalette(data, m_palette);
 
@@ -304,6 +309,7 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
     float m_phase = 0;
     bool m_hasCover = false;
     bool m_darkTheme = false;
+    bool m_glassTheme = false;
     float m_controlsOpacity = 0;
     float m_controlsTop = .68f;
 };
@@ -384,6 +390,16 @@ void LyricsBackdrop::setDarkTheme(bool value) {
     update();
     requestWindowFrame();
     emit darkThemeChanged();
+}
+
+void LyricsBackdrop::setGlassTheme(bool value) {
+    if (m_glassTheme == value) {
+        return;
+    }
+    m_glassTheme = value;
+    update();
+    requestWindowFrame();
+    emit glassThemeChanged();
 }
 
 void LyricsBackdrop::setControlsOpacity(double value) {

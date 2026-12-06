@@ -571,6 +571,7 @@ QJsonObject NativeHud::sourceState() const {
         {"searchListWidth", bounds.width() - 106},
         {"searchListHeight", ResultListBottom - ResultListTop},
         {"playerBounds", rect(playerBounds)},
+        {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
         {"nativeGlassPage", !glassPageSurface.bounds.isEmpty()},
@@ -1053,7 +1054,12 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const double left = std::clamp(anchorX - (compact ? 24. : width / 2), 12., maxLeft);
     const double tip = std::clamp(anchorX - left, 12., width - 12.);
-    const auto foreground = colorArray(QColor::fromRgb(dark ? 0xECEEE2 : 0x222A25));
+    const bool compactGlass = compact && dark && frame["glassCase"].toBool();
+    QColor foregroundColor = QColor::fromRgb(dark ? 0xECEEE2 : 0x222A25);
+    if (compactGlass) {
+        foregroundColor = QColor::fromRgb(0xECF1F8);
+    }
+    const auto foreground = colorArray(foregroundColor);
     const auto accent = colorArray(QColor::fromRgb(dark ? 0xD5A348 : 0x805600));
     const bool appleGlass = m_glassBackend == GlassBackend::Apple;
     const QRectF panel(left, top, width, height);
@@ -1070,8 +1076,14 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     translate(left * unit, top * unit);
     scale(unit, unit);
     if (m_glassBackend == GlassBackend::None) {
-        const auto surface = colorArray(QColor::fromRgb(dark ? 0x131C18 : 0xF1F0E7));
-        const auto edge = colorArray(QColor::fromRgb(dark ? 0x3B473D : 0xCCCEC0));
+        QColor surfaceColor = QColor::fromRgb(dark ? 0x131C18 : 0xF1F0E7);
+        QColor edgeColor = QColor::fromRgb(dark ? 0x3B473D : 0xCCCEC0);
+        if (compactGlass) {
+            surfaceColor = QColor::fromRgb(0x0E1420);
+            edgeColor = QColor::fromRgb(0x32425E);
+        }
+        const auto surface = colorArray(surfaceColor);
+        const auto edge = colorArray(edgeColor);
         const auto outline = QStringLiteral("M 0 0 H %1 V %2 H %3 L %4 %5 L %6 %2 H 0 Z")
                                  .arg(width)
                                  .arg(height)
@@ -1305,7 +1317,8 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     QJsonArray pageBackground;
     if (m_mobileTransition.needsBackground(pageKey)) {
-        pageBackground = {"fill", ResponsiveHudCanvas::paperColor(dark), 0, 0, stageWidth, 1080};
+        pageBackground = {"fill", ResponsiveHudCanvas::paperColor(dark, frame["glassCase"].toBool()), 0, 0,
+                          stageWidth, 1080};
     }
     m_mobileTransition.apply(commands, hits, pageKey, time, 1080, reduced, scenePage,
                              frame["detail"].toDouble(), pageBackground);

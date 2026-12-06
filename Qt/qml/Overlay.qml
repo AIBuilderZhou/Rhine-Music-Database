@@ -33,6 +33,7 @@ Item {
     property bool frameless: controlledHost && Qt.platform.os === "windows"
     readonly property bool ios: Qt.platform.os === "ios"
     readonly property bool compactLayout: rhine.state.compactLayout === true
+    readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: width > height && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
@@ -155,6 +156,7 @@ Item {
         playbackActive: rhine.state.playbackActive === true
         reducedMotion: rhine.state.reduced === true
         darkTheme: rhine.state.dark === true
+        glassTheme: rhine.state.glassCase === true
         controlsOpacity: {
             const value = rhine.state.lyricsControlsOpacity;
             return value === undefined ? 1 : value;
@@ -303,7 +305,12 @@ Item {
                             font.pixelSize: 14
                             font.weight: checked ? Font.DemiBold : Font.Normal
                             focusPolicy: Qt.NoFocus
-                            palette.text: rhine.state.dark ? "#eceee2" : "#121314"
+                            palette.text: {
+                                if (overlay.compactGlass) {
+                                    return "#ecf1f8";
+                                }
+                                return rhine.state.dark ? "#eceee2" : "#121314";
+                            }
                             indicator: Text {
                                 x: option.mirrored ? option.leftPadding : option.width - width - option.rightPadding
                                 y: (option.height - height) / 2
@@ -528,9 +535,22 @@ Item {
             y: formFields.accountTop * overlay.stageScale
             width: rhine.state.modal === "login" ? parent.width - 180 * overlay.stageScale : parent.width
             height: 55 * overlay.stageScale
-            color: rhine.state.dark ? "#30312b" : "#d9d8ce"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#182132";
+                }
+                return rhine.state.dark ? "#30312b" : "#d9d8ce";
+            }
             border.width: 1
-            border.color: accountField.activeFocus ? "#929876" : (rhine.state.dark ? "#66675e" : "#a29f92")
+            border.color: {
+                if (overlay.compactGlass) {
+                    return accountField.activeFocus ? "#c79b39" : "#32425e";
+                }
+                if (accountField.activeFocus) {
+                    return "#929876";
+                }
+                return rhine.state.dark ? "#66675e" : "#a29f92";
+            }
         }
         TextInput {
             id: accountField
@@ -540,7 +560,12 @@ Item {
             leftPadding: 14 * overlay.stageScale
             rightPadding: leftPadding
             verticalAlignment: TextInput.AlignVCenter
-            color: rhine.state.dark ? "#eeeeeb" : "#161914"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                return rhine.state.dark ? "#eeeeeb" : "#161914";
+            }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus && !rhine.performance.idle
             maximumLength: rhine.state.modal === "login" ? 11 : 100
@@ -564,12 +589,12 @@ Item {
             width: 170 * overlay.stageScale
             height: 55 * overlay.stageScale
             enabled: !rhine.state.loginBusy && rhine.state.smsRetrySeconds === 0 && accountField.text.length === 11
-            color: "#777b60"
+            color: overlay.compactGlass ? "#c79b39" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
                 text: rhine.state.smsRetrySeconds > 0 ? rhine.state.smsRetrySeconds + " 秒后重发" : "发送验证码"
-                color: "#f0eee5"
+                color: overlay.compactGlass ? "#0e1420" : "#f0eee5"
                 font.pixelSize: 14 * overlay.stageScale * overlay.textScale
             }
             Accessible.role: Accessible.Button
@@ -591,9 +616,22 @@ Item {
             y: formFields.captchaTop * overlay.stageScale
             width: parent.width
             height: 55 * overlay.stageScale
-            color: rhine.state.dark ? "#30312b" : "#d9d8ce"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#182132";
+                }
+                return rhine.state.dark ? "#30312b" : "#d9d8ce";
+            }
             border.width: 1
-            border.color: captchaField.activeFocus ? "#929876" : (rhine.state.dark ? "#66675e" : "#a29f92")
+            border.color: {
+                if (overlay.compactGlass) {
+                    return captchaField.activeFocus ? "#c79b39" : "#32425e";
+                }
+                if (captchaField.activeFocus) {
+                    return "#929876";
+                }
+                return rhine.state.dark ? "#66675e" : "#a29f92";
+            }
         }
         TextInput {
             id: captchaField
@@ -603,7 +641,12 @@ Item {
             leftPadding: 14 * overlay.stageScale
             rightPadding: leftPadding
             verticalAlignment: TextInput.AlignVCenter
-            color: rhine.state.dark ? "#eeeeeb" : "#161914"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                return rhine.state.dark ? "#eeeeeb" : "#161914";
+            }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus && !rhine.performance.idle
             maximumLength: 8
@@ -621,12 +664,12 @@ Item {
             enabled: rhine.state.modal !== "login" || !rhine.state.loginBusy
             width: 170 * overlay.stageScale
             height: 36 * overlay.stageScale
-            color: "#777b60"
+            color: overlay.compactGlass ? "#c79b39" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
                 text: rhine.state.modal === "login" ? "登录 →" : "保存 →"
-                color: "#f0eee5"
+                color: overlay.compactGlass ? "#0e1420" : "#f0eee5"
                 font.pixelSize: 14 * overlay.stageScale * overlay.textScale
             }
             Accessible.role: Accessible.Button
@@ -711,6 +754,9 @@ Item {
             return "搜索歌曲、歌手、专辑或歌单";
         }
         readonly property color searchTextColor: {
+            if (overlay.compactGlass) {
+                return "#ecf1f8";
+            }
             if (modalSearch || playlistSearch) {
                 return rhine.state.dark ? "#e9e7da" : "#222a25";
             }
@@ -787,7 +833,15 @@ Item {
             font: searchInput.font
             leftPadding: searchInput.leftPadding
             verticalAlignment: Text.AlignVCenter
-            color: (rhine.state.modal === "search" || rhine.state.modal === "saved") ? (rhine.state.dark ? "#a2aa9d" : "#626b60") : "#777777"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#9aa8be";
+                }
+                if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
+                    return rhine.state.dark ? "#a2aa9d" : "#626b60";
+                }
+                return "#777777";
+            }
         }
     }
     Rectangle {
@@ -814,8 +868,15 @@ Item {
             verticalAlignment: Text.AlignVCenter
             visible: settingsSearchInput.text.length === 0 && !settingsSearchInput.preeditText
             font: settingsSearchInput.font
-            color: overlay.compactLayout ? (rhine.state.dark ? "#a1ad99" : "#525654")
-                                         : (rhine.state.dark ? "#aeb6a5" : "#60685a")
+            color: {
+                if (overlay.compactGlass) {
+                    return "#9aa8be";
+                }
+                if (overlay.compactLayout) {
+                    return rhine.state.dark ? "#a1ad99" : "#525654";
+                }
+                return rhine.state.dark ? "#aeb6a5" : "#60685a";
+            }
             text: "搜索设置"
         }
         TapHandler {
@@ -837,8 +898,15 @@ Item {
             font.family: rhineFontFamily
             font.pixelSize: (overlay.compactLayout ? 14 : 16) * settingsSearchBackground.designUnit *
                 overlay.textScale
-            color: overlay.compactLayout ? (rhine.state.dark ? "#eceee2" : "#121314")
-                                         : (rhine.state.dark ? "#e9e7da" : "#222a25")
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                if (overlay.compactLayout) {
+                    return rhine.state.dark ? "#eceee2" : "#121314";
+                }
+                return rhine.state.dark ? "#e9e7da" : "#222a25";
+            }
             clip: true
             selectByMouse: true
             maximumLength: 200
