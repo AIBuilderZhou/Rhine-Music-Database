@@ -23,11 +23,12 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+// retryableStreamFailure() 在所有平台都要用 QNetworkReply::NetworkError，不能再留在 Windows 分支里。
+#include <QNetworkReply>
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 #include "AppleAudioPlayer.h"
 #elif defined(Q_OS_WIN)
 #include "WindowsTransitionPlayer.h"
-#include <QNetworkReply>
 #include <qt_windows.h>
 #include <audioclient.h>
 #endif
