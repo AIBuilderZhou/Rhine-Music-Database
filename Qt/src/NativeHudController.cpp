@@ -296,6 +296,13 @@ void NativeHud::openModal(QString kind, bool returning) {
     rememberSettingsPage();
     stopSettingsFlick();
     stopCompactFlick();
+    if (shortcutSettingsVisible() && kind != "settings") {
+        if (m_shortcutSettingsOpen) {
+            shortcuts->cancelRecording();
+        }
+        m_shortcutSettingsOpen = false;
+        m_shortcutSettingsMotion = {};
+    }
     const bool opening = modal != kind || closing;
     modal = kind;
     if (lyricsMode) {
@@ -382,6 +389,10 @@ void NativeHud::openModal(QString kind, bool returning) {
 }
 
 void NativeHud::closeModal() {
+    if (shortcutSettingsVisible()) {
+        closeShortcutSettings();
+        return;
+    }
     rememberSettingsPage();
     stopSettingsFlick();
     stopCompactFlick();
@@ -390,9 +401,6 @@ void NativeHud::closeModal() {
         return;
     }
     const bool wasOpen = !modal.isEmpty() && !closing;
-    if (shortcuts && modal == "shortcuts") {
-        shortcuts->cancelRecording();
-    }
     m_sortRequest.reset();
     ++m_searchGeneration;
     if (modal == "login") {
@@ -1007,6 +1015,20 @@ void NativeHud::playerAction(const QStringList &parts) {
 void NativeHud::action(QString value) {
     if (value == "noop") {
         return;
+    }
+    if (shortcutSettingsVisible()) {
+        if (value.startsWith("shortcuts:")) {
+            applyShortcutAction(value);
+            return;
+        }
+        if (value == "close-modal") {
+            closeShortcutSettings();
+            return;
+        }
+        if (value == "settings" || value.startsWith("settings:") || value.startsWith("setting:") ||
+            value.startsWith("expand:")) {
+            return;
+        }
     }
     stopSettingsFlick();
     stopCompactFlick();
@@ -2119,9 +2141,17 @@ void NativeHud::runSentryDiagnostic() {
 }
 #endif
 
-void NativeHud::key(QString value, bool command) {
+void NativeHud::key(QString value, bool command, bool fromGamepad) {
     stopSettingsFlick();
     stopCompactFlick();
+    if (shortcutSettingsVisible()) {
+        if (value == "Escape") {
+            closeShortcutSettings();
+        } else if (value == "Enter" && command) {
+            m_music->play();
+        }
+        return;
+    }
     const bool settingsScrollKey = value == "ArrowDown" || value == "ArrowUp";
     if (modal == "settings" && !expandedPreference.isEmpty() && !command &&
         (value == "Escape" || (!compactSettingsOpen() && settingsScrollKey))) {
@@ -2212,9 +2242,7 @@ void NativeHud::key(QString value, bool command) {
         return;
     }
     if (value == "Escape") {
-        if (modal == "shortcuts") {
-            action("shortcuts:back");
-        } else if (modal == "desktop-lyrics") {
+        if (modal == "desktop-lyrics") {
             action("desktop-lyrics:back");
         } else if (modal == "audio-cache") {
             action("audio-cache:back");
@@ -2254,7 +2282,8 @@ void NativeHud::key(QString value, bool command) {
             }
             return;
         }
-        if (const int step = ArchiveKeyboard::collectionStep(value, m_verticalCollections); step != 0) {
+        if (const int step = ArchiveKeyboard::collectionStep(value, m_verticalCollections, fromGamepad);
+            step != 0) {
             lyricsMode = false;
             m_music->followPlaybackForLyrics = false;
             suspendLyricsControls();
@@ -2320,6 +2349,9 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
+    if (!m_shortcutSettingsMotion.finished()) {
+        return true;
+    }
     if (reduced) {
         return !motion.finished() || closing;
     }

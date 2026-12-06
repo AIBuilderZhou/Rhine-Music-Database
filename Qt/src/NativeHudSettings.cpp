@@ -338,7 +338,8 @@ bool NativeHud::stopSettingsFlick() {
 }
 
 void NativeHud::dragSettings(double stageDistance) {
-    if (!compactSettingsOpen() || closing || !std::isfinite(stageDistance) || stageDistance == 0.) {
+    if (!compactSettingsOpen() || closing || shortcutSettingsVisible() || !std::isfinite(stageDistance) ||
+        stageDistance == 0.) {
         return;
     }
     stopSettingsFlick();
@@ -350,7 +351,7 @@ void NativeHud::dragSettings(double stageDistance) {
 }
 
 bool NativeHud::flickSettings(double stageVelocity) {
-    if (!compactSettingsOpen() || closing || reduced) {
+    if (!compactSettingsOpen() || closing || reduced || shortcutSettingsVisible()) {
         return false;
     }
     const double unit = m_settingsStageWidth / 393.;
@@ -481,7 +482,7 @@ void NativeHud::setExpandedPreference(const QString &id) {
 }
 
 void NativeHud::setSettingsSearch(const QString &text) {
-    if (!categorizedSettingsOpen() || closing || m_settingsSearch == text) {
+    if (!categorizedSettingsOpen() || closing || shortcutSettingsVisible() || m_settingsSearch == text) {
         return;
     }
     stopSettingsFlick();

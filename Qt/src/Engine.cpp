@@ -1254,10 +1254,8 @@ void Engine::toggleFullscreen() {
     }
 }
 void Engine::gamepadPressed(const QString &button) {
-    if (button == "up") {
-        key("ArrowUp", false);
-    } else if (button == "down") {
-        key("ArrowDown", false);
+    if (button == "up" || button == "down") {
+        handleNavigationKey(button == "up" ? "ArrowUp" : "ArrowDown", false, true);
     } else if (button == "left") {
         key("ArrowLeft", false);
     } else if (button == "right") {
@@ -1426,9 +1424,13 @@ void Engine::query(QString value) {
     wake();
 }
 void Engine::key(QString value, bool command) {
+    handleNavigationKey(value, command, false);
+}
+
+void Engine::handleNavigationKey(const QString &value, bool command, bool fromGamepad) {
     const bool archiveInput = archiveInputAvailable();
     const bool verticalCollections = app->hud.archiveVerticalCollections();
-    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections);
+    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections, fromGamepad);
     const int trackStep = ArchiveKeyboard::trackStep(value, verticalCollections);
     if (!command && collectionStep != 0 && archiveInput) {
         const qint64 now = clock.elapsed();
@@ -1475,7 +1477,7 @@ void Engine::key(QString value, bool command) {
             }
         }
     }
-    app->hud.key(value, command);
+    app->hud.key(value, command, fromGamepad);
     wake();
 }
 void Engine::settingsSearch(QString text) {

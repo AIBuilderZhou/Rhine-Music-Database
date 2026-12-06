@@ -671,8 +671,10 @@ void NativeHud::container(double width, double opacity) {
                   {"FORMAT / 收录", QString::number(card.totalCount) + " TRACKS / 曲目"}};
     const auto description = item["description"].toString();
     card.quote = description.isEmpty() ? "暂无简介" : description;
-    if (!albums && (!music.desktopArchiveEnabled() || !music.archiveSelectionIsPlaybackSource())) {
-        card.playAll = {"▶  播放全部", "music:play-loaded"};
+    if (!albums) {
+        const bool playingCollection = music.archiveSelectionIsPlaybackSource();
+        card.playAll = {playingCollection ? QStringLiteral("正在播放") : QStringLiteral("▶  播放全部"),
+                        "music:play-loaded", false, !playingCollection};
     }
     if (music.archiveCanReturnToPlaybackSource()) {
         card.returnToPlayback = {"← 返回正在播放的列表", "archive:return-playing"};
@@ -780,10 +782,13 @@ void NativeHud::container(double width, double opacity) {
                 entry.stamp = "专辑";
             }
         }
-        entry.current = directoryIndex == rawIndex ||
+        entry.current = (albums && directoryIndex == rawIndex) ||
                         (!playingIdentity.isEmpty() && PlaybackQueue::identity(song) == playingIdentity);
+        if (!albums && directoryIndex == rawIndex && !entry.current) {
+            entry.titleNote = QStringLiteral("（上次选择）");
+        }
         entry.action = (albums ? "music:artist-album:" : "music:track:") + QString::number(rawIndex);
-        entry.label = entry.title;
+        entry.label = entry.title + entry.titleNote;
         return entry;
     };
     if (m_responsive.compact()) {

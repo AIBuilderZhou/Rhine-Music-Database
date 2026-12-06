@@ -310,6 +310,7 @@ class Engine : public QObject {
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
     bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+    void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
     bool archiveInputHit(QPointF point) const;
     bool coalescingTrackDrag() const;

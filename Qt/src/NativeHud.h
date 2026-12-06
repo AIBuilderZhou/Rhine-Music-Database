@@ -81,9 +81,7 @@ class NativeHud : public QObject {
         return m_verticalCollections;
     }
     GlobalShortcuts *shortcuts = nullptr;
-    void shortcutsPanel(double x, double y, double width);
-    void applyShortcutAction(const QString &value);
-    void key(QString key, bool command);
+    void key(QString key, bool command, bool fromGamepad = false);
     void wheel(double x, double y, double delta, std::optional<int> steps = std::nullopt,
                std::optional<double> distance = std::nullopt);
     void form(QJsonObject fields);
@@ -132,6 +130,11 @@ class NativeHud : public QObject {
     }
     QVector<Row> rows(int lane);
     QRectF modalBounds(double width) const;
+    QRectF modalInputBounds() const {
+        return shortcutSettingsVisible() && !m_shortcutSettingsBounds.isEmpty()
+                   ? m_shortcutSettingsBounds
+                   : modalBounds(width).translated(0, modalOffset());
+    }
     double modalOffset() const {
         return desktopSettingsOpen() ? 0. : motion.offset;
     }
@@ -602,6 +605,10 @@ class NativeHud : public QObject {
     QStringList pluginInstallLines() const;
     void pluginDetailPanel(double x, double y, double width);
     void settingsPanel(double x, double y, double width);
+    void paintShortcutSettings(double width);
+    void applyShortcutAction(const QString &value);
+    void closeShortcutSettings();
+    bool shortcutSettingsVisible() const;
     bool desktopSettingsOpen() const;
     bool compactSettingsOpen() const;
     bool categorizedSettingsOpen() const;
@@ -638,6 +645,9 @@ class NativeHud : public QObject {
     double m_settingsStageWidth = 1920;
     bool m_settingsShowCategories = true;
     bool m_archiveShortcutSettings = false;
+    bool m_shortcutSettingsOpen = false;
+    UiMotion::SurfaceMotion m_shortcutSettingsMotion;
+    QRectF m_shortcutSettingsBounds;
     QList<ResponsiveHudLayout::SettingsMatch> m_settingsMatches;
     QString m_settingsTarget;
     QString m_settingsTargetRenderer;

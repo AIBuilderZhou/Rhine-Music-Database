@@ -29,13 +29,12 @@ inline int trackStep(QStringView key, bool verticalCollections = DefaultVertical
     return 0;
 }
 
-inline int collectionStep(QStringView key, bool verticalCollections = DefaultVerticalCollections) {
+inline int collectionStep(QStringView key, bool verticalCollections = DefaultVerticalCollections,
+                          bool fromGamepad = false) {
+    const int direction = verticalCollections && !fromGamepad ? -1 : 1;
     if (key == (verticalCollections ? u"ArrowUp" : u"ArrowLeft")) {
-        return 1;
+        return direction;
     }
-    if (key == (verticalCollections ? u"ArrowDown" : u"ArrowRight")) {
-        return -1;
-    }
-    return 0;
+    return key == (verticalCollections ? u"ArrowDown" : u"ArrowRight") ? -direction : 0;
 }
 }
