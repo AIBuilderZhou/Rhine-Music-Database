@@ -349,12 +349,26 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         const auto centre = at(0.);
         const auto left = at(-2.6);
         const auto right = at(2.6);
+        // 拾取带的屏幕四边形（顺序：左上、右上、右下、左下）与整卡四边形，供验收检查
+        // 用纯几何判"这个像素上画着哪张卡"，不再靠半宽估算。
+        const auto quadOf = [&](const Matrix &cardMatrix, double lowY, double highY, double z) {
+            const auto project = [&](double lx, double ly) {
+                const auto value = (m_projection * m_view * cardMatrix).point({lx, ly, z});
+                return QJsonArray{(value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2};
+            };
+            return QJsonArray{project(-2.5, highY), project(2.5, highY), project(2.5, lowY),
+                              project(-2.5, lowY)};
+        };
+        const auto band = quadOf(m_drawnMatrices.at(index), 2.86, 3.30, 0.1);
+        const auto full = quadOf(m_drawnMatrices.at(index), -0.3, 4.1, 0.0);
         pickRects.append(QJsonObject{{"lane", m_drawnCells.at(index).lane},
                                      {"row", m_drawnCells.at(index).row},
                                      {"track", archiveTrackIndex(m_drawnCells.at(index))},
                                      {"x", centre.x()},
                                      {"y", centre.y()},
-                                     {"halfWidth", std::abs(right.x() - left.x()) / 2}});
+                                     {"halfWidth", std::abs(right.x() - left.x()) / 2},
+                                     {"quad", band},
+                                     {"fullQuad", full}});
     }
     frame["stats"] =
         QJsonObject{{"loaded", true},

@@ -1909,14 +1909,6 @@ bool checkArchivePickRectLattice(const QString &root) {
     }
     return true;
 }
-// 插入 Qt/tests/NativeHudChecks.cpp，位置：checkGlassArchiveScene 之前；
-// 注册：在 record("archive pick rect lattice", ...) 之后加
-
-namespace {
-}  // namespace
-
-// #103 正面验收：pickRects 记录的屏幕点必须选回同一张卡。
-// 旧检查只验栅格间距，且"第一个能点中的 rect"会把选中邻卡也算成功。
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
