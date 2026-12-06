@@ -55,8 +55,8 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
         const double directions[]{localDirection.x, localDirection.y, localDirection.z};
         // 只对**盘面**那一层做射线筛选：原来的 -0.3..4.1 把整张卡（含上下留白）都算进去，
         // 命中点会落在留白上，行与行之间的有效高度实测 76/124/276px，点击就 off-by-one（#103）。
-        const double minimum[]{-2.8, 2.55, -0.4};
-        const double maximum[]{2.8, 3.55, 0.6};
+        const double minimum[]{-2.5, 2.8, -0.05};
+        const double maximum[]{2.5, 3.7, 0.22};
         double low = -1e100;
         double high = 1e100;
         for (int axis = 0; axis < 3; ++axis) {
@@ -102,35 +102,8 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
     for (const auto &actor : m_returning) {
         card(Matrix::compose(actor.position, actor.rotation), actor.cell, true);
     }
-    if (result) {
-        return result;
-    }
-    // 射线落在两张唱片之间的空隙里（盘面之外没有任何网格）：按屏幕位置补到最近的一张，
-    // 否则这些位置点了完全没反应，用户就会觉得"点到隔壁"或"点不动"（#103）。
-    double nearestScreen = 1e100;
-    for (int index = 0; index < m_drawnCells.size(); ++index) {
-        const Cell cell = m_drawnCells.at(index);
-        if (archiveLayout() && m_mode == "archive" && archiveTrackIndex(cell) < 0) {
-            continue;
-        }
-        const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
-        const auto at = [&](double lx, double ly) {
-            const auto value = projection.point({lx, ly, 0.255});
-            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
-        };
-        const auto centre = at(0., 3.1);
-        const auto left = at(-2.6, 3.1);
-        const auto right = at(2.6, 3.1);
-        const double halfWidth = std::abs(right.x() - left.x()) / 2;
-        if (std::abs(x - centre.x()) > halfWidth) {
-            continue;
-        }
-        const double distance = std::hypot(x - centre.x(), y - centre.y());
-        if (distance < nearestScreen) {
-            nearestScreen = distance;
-            result = cell;
-        }
-    }
+    // 可见带宽 0.9 > 行距 0.62，射线必然落在某张卡上（前面的卡在物理上挡住后面的），
+    // 不再按屏幕位置兜底——兜底会把相邻列算进来，反而串列。
     return result;
 }
 

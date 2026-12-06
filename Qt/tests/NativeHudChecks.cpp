@@ -1885,10 +1885,17 @@ bool checkArchivePickRectLattice(const QString &root) {
         return false;
     }
     // 拾取成本自测：拿一张真实卡片的屏幕中心反复点，给出单次耗时（#103 性能要求）。
-    const auto first = rects.first().toObject();
+    QJsonObject first;
+    for (const auto &entry : rects) {
+        const auto candidate = entry.toObject();
+        if (scene.archivePick(candidate.value("x").toDouble(), candidate.value("y").toDouble())) {
+            first = candidate;
+            break;
+        }
+    }
     const double pickX = first.value("x").toDouble();
     const double pickY = first.value("y").toDouble();
-    if (scene.archivePick(pickX, pickY)) {
+    if (!first.isEmpty()) {
         QElapsedTimer timer;
         timer.start();
         int hits = 0;
