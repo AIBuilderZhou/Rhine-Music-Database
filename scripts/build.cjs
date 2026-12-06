@@ -1359,6 +1359,20 @@ function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) 
         ]);
         run('codesign', ['--force', '--deep', '--sign', '-', app]);
         run('codesign', ['--verify', '--deep', '--strict', app]);
+        if (!existingBundle) {
+            // 新包通过签名校验后，再清除当前和历次构建留下的备份。
+            const directory = path.dirname(app);
+            const prefix = path.basename(app) + '.previous-';
+            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+                if (
+                    entry.isDirectory() &&
+                    entry.name.startsWith(prefix) &&
+                    /^\d+$/.test(entry.name.slice(prefix.length))
+                ) {
+                    fs.rmSync(path.join(directory, entry.name), { recursive: true, force: true });
+                }
+            }
+        }
     }
     if (linux) {
         const image = packageAppImage(app);
