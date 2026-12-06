@@ -864,7 +864,8 @@ void NativeHud::desktopSettingsPanel(bool glass) {
                 const auto prefix = descriptor.binding.actionPrefix;
                 if ((!prefix.isEmpty() && m_settingsFocus.startsWith(prefix)) ||
                     settingFocusAction(*row.row) == m_settingsFocus) {
-                    settingsFocusControl = row.control;
+                    // layout 里的控件坐标尚未扣滚动量；焦点圈必须与 paint 使用同一坐标系。
+                    settingsFocusControl = row.control.translated(0., -model.scroll);
                     break;
                 }
             }
