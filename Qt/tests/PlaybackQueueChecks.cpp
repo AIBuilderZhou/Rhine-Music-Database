@@ -51,6 +51,11 @@ int main(int argc, char **argv) {
         local["provider"] = "local";
         check(!MusicPlayer::shouldRecoverProviderFailure(true, false, false, local, 0),
               "local tracks never reconnect through the provider");
+        // 退避：250ms 起翻倍、封顶 4s，避免持续故障把这几次重试瞬间打光。
+        check(MusicPlayer::recoveryDelayMs(0) == 250 && MusicPlayer::recoveryDelayMs(1) == 500 &&
+                  MusicPlayer::recoveryDelayMs(2) == 1000 && MusicPlayer::recoveryDelayMs(3) == 2000 &&
+                  MusicPlayer::recoveryDelayMs(4) == 4000 && MusicPlayer::recoveryDelayMs(9) == 4000,
+              "recovery backoff doubles from 250ms and caps at 4s");
     }
     PlaybackQueue queue(nullptr);
 

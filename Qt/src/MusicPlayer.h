@@ -33,6 +33,8 @@ class MusicPlayer : public QObject {
     void next(int direction = 1, bool ended = false);
     /// 取址失败后是否该重连：可重试、不是登录过期、不在离线、非本地曲目、未超上限。
     /// 纯函数，便于回归测试（平台无关——之前这套只在 Windows 生效）。
+    /// 重连退避：250ms 起翻倍，上限 4s；避免持续 502/超时时把 6 次重试瞬间打光。
+    static int recoveryDelayMs(int attempts);
     static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                            const QJsonObject &track, int attempts);
     void remove(int index);

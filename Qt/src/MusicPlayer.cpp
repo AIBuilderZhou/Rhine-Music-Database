@@ -18,6 +18,7 @@
 namespace {
 #ifdef Q_OS_WIN
 constexpr int MaxPlaybackRecoveryAttempts = 6;
+constexpr int MaxRecoveryDelayMs = 4000;
 #endif
 
 /** 试听信息判断 */
@@ -691,12 +692,32 @@ bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpire
            attempts < MaxPlaybackRecoveryAttempts;
 }
 
+int MusicPlayer::recoveryDelayMs(int attempts) {
+    const int shift = std::clamp(attempts, 0, 4);
+    return std::min(MaxRecoveryDelayMs, 250 << shift);
+}
+
 bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
     if (!requested ||
         !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
         return false;
     }
-    recoverPlayback(position, false);
+    // 指数退避：250ms、500ms、1s、2s、4s…。持续 502/连接超时时，不退避会把这几次重试
+    // 在几百毫秒内全部打光，然后就永久停播。
+    const int delay = recoveryDelayMs(m_recoveryAttempts);
+    const auto generation = m_generation;
+    setLoading(true);
+    status = QStringLiteral("正在恢复播放…");
+    emit changed();
+    QTimer::singleShot(delay, this, [this, position, generation] {
+        // 期间用户可能已经换歌/停止，那就不要再恢复上一首。
+        if (m_generation != generation || m_host->playbackConnection() == nullptr) {
+            if (m_host->playbackConnection()) {
+                return;
+            }
+        }
+        recoverPlayback(position, false);
+    });
     return true;
 }
 #endif
@@ -716,7 +737,9 @@ void MusicPlayer::recoverPlayback(double position, bool paused) {
 #ifdef Q_OS_WIN
     status = QStringLiteral("正在重连播放（%1/%2）…").arg(m_recoveryAttempts).arg(MaxPlaybackRecoveryAttempts);
 #else
-    status = QStringLiteral("正在恢复播放（%1/2）…").arg(m_recoveryAttempts);
+    status = QStringLiteral("正在恢复播放（%1/%2）…")
+                 .arg(m_recoveryAttempts)
+                 .arg(MaxPlaybackRecoveryAttempts);
 #endif
 #ifdef Q_OS_IOS
     m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
