@@ -191,6 +191,7 @@ SettingsCard::Model buildSettingsModel(const SettingsSchema::SettingsContext &co
                 SettingsCard::RowModel row;
                 row.descriptor = &descriptor;
                 row.value = SettingsSchema::read(descriptor, context);
+                row.title = SettingsSchema::displayTitle(descriptor, context);
                 row.label = SettingsSchema::displayLabel(descriptor, context);
                 row.choices = SettingsSchema::choices(descriptor, context);
                 row.targetValue = SettingsSchema::switchTarget(descriptor, context);
@@ -640,7 +641,8 @@ void NativeHud::findSettingsMatches(const SettingsCard::Model &model, const QStr
     for (const auto &section : model.sections) {
         for (const auto &row : section.rows) {
             const auto &descriptor = *row.descriptor;
-            const auto text = descriptor.titleZh + ' ' + descriptor.titleEn + ' ' +
+            const auto &title = row.title.isEmpty() ? descriptor.titleZh : row.title;
+            const auto text = title + ' ' + descriptor.titleEn + ' ' +
                               descriptor.description + ' ' + descriptor.help;
             auto note = descriptor.description;
             if (!settingsMatch(text, terms)) {
@@ -656,7 +658,7 @@ void NativeHud::findSettingsMatches(const SettingsCard::Model &model, const QStr
                 note = QStringLiteral("选项 · ") + matchingOptions.join(QStringLiteral("、"));
             }
             m_settingsMatches.append({settingsCategory(descriptor.section, descriptor.id),
-                                      descriptor.titleZh,
+                                      title,
                                       note,
                                       descriptor.id,
                                       {},

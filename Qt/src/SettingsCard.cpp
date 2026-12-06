@@ -31,6 +31,10 @@ QJsonArray fade(const QJsonArray &color, double alpha) {
     return value;
 }
 
+QString rowTitle(const RowModel &row) {
+    return row.title.isEmpty() ? row.descriptor->titleZh : row.title;
+}
+
 QString actionFor(const RowModel &row) {
     return row.descriptor->binding.actionPrefix.isEmpty() ? row.descriptor->binding.action
                                                           : row.descriptor->binding.actionPrefix;
@@ -70,7 +74,7 @@ void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colo
                 row.enabled ? colors.muted : fade(colors.muted, 0.3));
     if (row.enabled) {
         canvas.hit(control.left(), control.top(), control.width(), control.height(),
-                   "expand:" + row.descriptor->id, row.descriptor->titleZh);
+                   "expand:" + row.descriptor->id, rowTitle(row));
         // 保留旧版值循环动作的可达性：点标题区仍可切换，右侧控件负责下拉。
         if (!row.descriptor->binding.action.isEmpty()) {
             const bool stacked = layout.desktop && control.top() > layout.bounds.top() + scaled(50, scale);
@@ -79,7 +83,7 @@ void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colo
             const auto labelHeight = stacked ? control.top() - layout.bounds.top() : layout.bounds.height();
             if (labelWidth > 0) {
                 canvas.hit(labelLeft, layout.bounds.top() + 4, labelWidth, labelHeight - 8,
-                           row.descriptor->binding.action, row.descriptor->titleZh);
+                           row.descriptor->binding.action, rowTitle(row));
             }
         }
     }
@@ -190,7 +194,7 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
     if (layout.desktop) {
         const bool stacked = layout.control.top() > rect.top() + scaled(50, scale);
         const auto titleWidth = stacked ? rect.width() : layout.control.left() - rect.left() - 20;
-        canvas.text(canvas.fit(row.descriptor->titleZh, 18, titleWidth, "demibold"), rect.left(),
+        canvas.text(canvas.fit(rowTitle(row), 18, titleWidth, "demibold"), rect.left(),
                     rect.top() + scaled(10, scale), 18, "demibold", 0, ink);
         if (!row.descriptor->description.isEmpty()) {
             canvas.text(canvas.fit(row.descriptor->description, 13, titleWidth, "regular"), rect.left(),
@@ -211,7 +215,7 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
         const auto titleLeft = rect.left() + scaled(30, scale);
         canvas.text(row.descriptor->titleEn, titleLeft, rect.top() + scaled(10, scale), 11, "regular", 0.08,
                     muted);
-        canvas.text(row.descriptor->titleZh, titleLeft, rect.top() + scaled(25, scale), RowTitleTextSize,
+        canvas.text(rowTitle(row), titleLeft, rect.top() + scaled(25, scale), RowTitleTextSize,
                     "demibold", -0.01, ink);
         const auto &hint =
             row.descriptor->showDescription ? row.descriptor->description : row.descriptor->restartHint;

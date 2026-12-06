@@ -1355,7 +1355,8 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
     if (text.isEmpty()) {
         return false;
     }
-    if (autoRepeat && modifiers == Qt::NoModifier && ArchiveKeyboard::trackStep(text) != 0 &&
+    if (autoRepeat && modifiers == Qt::NoModifier &&
+        ArchiveKeyboard::trackStep(text, app->hud.archiveVerticalCollections()) != 0 &&
         archiveInputAvailable() && scene.hasArchiveTracks() && !app->music.isLocal()) {
         // Let the visible window settle before fetching cold thumbnails for passing rows.
         m_archiveSpineDownloadAfter = clock.elapsed() + 120;
@@ -1426,8 +1427,9 @@ void Engine::query(QString value) {
 }
 void Engine::key(QString value, bool command) {
     const bool archiveInput = archiveInputAvailable();
-    const int collectionStep = ArchiveKeyboard::collectionStep(value);
-    const int trackStep = ArchiveKeyboard::trackStep(value);
+    const bool verticalCollections = app->hud.archiveVerticalCollections();
+    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections);
+    const int trackStep = ArchiveKeyboard::trackStep(value, verticalCollections);
     if (!command && collectionStep != 0 && archiveInput) {
         const qint64 now = clock.elapsed();
         // Accept the first key immediately. Ignore events inside the interval so

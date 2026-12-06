@@ -2249,6 +2249,7 @@ const QStringList &preferenceKeys() {
         "skip-detail-on-switch",
         "archive-disc-action",
         "archive-enter-action",
+        "archive-arrow-keys",
         "archive-track-key-action",
         "archive-wheel-action",
         "archive-drag-action",

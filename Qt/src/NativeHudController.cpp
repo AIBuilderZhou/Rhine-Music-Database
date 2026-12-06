@@ -138,10 +138,15 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         bindTrackAction("archive-wheel-action", m_wheelAction);
         bindTrackAction("archive-drag-action", m_dragAction);
         m_columnKeyPlays = host->preference("archive-column-key-action") == "play";
+        m_verticalCollections =
+            ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
         m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
         connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
             if (key == "archive-column-key-action") {
                 m_columnKeyPlays = value == "play";
+            } else if (key == ArchiveKeyboard::PreferenceKey) {
+                m_verticalCollections = ArchiveKeyboard::verticalCollections(value);
+                m_host->invalidate();
             } else if (key == "archive-tutorial") {
                 m_showArchiveTutorial = value != "off";
                 m_host->invalidate();
@@ -2143,7 +2148,7 @@ void NativeHud::key(QString value, bool command) {
     const bool detail = frame["mode"] == "detail";
     if (!command && m_music->desktopArchiveEnabled() &&
         (detail || (frame["mode"] == "archive" && m_music->desktopArchiveViewing()))) {
-        if (const int step = ArchiveKeyboard::trackStep(value); step != 0) {
+        if (const int step = ArchiveKeyboard::trackStep(value, m_verticalCollections); step != 0) {
             const auto action = m_trackKeyAction;
             if (action != MusicLibrary::TrackAction::Play) {
                 lyricsMode = false;
@@ -2160,7 +2165,7 @@ void NativeHud::key(QString value, bool command) {
             }
             return;
         }
-        if (const int step = ArchiveKeyboard::collectionStep(value); step != 0) {
+        if (const int step = ArchiveKeyboard::collectionStep(value, m_verticalCollections); step != 0) {
             lyricsMode = false;
             m_music->followPlaybackForLyrics = false;
             suspendLyricsControls();

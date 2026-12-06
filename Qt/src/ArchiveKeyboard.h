@@ -4,23 +4,36 @@
 #include <QStringView>
 
 namespace ArchiveKeyboard {
-inline constexpr bool VerticalCollections = !RHINE_MOBILE;
+inline constexpr bool DefaultVerticalCollections = !RHINE_MOBILE;
+inline constexpr auto PreferenceKey = "archive-arrow-keys";
+inline constexpr auto VerticalCollectionsValue = "vertical-collections";
+inline constexpr auto VerticalTracksValue = "vertical-tracks";
 
-inline int trackStep(QStringView key) {
-    if (key == (VerticalCollections ? u"ArrowLeft" : u"ArrowUp")) {
+inline bool verticalCollections(QStringView preference) {
+    if (preference == u"vertical-collections") {
+        return true;
+    }
+    if (preference == u"vertical-tracks") {
+        return false;
+    }
+    return DefaultVerticalCollections;
+}
+
+inline int trackStep(QStringView key, bool verticalCollections = DefaultVerticalCollections) {
+    if (key == (verticalCollections ? u"ArrowLeft" : u"ArrowUp")) {
         return -1;
     }
-    if (key == (VerticalCollections ? u"ArrowRight" : u"ArrowDown")) {
+    if (key == (verticalCollections ? u"ArrowRight" : u"ArrowDown")) {
         return 1;
     }
     return 0;
 }
 
-inline int collectionStep(QStringView key) {
-    if (key == (VerticalCollections ? u"ArrowUp" : u"ArrowLeft")) {
+inline int collectionStep(QStringView key, bool verticalCollections = DefaultVerticalCollections) {
+    if (key == (verticalCollections ? u"ArrowUp" : u"ArrowLeft")) {
         return 1;
     }
-    if (key == (VerticalCollections ? u"ArrowDown" : u"ArrowRight")) {
+    if (key == (verticalCollections ? u"ArrowDown" : u"ArrowRight")) {
         return -1;
     }
     return 0;

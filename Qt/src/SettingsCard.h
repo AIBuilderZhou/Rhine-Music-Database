@@ -11,6 +11,7 @@ namespace SettingsCard {
 struct RowModel {
     const SettingsSchema::SettingDescriptor *descriptor = nullptr;
     SettingsSchema::SettingsValue value;
+    QString title;
     QString label;
     QVector<SettingsSchema::SettingChoice> choices;
     QString targetValue;

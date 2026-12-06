@@ -1,4 +1,5 @@
 #pragma once
+#include "ArchiveKeyboard.h"
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
 #include "GlobalShortcuts.h"
@@ -72,6 +73,9 @@ class NativeHud : public QObject {
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);
     bool archiveEnterOpensDetails() const;
+    bool archiveVerticalCollections() const {
+        return m_verticalCollections;
+    }
     GlobalShortcuts *shortcuts = nullptr;
     void shortcutsPanel(double x, double y, double width);
     void applyShortcutAction(const QString &value);
@@ -599,6 +603,7 @@ class NativeHud : public QObject {
     MusicLibrary::TrackAction m_dragAction = MusicLibrary::TrackAction::Play;
     MusicLibrary::TrackAction m_trackKeyAction = MusicLibrary::TrackAction::Preview;
     bool m_columnKeyPlays = false;
+    bool m_verticalCollections = ArchiveKeyboard::DefaultVerticalCollections;
     bool m_showArchiveTutorial = true;
     bool desktopSettingsWide() const;
     QRectF desktopSettingsViewport() const;

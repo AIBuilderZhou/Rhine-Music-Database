@@ -1695,8 +1695,10 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
         const double right = shortcutGuideRow(firstRowY + index * rowHeight, keyX, label, keys, longPress);
         guideRight = std::max(guideRight, right);
     };
-    row(0, "左右选曲", {"←", "→"});
-    row(1, "切换歌单 / 专辑", {"↑", "↓"});
+    row(0, m_verticalCollections ? "左右选曲" : "上下选曲",
+        m_verticalCollections ? QStringList{"←", "→"} : QStringList{"↑", "↓"});
+    row(1, "切换歌单 / 专辑",
+        m_verticalCollections ? QStringList{"↑", "↓"} : QStringList{"←", "→"});
 #ifdef Q_OS_MACOS
     row(2, "前后跳 8 首", {"Option", "↑ / ↓"});
 #else

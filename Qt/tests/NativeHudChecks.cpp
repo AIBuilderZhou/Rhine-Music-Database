@@ -186,7 +186,8 @@ bool checkSettingsSchema() {
              "menu-bar-lyrics",
 #endif
              "global-shortcuts-settings", "archive-shortcuts-settings", "single-play-mode",
-             "archive-disc-action", "archive-enter-action", "archive-track-key-action", "archive-column-key-action",
+             "archive-disc-action", "archive-enter-action", "archive-arrow-keys",
+             "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
              "detail-autoplay", "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
@@ -237,6 +238,27 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*caseAppearance, context, "invalid") != "classic" ||
         !Host::isPreferenceKey("case-appearance")) {
         qCritical() << "主题设置缺少默认值、莱茵/透明候选项、归一化或偏好键";
+        return false;
+    }
+    const auto *arrowKeys = SettingsSchema::find("archive-arrow-keys");
+    const auto *trackArrow = SettingsSchema::find("archive-track-key-action");
+    const auto *columnArrow = SettingsSchema::find("archive-column-key-action");
+    const auto arrowDefault = ArchiveKeyboard::DefaultVerticalCollections
+                                  ? QString::fromLatin1(ArchiveKeyboard::VerticalCollectionsValue)
+                                  : QString::fromLatin1(ArchiveKeyboard::VerticalTracksValue);
+    if (!arrowKeys || !trackArrow || !columnArrow ||
+        !Host::isPreferenceKey(ArchiveKeyboard::PreferenceKey) ||
+        SettingsSchema::resolvedDefault(*arrowKeys, context) != arrowDefault ||
+        SettingsSchema::choices(*arrowKeys, context).size() != 2 ||
+        SettingsSchema::normalize(*arrowKeys, context, "vertical-tracks") != "vertical-tracks" ||
+        SettingsSchema::normalize(*arrowKeys, context, "invalid") != arrowDefault ||
+        SettingsSchema::displayTitle(*trackArrow, context) !=
+            (ArchiveKeyboard::DefaultVerticalCollections ? QStringLiteral("左右方向键操作")
+                                                         : QStringLiteral("上下方向键操作")) ||
+        SettingsSchema::displayTitle(*columnArrow, context) !=
+            (ArchiveKeyboard::DefaultVerticalCollections ? QStringLiteral("上下方向键操作")
+                                                         : QStringLiteral("左右方向键操作"))) {
+        qCritical() << "方向键布局设置或关联标题缺少默认值、选项或归一化";
         return false;
     }
     const auto *mask = SettingsSchema::find("archive-mask");
@@ -3160,6 +3182,23 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         qCritical() << "Archive tutorial did not return after being enabled";
         return false;
     }
+    host.preferenceChanged("archive-arrow-keys", "vertical-tracks");
+    hud.draw(archive, 1920, 10.3);
+    const auto swappedTrackY = textY("上下选曲");
+    const auto swappedAlbumY = textY("切换歌单 / 专辑");
+    const auto upKeyY = textY("↑");
+    const auto leftKeyY = textY("←");
+    if (!swappedTrackY || textY("左右选曲") || !swappedAlbumY || !upKeyY || !leftKeyY ||
+        *upKeyY >= *leftKeyY) {
+        qCritical() << "Archive tutorial did not update for vertical-tracks arrow layout";
+        return false;
+    }
+    host.preferenceChanged("archive-arrow-keys", "vertical-collections");
+    hud.draw(archive, 1920, 10.4);
+    if (!textY("左右选曲") || textY("上下选曲")) {
+        qCritical() << "Archive tutorial did not restore vertical-collections arrow layout";
+        return false;
+    }
 
     host.preferenceChanged("archive-enter-action", "details");
     hud.draw(archive, 1920, 10.5);
@@ -5559,6 +5598,33 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Track preview from details changed playback";
         return false;
     }
+    // 切换方向键布局后，上下键应切歌、左右键应切换专辑/歌单。
+    host.preferenceChanged("archive-arrow-keys", "vertical-tracks");
+    host.preferenceChanged("archive-column-key-action", "preview");
+    hud.draw(archive, 1920, 58.2);
+    hud.key("ArrowUp", false);
+    if (music.current["id"] != "2") {
+        qCritical() << "ArrowUp did not move to previous track in vertical-tracks layout";
+        return false;
+    }
+    const int swappedColumn = music.archiveColumnPosition();
+    hud.key("ArrowRight", false);
+    if (music.archiveColumnPosition() != swappedColumn - 1) {
+        qCritical() << "ArrowRight did not move to previous collection in vertical-tracks layout";
+        return false;
+    }
+    hud.key("ArrowLeft", false);
+    if (music.archiveColumnPosition() != swappedColumn) {
+        qCritical() << "ArrowLeft did not return to collection in vertical-tracks layout";
+        return false;
+    }
+    hud.key("ArrowDown", false);
+    if (music.current["id"] != "3") {
+        qCritical() << "ArrowDown did not move to next track in vertical-tracks layout";
+        return false;
+    }
+    host.preferenceChanged("archive-column-key-action", "play");
+    host.preferenceChanged("archive-arrow-keys", "vertical-collections");
     const int originColumn = music.archiveColumnPosition();
     const auto discoveryPosition = int(music.archiveColumns().size()) - 3;
     const auto discovery = music.archiveColumns().at(discoveryPosition);

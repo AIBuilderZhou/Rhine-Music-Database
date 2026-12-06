@@ -71,6 +71,7 @@ struct SettingsContext {
 };
 
 using Predicate = bool (*)(const SettingsContext &);
+using TitleFn = QString (*)(const SettingsContext &);
 using LabelFn = QString (*)(const SettingsContext &, const SettingsValue &);
 using ChoicesFn = QVector<SettingChoice> (*)(const SettingsContext &);
 using DefaultTargetFn = QString (*)(const SettingsContext &);
@@ -106,6 +107,7 @@ struct SettingDescriptor {
     bool wrap = false;
     Predicate visible = nullptr;
     Predicate enabled = nullptr;
+    TitleFn title = nullptr;
     LabelFn label = nullptr;
     QString customRenderer;
     double customHeight = 0;
@@ -128,6 +130,7 @@ const QVector<SettingsSection> &sections();
 const SettingDescriptor *find(const QString &id);
 
 SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &context);
+QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context);
 QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context);

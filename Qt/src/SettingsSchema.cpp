@@ -46,6 +46,21 @@ QVector<SettingChoice> archiveTrackChoices() {
             {"details", QStringLiteral("展示详情")}};
 }
 
+bool archiveVerticalCollections(const SettingsContext &context) {
+    return ArchiveKeyboard::verticalCollections(
+        context.host ? context.host->preference(QLatin1String(ArchiveKeyboard::PreferenceKey)) : QString());
+}
+
+QString archiveTrackKeyTitle(const SettingsContext &context) {
+    return archiveVerticalCollections(context) ? QStringLiteral("左右方向键操作")
+                                               : QStringLiteral("上下方向键操作");
+}
+
+QString archiveColumnKeyTitle(const SettingsContext &context) {
+    return archiveVerticalCollections(context) ? QStringLiteral("上下方向键操作")
+                                               : QStringLiteral("左右方向键操作");
+}
+
 QString archivePreviewDefault(const SettingsContext &) {
     return PlatformFeatures::isIPad() ? QStringLiteral("preview") : QStringLiteral("play");
 }
@@ -792,6 +807,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = archiveEnterDefault,
              .choices = {{"details", "打开歌曲详情"}, {"play", "播放歌曲"}},
              .visible = desktopHudVisible});
+        add({.id = "archive-arrow-keys",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = ArchiveKeyboard::PreferenceKey,
+                         .actionPrefix = "setting:archive-arrow-keys:"},
+             .storage = StorageType::Enum,
+             .order = 123,
+             .titleEn = "ARROW KEY LAYOUT",
+             .titleZh = "方向键布局",
+             .defaultValue = ArchiveKeyboard::DefaultVerticalCollections
+                                 ? ArchiveKeyboard::VerticalCollectionsValue
+                                 : ArchiveKeyboard::VerticalTracksValue,
+             .choices = {{ArchiveKeyboard::VerticalCollectionsValue, QStringLiteral("左右选曲 / 上下换专辑")},
+                         {ArchiveKeyboard::VerticalTracksValue, QStringLiteral("上下选曲 / 左右换专辑")}},
+             .visible = desktopHudVisible});
         add({.id = "archive-track-key-action",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -799,12 +830,13 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-track-key-action",
                          .actionPrefix = "setting:archive-track-key-action:"},
              .storage = StorageType::Enum,
-             .order = 123,
+             .order = 124,
              .titleEn = "TRACK ARROW KEYS",
-             .titleZh = ArchiveKeyboard::VerticalCollections ? "左右方向键操作" : "上下方向键操作",
+             .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "左右方向键操作" : "上下方向键操作",
              .defaultValue = "preview",
              .choices = archiveTrackChoices(),
-             .visible = desktopHudVisible});
+             .visible = desktopHudVisible,
+             .title = archiveTrackKeyTitle});
         add({.id = "archive-column-key-action",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -812,12 +844,13 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-column-key-action",
                          .actionPrefix = "setting:archive-column-key-action:"},
              .storage = StorageType::Enum,
-             .order = 124,
+             .order = 125,
              .titleEn = "ALBUM ARROW KEYS",
-             .titleZh = ArchiveKeyboard::VerticalCollections ? "上下方向键操作" : "左右方向键操作",
+             .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "上下方向键操作" : "左右方向键操作",
              .defaultValue = "preview",
              .choices = {{"preview", QStringLiteral("预览专辑")}, {"play", QStringLiteral("直接切换播放")}},
-             .visible = desktopHudVisible});
+             .visible = desktopHudVisible,
+             .title = archiveColumnKeyTitle});
         add({.id = "archive-wheel-action",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -825,7 +858,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-wheel-action",
                          .actionPrefix = "setting:archive-wheel-action:"},
              .storage = StorageType::Enum,
-             .order = 125,
+             .order = 126,
              .titleEn = "MOUSE WHEEL",
              .titleZh = "鼠标滚轮操作",
              .defaultValue = "play",
@@ -839,7 +872,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-drag-action",
                          .actionPrefix = "setting:archive-drag-action:"},
              .storage = StorageType::Enum,
-             .order = 126,
+             .order = 127,
              .titleEn = "DISC DRAG",
              .titleZh = "拖动唱片的操作",
              .defaultValue = "play",
@@ -1343,6 +1376,13 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
     value.integer = value.canonical.toInt(&ok);
     value.valid = ok || !value.canonical.isEmpty();
     return value;
+}
+
+QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext &context) {
+    if (descriptor.title) {
+        return descriptor.title(context);
+    }
+    return descriptor.titleZh;
 }
 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context) {

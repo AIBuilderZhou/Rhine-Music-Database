@@ -449,10 +449,11 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 }
                 const QRectF control{Right - controlWidth, y, controlWidth, touchSize};
                 const double titleWidth = control.left() - Left - 16.;
-                const auto titleLines = c.wrap(descriptor.titleZh, titleWidth, 14., "demibold");
+                const auto &rowTitle = row.title.isEmpty() ? descriptor.titleZh : row.title;
+                const auto titleLines = c.wrap(rowTitle, titleWidth, 14., "demibold");
                 const auto lineCount = std::min<qsizetype>(2, titleLines.size());
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
-                c.paragraph(descriptor.titleZh, Left + 6., labelTop, 14., titleWidth,
+                c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
                             row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
                 c.paragraph(settingNote(descriptor), Left + 6., y + touchSize, 12., Width - 12., c.muted,
                             "regular", 0, NotePitch / 12.);
