@@ -53,7 +53,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "taskbar cover and buttons use a hidden owned tab");
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
-        const auto saved = engine.host.preference("taskbar-title");
+        check(engine.host.preference("taskbar-title").isEmpty(), "taskbar test starts with an empty preference");
         const auto appCaption = caption(hwnd);
         const auto tabCaption = caption(tab);
         const auto softwareSuffix = QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
@@ -82,8 +82,6 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         emit player.changed();
         check(caption(hwnd) == appCaption && caption(tab) == tabCaption,
               "clearing playback restores the original captions");
-
-        engine.host.setPreference("taskbar-title", saved);
     }
     MSG preview{};
     preview.hwnd = hwnd;
