@@ -357,12 +357,8 @@ class Renderer {
     QRhiTexture *decorationTextureHigh = nullptr, *decorationTextureLow = nullptr,
                 *placeholderCover = nullptr, *letteringTextureFront = nullptr,
                 *letteringTextureSpine = nullptr;
-    // Keep the tile size in sync with the atlas lookup in the optical fragment shaders.
-    static constexpr int SpineWidth = ArchiveTextureWorker::SpineWidth;
-    static constexpr int SpineHeight = ArchiveTextureWorker::SpineHeight;
-    static constexpr int SpineColumns = 64;
-    static constexpr int SpineRows = 8;
-    static constexpr qint64 SpineTileBytes = SpineWidth * SpineHeight * 4;
+    static constexpr int SpineColumns = ArchiveTextureWorker::SpineColumns;
+    static constexpr int SpineRows = ArchiveTextureWorker::SpineRows;
     static constexpr int SpinePaintLimit = 4;
     static constexpr qint64 SpineUploadLimit = 96 * 1024;
     static constexpr qint64 SpinePaintTimeLimitNs = 1'000'000;
@@ -401,6 +397,7 @@ class Renderer {
     bool archiveIndexPending = false;
     float selectedEmission = 1.f;
     QRhiTexture *archiveSpineAtlas = nullptr;
+    int archiveSpineScale = ArchiveTextureWorker::NativeSpineScale;
     QHash<QString, int> archiveSpineIndices;
     QColor defaultSpineColor{0x71, 0x60, 0x4f};
     int defaultSpineRgb = packSealRgb(defaultSpineColor);
@@ -1343,15 +1340,35 @@ class Renderer {
     }
 
     void initializeArchiveSpines() {
-        if (archiveSpineAtlas) {
+        const int scale = ArchiveTextureWorker::spineScaleQuarter(
+            size, viewSize, rhi->resourceLimit(QRhi::TextureSizeMax));
+        if (archiveSpineAtlas && archiveSpineScale == scale) {
             return;
         }
-        archiveSpineAtlas = texture({SpineWidth * SpineColumns, SpineHeight * SpineRows}, QRhiTexture::RGBA8);
-        archiveSpineTiles.resize(SpineColumns * SpineRows);
-        const auto paper = ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor});
+        if (archiveSpineAtlas) {
+            invalidateBindings(archiveSpineAtlas);
+            const auto bindings = materialBindings.take(archiveSpineAtlas);
+            for (const auto &entry : bindings) {
+                retire(entry.bindings);
+            }
+            retire(archiveSpineAtlas);
+        }
+        archiveSpineScale = scale;
+        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
+        archiveSpineAtlas = texture({tile.width() * SpineColumns, tile.height() * SpineRows}, QRhiTexture::RGBA8);
+        archiveSpineTiles.fill(SpineTile{}, SpineColumns * SpineRows);
+        archiveSpineIndices.clear();
+        archiveSpineSlots.clear();
+        archiveSpineReveal.clear();
+        archiveSpineOpacity.clear();
+        revealingSpineText.clear();
+        archiveSpineRevealing = false;
+        archiveSpinePending = true;
+        const auto paper =
+            ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor, scale});
         const QRhiTextureSubresourceUploadDescription paperUpload(paper);
         updates->uploadTexture(archiveSpineAtlas, QRhiTextureUploadDescription({0, 0, paperUpload}));
-        if (glassSpineMesh >= 0) {
+        if (glassSpineMesh >= 0 || archiveSpinePlane) {
             return;
         }
         const auto y0 = 0.20f;
@@ -1470,9 +1487,12 @@ class Renderer {
         }
         auto available = std::count_if(std::next(archiveSpineTiles.cbegin()), archiveSpineTiles.cend(),
                                        [this](const SpineTile &tile) { return tile.frame != generation; });
+        const auto tileSize = ArchiveTextureWorker::spineTileSize(archiveSpineScale);
+        const qint64 tileBytes = qint64(tileSize.width()) * tileSize.height() * 4;
+        const qint64 spineUploadLimit = std::max(SpineUploadLimit, 2 * tileBytes);
         const qint64 uploadBytes = uploadBudget > 0
-                                       ? std::min(SpineUploadLimit, uploadBudget - uploadedThisFrame)
-                                       : SpineUploadLimit;
+                                       ? std::min(spineUploadLimit, uploadBudget - uploadedThisFrame)
+                                       : spineUploadLimit;
         archiveSpineSlots.fill(0, archiveSpineEntries.size());
         QList<QRhiTextureUploadEntry> uploads;
         auto *worker = startArchiveTextureWorker();
@@ -1508,9 +1528,9 @@ class Renderer {
                 archiveSpinePending |= hasHeldTiles;
                 continue;
             }
-            const ArchiveTextureWorker::SpineRequest request{entry.title, color};
+            const ArchiveTextureWorker::SpineRequest request{entry.title, color, archiveSpineScale};
             if (!referenceRender &&
-                (uploads.size() >= SpinePaintLimit || (uploads.size() + 1) * SpineTileBytes > uploadBytes ||
+                (uploads.size() >= SpinePaintLimit || (uploads.size() + 1) * tileBytes > uploadBytes ||
                  (!uploads.isEmpty() && preparation.nsecsElapsed() >= SpinePaintTimeLimitNs))) {
                 // Rendering can prepare the next batch even when this frame cannot upload it.
                 queueSpine(request);
@@ -1555,7 +1575,7 @@ class Renderer {
             }
             QRhiTextureSubresourceUploadDescription upload(pixels);
             upload.setDestinationTopLeft(
-                {(index % SpineColumns) * SpineWidth, (index / SpineColumns) * SpineHeight});
+                {(index % SpineColumns) * tileSize.width(), (index / SpineColumns) * tileSize.height()});
             uploads.append(QRhiTextureUploadEntry(0, 0, upload));
             const auto fadeStart = fadeFrom > 0 ? archiveTextTime : -SpineFadeDurationMs;
             if (fadeFrom > 0) {

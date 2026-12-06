@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QJsonObject>
 #include <QThread>
+#include <algorithm>
 
 namespace {
 bool checkArchiveTextReveal() {
@@ -145,9 +146,31 @@ bool checkColdRackLift(const QString &root) {
 }
 
 bool checkArchiveTextureWorker(Glyphs &glyphs) {
+    constexpr QSize display(1920, 1080);
+    for (const auto percent : {50, 60, 75, 90, 100, 125, 150, 175, 200}) {
+        const QSize render(display.width() * percent / 100, display.height() * percent / 100);
+        const auto scale = ArchiveTextureWorker::spineScaleQuarter(render, display, 4096);
+        const auto expectedPercent = std::max(100, percent);
+        const QSize expected(24 * expectedPercent / 100, 256 * expectedPercent / 100);
+        if (ArchiveTextureWorker::spineTileSize(scale) != expected) {
+            qCritical() << "Wrong spine tile size at render scale" << percent;
+            return false;
+        }
+    }
+    for (const auto limit : {1024, 2048, 3072, 4096}) {
+        const auto scale = ArchiveTextureWorker::spineScaleQuarter(display * 2, display, limit);
+        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
+        if (tile.width() * ArchiveTextureWorker::SpineColumns > limit ||
+            tile.height() * ArchiveTextureWorker::SpineRows != limit) {
+            qCritical() << "Spine atlas did not use a supported tier at texture limit" << limit;
+            return false;
+        }
+    }
+
     using Spine = ArchiveTextureWorker::SpineRequest;
     const Spine oldSpine{QStringLiteral("塞壬 / Archive 01"), QColor("#72604f")};
     const Spine recolored{oldSpine.title, QColor("#315574")};
+    const Spine highResolution{oldSpine.title, oldSpine.color, ArchiveTextureWorker::NativeSpineScale * 2};
     const ArchiveHudLabel::Content hud{QStringLiteral("视相博物馆：演化"), 14, 5, "album", true};
     const auto expectedHud = ArchiveTextureWorker::paintHud(hud);
     if (expectedHud.size() != ArchiveHudLabel::MaxMipLevel + 1) {
@@ -156,24 +179,26 @@ bool checkArchiveTextureWorker(Glyphs &glyphs) {
     for (bool glass : {false, true}) {
         ArchiveTextureWorker worker(glyphs, glass);
         worker.prefetchSpines({oldSpine});
-        worker.prefetchSpines({recolored, oldSpine});
+        worker.prefetchSpines({highResolution, recolored, oldSpine});
         worker.prefetchHud({hud});
         QElapsedTimer deadline;
         deadline.start();
-        QImage spine, old;
+        QImage spine, old, high;
         QList<QImage> levels;
         while (deadline.elapsed() < 10000) {
             spine = worker.spine(recolored);
             old = worker.spine(oldSpine);
+            high = worker.spine(highResolution);
             levels = worker.hud(hud);
-            if (!spine.isNull() && !old.isNull() && !levels.isEmpty()) {
+            if (!spine.isNull() && !old.isNull() && !high.isNull() && !levels.isEmpty()) {
                 break;
             }
             QCoreApplication::processEvents();
             QThread::msleep(2);
         }
-        if (levels != expectedHud || spine.isNull() || old.isNull() ||
+        if (levels != expectedHud || spine.isNull() || old.isNull() || high.size() != QSize(48, 512) ||
             spine != ArchiveTextureWorker::paintSpine(glyphs, glass, recolored) ||
+            high != ArchiveTextureWorker::paintSpine(glyphs, glass, highResolution) ||
             old != ArchiveTextureWorker::paintSpine(glyphs, glass, oldSpine) || old == spine) {
             qCritical() << "Archive worker returned missing or different texture pixels";
             return false;

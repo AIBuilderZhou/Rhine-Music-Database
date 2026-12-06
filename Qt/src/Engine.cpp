@@ -136,6 +136,15 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
             emit stateChanged();
         }
     });
+#else
+    connect(&host, &Host::preferenceChanged, this, [this](const QString &key) {
+        if (key == "render-scale" || key == "supersample" || key == "aa-mode" || key == "aa-scale" ||
+            key == "fsr-quality") {
+            // These settings update the environment after the preference signal; a queued redraw
+            // lets a settled scene resize even if its geometry and HUD did not change.
+            resetTemporalState();
+        }
+    }, Qt::QueuedConnection);
 #endif
     const auto caseOverride = qEnvironmentVariable("RHINE_CASE_APPEARANCE").trimmed();
     const QString initialCase =
