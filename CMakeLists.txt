@@ -875,6 +875,13 @@ if(WIN32)
     target_include_directories(RhineWindowsBridgeProxyRegression PRIVATE Qt/src)
     target_link_libraries(RhineWindowsBridgeProxyRegression PRIVATE Qt6::Network)
     add_test(NAME qt_windows_bridge_proxy_regression COMMAND RhineWindowsBridgeProxyRegression)
+    qt_add_executable(RhineWindowsWindowSizeRegression Qt/tests/WindowsWindowSizeChecks.cpp
+                      Qt/src/WindowsWindowSize.cpp Qt/src/AppStorage.cpp)
+    target_include_directories(RhineWindowsWindowSizeRegression PRIVATE Qt/src)
+    target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
+    add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
