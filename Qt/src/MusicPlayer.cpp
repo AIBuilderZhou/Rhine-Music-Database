@@ -7,10 +7,9 @@
 #include <QUrl>
 #include <QJsonDocument>
 #include <QPointer>
-#ifdef Q_OS_WIN
 #include <QRandomGenerator>
 #include <QTimer>
-#endif
+#include <QDateTime>
 #include <QUuid>
 #include <QRegularExpression>
 #include <algorithm>
