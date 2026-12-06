@@ -964,7 +964,7 @@ bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJ
         qCritical() << "Could not set the active collection for the detail card";
         return false;
     }
-    music.directory->index = 1;
+    music.selectDirectory(1, "detail");
     music.showDirectoryInfo();
     hud.draw(frame, 1280., 51.);
     const auto renderedText = [&](const QString &text) -> QJsonArray {
@@ -1000,12 +1000,118 @@ bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJ
         qCritical() << "Compact collection details lost the disabled playback control or selection note";
         return false;
     }
-    if (!music.openArchiveSnapshot("另一张歌单", {playing, previous}, previous, false, true)) {
+    if (!music.openArchiveSnapshot("另一张歌单", {previous, playing}, previous, false, true)) {
         return false;
     }
     music.showDirectoryInfo();
     hud.draw(frame, 1280., 53.);
-    return hasAction(hud.hits, "music:play-loaded");
+    if (!hasAction(hud.hits, "music:play-loaded") || !renderedText(QStringLiteral("（上次选择）")).isEmpty()) {
+        qCritical() << "An unopened track was marked as the last selection";
+        return false;
+    }
+    music.selectDirectory(0, "detail");
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 54.);
+    if (renderedText(QStringLiteral("（上次选择）")).isEmpty()) {
+        qCritical() << "An explicit selection of the first track was not remembered";
+        return false;
+    }
+
+    music.setDesktopArchiveEnabled(false);
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = MusicData::item("playlist", "61", "移动端播放来源", {}, music.provider);
+    music.directory->songs = {playing, previous};
+    music.directory->ids = {playing["id"], previous["id"]};
+    music.showDirectoryInfo();
+    music.playDirectory(true);
+    if (music.archiveSelectionIsPlaybackSource() || !music.directoryIsPlaybackSource()) {
+        qCritical() << "Playback source was not recognized without the desktop archive";
+        return false;
+    }
+    music.showDirectoryInfo();
+    hud.draw(frame, 440., 55.);
+    if (renderedText(QStringLiteral("正在播放")).isEmpty() || hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Mobile collection details did not disable the button for its playback source";
+        return false;
+    }
+    // Two collections can contain the same playing track.
+    music.directory = std::make_shared<MusicDirectory>(*music.directory);
+    music.directory->item = MusicData::item("playlist", "62", "其它移动端歌单", {}, music.provider);
+    music.showDirectoryInfo();
+    hud.draw(frame, 440., 56.);
+    return !music.directoryIsPlaybackSource() && hasAction(hud.hits, "music:play-loaded");
+}
+
+bool checkRenderScaleStepper(Glyphs &glyphs) {
+    const auto *descriptor = SettingsSchema::find("render-scale");
+    const auto sections = SettingsSchema::sections();
+    const auto section = std::find_if(sections.cbegin(), sections.cend(), [](const auto &entry) {
+        return entry.id == SettingsSchema::SectionId::Rendering;
+    });
+    if (!descriptor || section == sections.cend()) {
+        return false;
+    }
+
+    const auto savedTextScale = glyphs.textScale();
+    const auto savedRenderScale = qgetenv("RHINE_RENDER_SCALE");
+    const auto savedSupersample = qgetenv("RHINE_SUPERSAMPLE");
+    const auto restore = qScopeGuard([&] {
+        glyphs.setTextScale(savedTextScale);
+        for (const auto &[key, value] : {std::pair{"RHINE_RENDER_SCALE", savedRenderScale},
+                                         std::pair{"RHINE_SUPERSAMPLE", savedSupersample}}) {
+            if (value.isNull()) {
+                qunsetenv(key);
+            } else {
+                qputenv(key, value);
+            }
+        }
+    });
+    SettingsCard::Model model;
+    model.desktop = true;
+    model.viewport = {0, 0, 750, 420};
+    model.sections.append({&*section, {SettingsCard::RowModel{.descriptor = descriptor}}});
+    auto &row = model.sections.first().rows.first();
+    row.numericValues = descriptor->steps;
+    QHash<QString, QPointF> text;
+    QStringList actions;
+    const auto noop = [](auto &&...) {};
+    const SettingsCard::Canvas canvas{
+        noop,
+        [&](const QString &value, double x, double y, double, QString, double, QJsonArray) {
+            text.insert(value, {x, y});
+        },
+        [&glyphs](QString value, double size, double width, const QString &weight) {
+            return glyphs.width(value, size, weight) <= width ? value : QStringLiteral("…");
+        },
+        [&](double, double, double, double, QString action, QString) { actions.append(action); },
+        noop, noop, noop};
+    const SettingsSchema::SettingsContext context;
+    for (const double textScale : {1., 1.3}) {
+        model.textScale = textScale;
+        glyphs.setTextScale(textScale);
+        for (const int factor : {1, 2}) {
+            qputenv("RHINE_SUPERSAMPLE", QByteArray::number(factor));
+            for (const int percent : descriptor->steps) {
+                qputenv("RHINE_RENDER_SCALE", QByteArray::number(percent));
+                row.value = SettingsSchema::read(*descriptor, context);
+                row.label = SettingsSchema::displayLabel(*descriptor, context);
+                row.decrementValue = SettingsSchema::nextValue(*descriptor, context, -1);
+                row.incrementValue = SettingsSchema::nextValue(*descriptor, context, 1);
+                text.clear();
+                actions.clear();
+                SettingsCard::paint(model, SettingsCard::layout(model), {}, canvas);
+                const QString value = QString::number(percent) + "%";
+                const auto note = row.label.section(QStringLiteral(" · "), 1);
+                if (!text.contains(value) || (!note.isEmpty() &&
+                        (!text.contains(note) || text[note].y() <= text[value].y())) ||
+                    !actions.contains(QStringLiteral("render-scale:") + QString::number(percent))) {
+                    qCritical() << "Render scale stepper lost a value, note or hit target" << row.label << textScale;
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 /** 歌曲详情里的同专辑曲目测试 */
@@ -6808,6 +6914,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
+    ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
     ok &= record("desktop lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1920));
     ok &= record("compact lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 393. * 1080 / 852));

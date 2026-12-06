@@ -64,6 +64,10 @@ QJsonObject PlaybackQueue::current() const {
     return at(m_index);
 }
 
+const QString &PlaybackQueue::collectionKey() const {
+    return m_collectionKey;
+}
+
 int PlaybackQueue::indexOf(const QJsonObject &track) const {
     const auto key = identity(track);
     for (int row = 0; row < m_items.size(); ++row) {
@@ -121,10 +125,11 @@ void PlaybackQueue::replace(const QJsonArray &values, const QJsonObject &selecte
     publish(sanitized(values), selected.isEmpty() ? QString() : identity(selected));
 }
 
-void PlaybackQueue::syncSnapshot(const QJsonArray &values, int row) {
+void PlaybackQueue::syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey) {
     cancelLoad();
     m_items = sanitized(values);
     m_index = row >= 0 && row < m_items.size() ? row : -1;
+    m_collectionKey = collectionKey;
 }
 
 void PlaybackQueue::select(int row) {
@@ -511,7 +516,7 @@ void PlaybackQueue::fetchNext() {
         [owner = QPointer(this), generation] { return owner && owner->m_generation == generation; });
 }
 
-void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrate) {
+void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrate, const QString &collectionKey) {
     cancelLoad();
     QJsonArray ids;
     QJsonArray complete;
@@ -531,6 +536,7 @@ void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrat
     if (hydrate) {
         load(ids, complete);
     }
+    m_collectionKey = collectionKey;
 }
 
 QJsonArray PlaybackQueue::toJson() const {

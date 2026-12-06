@@ -672,7 +672,7 @@ void NativeHud::container(double width, double opacity) {
     const auto description = item["description"].toString();
     card.quote = description.isEmpty() ? "暂无简介" : description;
     if (!albums) {
-        const bool playingCollection = music.archiveSelectionIsPlaybackSource();
+        const bool playingCollection = music.directoryIsPlaybackSource();
         card.playAll = {playingCollection ? QStringLiteral("正在播放") : QStringLiteral("▶  播放全部"),
                         "music:play-loaded", false, !playingCollection};
     }
@@ -762,9 +762,10 @@ void NativeHud::container(double width, double opacity) {
         card.hint = m_sortNotice;
     }
     const int directoryIndex = music.directory ? music.directory->index : -1;
+    const auto lastSelectedTrack = music.directory ? music.directory->lastSelectedTrack : QString();
     const auto playingIdentity =
         music.player.current.isEmpty() ? QString() : PlaybackQueue::identity(music.player.current);
-    const auto rowAt = [this, songs, order = m_trackOrder, albums, directoryIndex,
+    const auto rowAt = [this, songs, order = m_trackOrder, albums, directoryIndex, lastSelectedTrack,
                         playingIdentity](int index) {
         const int rawIndex = order.at(index);
         const auto song = songs.at(rawIndex).toObject();
@@ -782,9 +783,10 @@ void NativeHud::container(double width, double opacity) {
                 entry.stamp = "专辑";
             }
         }
+        const auto trackIdentity = PlaybackQueue::identity(song);
         entry.current = (albums && directoryIndex == rawIndex) ||
-                        (!playingIdentity.isEmpty() && PlaybackQueue::identity(song) == playingIdentity);
-        if (!albums && directoryIndex == rawIndex && !entry.current) {
+                        (!playingIdentity.isEmpty() && trackIdentity == playingIdentity);
+        if (!albums && !lastSelectedTrack.isEmpty() && trackIdentity == lastSelectedTrack && !entry.current) {
             entry.titleNote = QStringLiteral("（上次选择）");
         }
         entry.action = (albums ? "music:artist-album:" : "music:track:") + QString::number(rawIndex);

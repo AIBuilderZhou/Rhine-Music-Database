@@ -20,6 +20,7 @@ QJsonObject directoryState(const MusicDirectory &folder) {
             {"albums", folder.albums},
             {"cursor", folder.cursor},
             {"index", folder.index},
+            {"lastSelectedTrack", folder.lastSelectedTrack},
             {"anchor", folder.anchor},
             {"page", folder.page},
             {"parentPhysical", folder.parentPhysical},
@@ -192,6 +193,7 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->albums = value["albums"].toArray();
         folder->cursor = std::clamp(value["cursor"].toInt(), 0, int(folder->ids.size()));
         folder->index = std::clamp(value["index"].toInt(), 0, std::max(0, int(folder->songs.size()) - 1));
+        folder->lastSelectedTrack = value["lastSelectedTrack"].toString();
         folder->anchor = std::clamp(value["anchor"].toInt(), 0, 39);
         folder->page = folder->index / 40 * 40;
         folder->parentPhysical = std::clamp(value["parentPhysical"].toInt(), 0, 39);

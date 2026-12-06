@@ -25,6 +25,7 @@ class PlaybackQueue : public QObject {
     QJsonObject at(int row) const;
     int index() const;
     QJsonObject current() const;
+    const QString &collectionKey() const;
     int indexOf(const QJsonObject &track) const;
     int indexOfId(const QString &id) const;
     bool isLoading() const;
@@ -32,7 +33,7 @@ class PlaybackQueue : public QObject {
     /// 用完整曲目替换队列；selected 非空时按歌曲身份选中。
     void replace(const QJsonArray &values, const QJsonObject &selected = {});
     /// 同步服务端快照；调用方负责通知界面，避免中间状态被提前绘制。
-    void syncSnapshot(const QJsonArray &values, int row);
+    void syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey = {});
     void select(int row);
     /// 保持已选中的同一首歌，否则查找或追加到队尾。
     void selectTrack(const QJsonObject &track);
@@ -55,7 +56,7 @@ class PlaybackQueue : public QObject {
     void selectCollectionTrack(const QString &key, const QJsonArray &ids, const QJsonArray &known,
                                const QJsonObject &track, bool replace = false);
     /// 恢复会话；只有完整曲目会立即进入队列，占位 ID 在后台补全。
-    void restore(const QJsonArray &saved, int savedIndex, bool hydrate);
+    void restore(const QJsonArray &saved, int savedIndex, bool hydrate, const QString &collectionKey = {});
 
     QJsonArray toJson() const;
 

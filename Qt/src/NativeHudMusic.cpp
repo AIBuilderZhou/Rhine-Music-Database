@@ -220,6 +220,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto title = music.keyword.isEmpty() ? QStringLiteral("检索")
                                                        : QStringLiteral("检索 · %1").arg(music.keyword);
             if (music.openArchiveSnapshot(title, songs, selected, name == "search-play")) {
+                music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
                 closeModal();
             }
             return;
