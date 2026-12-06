@@ -191,6 +191,16 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             m_player.toggle();
         } else if (action == "prev" || action == "previous" || action == "next") {
             m_player.next(action == "next" ? 1 : -1);
+        } else if (action == "raise") {
+            m_interfaceSession.show();
+        } else if (action == "quit") {
+            shutdown();
+            return;
+        } else if (action.startsWith("volume:")) {
+            // 走 MusicPlayer::volume，系统面板调音量也会同步持久化 volume 偏好。
+            m_player.volume(action.mid(7).toDouble());
+        } else if (action.startsWith("seek:")) {
+            m_host.mediaControl("seek", action.mid(5).toDouble());
         }
 #ifdef Q_OS_WIN
         saveSession();
@@ -246,6 +256,10 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
     m_poll.setInterval(250);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         m_player.tick(m_clock.elapsed() / 1000.0, true);
+#ifdef Q_OS_LINUX
+        // MPRIS 的曲目、进度与播放状态由服务持有；Host 内部按 1 秒节流后上报。
+        m_host.mediaState();
+#endif
         publish();
     });
     m_poll.start();

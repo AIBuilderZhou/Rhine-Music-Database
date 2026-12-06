@@ -24,6 +24,7 @@
 #include <QPointer>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -797,6 +798,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
 
     auto model = categorizedSettingsModel();
     findSettingsMatches(model, search);
+    std::optional<QRectF> settingsFocusControl;
     if (!search.isEmpty()) {
         const double height = m_settingsMatches.size() * SettingsResultHeight;
         settingsContentBottom = SettingsViewportTop + height;
@@ -849,26 +851,56 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         model.scroll = settingsScroll =
             HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
         paintSettingsCards(model, layout);
+        // 数值步进器的焦点动作落在“+”按钮上；直接按命中区画描边会只圈住右侧按钮，
+        // 看起来像强调圈整体偏移。这里记录整块控件，焦点圈统一贴住滑块外框。
+        for (const auto &section : layout.sections) {
+            for (const auto &row : section.rows) {
+                const auto &descriptor = *row.row->descriptor;
+                const auto kind = descriptor.kind;
+                if (kind != SettingsSchema::SettingKind::Stepper &&
+                    kind != SettingsSchema::SettingKind::Slider) {
+                    continue;
+                }
+                // 滑块的焦点可能落在轨道上的任意一档、减号或加号；它们共用
+                // actionPrefix，只要前缀匹配就把强调圈画在整块控件上。
+                const auto prefix = descriptor.binding.actionPrefix;
+                if ((!prefix.isEmpty() && m_settingsFocus.startsWith(prefix)) ||
+                    settingFocusAction(*row.row) == m_settingsFocus) {
+                    // layout 里的控件坐标尚未扣滚动量；焦点圈必须与 paint 使用同一坐标系。
+                    settingsFocusControl = row.control.translated(0., -model.scroll);
+                    break;
+                }
+            }
+            if (settingsFocusControl) {
+                break;
+            }
+        }
     } else {
         settingsContentBottom = SettingsViewportTop;
         settingsScroll = 0.;
     }
 
     if (!m_settingsFocus.isEmpty() && m_settingsFocus != "settings:search") {
-        for (const auto &entry : hits) {
-            const auto element = entry.toObject();
-            if (element.value("action").toString() != m_settingsFocus) {
-                continue;
+        QRectF focusRect;
+        if (settingsFocusControl) {
+            focusRect = *settingsFocusControl;
+        } else {
+            for (const auto &entry : hits) {
+                const auto element = entry.toObject();
+                if (element.value("action").toString() != m_settingsFocus) {
+                    continue;
+                }
+                focusRect = QRectF(element.value("x").toDouble(), element.value("y").toDouble(),
+                                   element.value("width").toDouble(),
+                                   element.value("height").toDouble());
+                break;
             }
-            const auto x = element.value("x").toDouble();
-            const auto y = element.value("y").toDouble();
-            const auto w = element.value("width").toDouble();
-            const auto h = element.value("height").toDouble();
-            fill(x, y, w, 2., accent);
-            fill(x, y + h - 2., w, 2., accent);
-            fill(x, y, 2., h, accent);
-            fill(x + w - 2., y, 2., h, accent);
-            break;
+        }
+        if (!focusRect.isEmpty()) {
+            fill(focusRect.left(), focusRect.top(), focusRect.width(), 2., accent);
+            fill(focusRect.left(), focusRect.bottom() - 2., focusRect.width(), 2., accent);
+            fill(focusRect.left(), focusRect.top(), 2., focusRect.height(), accent);
+            fill(focusRect.right() - 2., focusRect.top(), 2., focusRect.height(), accent);
         }
     }
 }

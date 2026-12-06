@@ -65,6 +65,10 @@ find_package(
 if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # MPRIS：Linux 桌面媒体控件通过会话 D-Bus 发现播放器。
+    find_package(Qt6 6.12 REQUIRED COMPONENTS DBus)
+endif()
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate REQUIRED)
 endif()
@@ -364,6 +368,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
     target_link_libraries(
         RhinePlaybackCore
         PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+               $<$<PLATFORM_ID:Linux>:Qt6::DBus>
         PRIVATE Qt6::MultimediaPrivate)
     if(MSVC)
         target_compile_options(RhinePlaybackCore PRIVATE /utf-8)
@@ -386,6 +391,7 @@ target_compile_definitions(
 target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+           $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
 if(NOT RHINE_MOBILE_PLATFORM)
     target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
