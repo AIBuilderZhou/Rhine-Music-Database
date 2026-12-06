@@ -31,6 +31,10 @@ struct State {
     bool likeKnown = false;
     bool canLike = false;
     bool musicVideo = false;
+    bool sleepTimerActive = false;
+    bool sleepTimerWaitingTrack = false;
+    double sleepTimerAnimTime = -1.;
+    QString sleepTimerLabel;
 };
 
 enum class Surface { Embedded, Floating };
