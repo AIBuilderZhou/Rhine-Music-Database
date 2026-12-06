@@ -1636,7 +1636,7 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
         QPainter painter(&pixels);
         painter.fillRect(0, 0, pixels.width() / 2, pixels.height(), Qt::white);
         painter.translate(-bounds.topLeft());
-        glyphs.commands(painter, QJsonArray{player}, [](QString) { return QImage(); });
+        glyphs.commands(painter, QJsonArray{QJsonValue(player)}, [](QString) { return QImage(); });
         painter.end();
 
         const int middle = pixels.height() / 2;
@@ -4873,7 +4873,22 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
 bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObject &content) {
     Host host(root, true);
     MusicLibrary music(&host, content);
-    music.provider = music.api.provider = hudTestProvider();
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!predicate() && timer.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return predicate();
+    };
+    // The default provider can be Siren, whose asynchronous startup updates the playlist lane.
+    if (!waitFor([&] { return !music.sourceLoading(); })) {
+        qCritical() << "The default catalog did not settle before setting up the pagination fixture";
+        return false;
+    }
+    music.provider = music.api.provider = "archive-pagination-fixture";
+    music.uid = "pagination-fixture";
     music.hasMore.fill(false);
     music.frame["mode"] = "archive";
     const auto album = MusicData::item("album", "301", "倒序专辑", {}, music.provider);
@@ -4886,49 +4901,56 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
     music.lists[1] = {track(1)};
     music.lists[2] = {playlist};
     int playlistRequests = 0;
-    host.fixture = [&](const QString &route, const QJsonObject &parameters) {
+    bool requestedTrackLyrics = false;
+    QList<QJsonArray> requestedPages;
+    host.fixture = [&](const QString &route, const QJsonObject &parameters) -> QJsonObject {
+        const auto argument = parameters["args"].toArray().at(0);
         QJsonArray items;
-        if (route.endsWith("/detail") && parameters["args"].toArray().first().toObject()["id"] == "301") {
+        if (route.endsWith("/detail") && argument.toObject()["id"] == "301") {
             items = {album, QJsonArray{track(1), track(2)}, QJsonArray{"1", "2", "3", "4"}};
-        } else if (route.endsWith("/detail") &&
-                   parameters["args"].toArray().first().toObject()["id"] == "302") {
+        } else if (route.endsWith("/detail") && argument.toObject()["id"] == "302") {
             ++playlistRequests;
             items = {playlist, QJsonArray{track(5)}, QJsonArray{"5"}};
         } else if (route.endsWith("/songs")) {
+            requestedPages.append(argument.toArray());
             items = {track(3), track(4)};
+        } else {
+            if (route == "/native/archive-pagination-fixture/lyrics" && argument.toObject()["id"] == "5") {
+                requestedTrackLyrics = true;
+            }
+            return {{"body", QJsonObject{{"code", 404}}}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", items}}}};
     };
-    const auto waitFor = [](const auto &predicate) {
-        QElapsedTimer timer;
-        timer.start();
-        while (!predicate() && timer.elapsed() < 3000) {
-            QCoreApplication::processEvents();
-            QThread::msleep(1);
-        }
-        return predicate();
-    };
+    const auto clearFixture = qScopeGuard([&host] { host.fixture = {}; });
     music.setDesktopArchiveEnabled(true);
     if (music.archiveSourceLane() != 1 || !music.openArchiveCollection(playlist, false) ||
         !waitFor([&] { return music.current["id"] == "5"; }) || music.archiveSourceLane() != 2) {
+        qCritical() << "Opening an online playlist did not select its track and source lane";
         return false;
     }
     if (!music.openArchiveCollection(album, false, true) || !music.directoryLoading) {
+        qCritical() << "Opening a discovered album did not start loading its track list";
         return false;
     }
     music.showDirectoryInfo();
     if (!waitFor([&] { return !music.directoryLoading; }) || !music.directoryInfo ||
         music.current["kind"] != "album" || music.tracks.size() != 2) {
+        qCritical() << "Album details were lost while the initial page was loading";
         return false;
     }
     music.returnToDirectory();
     music.setDirectorySort("none", true);
     if (!music.archiveSelectTrack(1, false) || music.current["id"] != "1" ||
-        !music.archiveMoveTrack(1, false) || !waitFor([&] { return music.current["id"] == "4"; })) {
+        !music.archiveMoveTrack(1, false) || !waitFor([&] { return music.current["id"] == "4"; }) ||
+        requestedPages != QList<QJsonArray>{QJsonArray{"3", "4"}}) {
+        qCritical() << "Descending pagination did not consume the next source page and wrap in display order"
+                    << requestedPages << music.current["id"];
         return false;
     }
     if (!music.openArchiveCollection(playlist, false) ||
         music.current["id"] != "5" || music.directoryLoading || playlistRequests != 1) {
+        qCritical() << "Returning to the playlist did not restore its loaded track" << playlistRequests;
         return false;
     }
     music.setDirectorySort("title", true);
@@ -4937,10 +4959,16 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
     hud.draw(QJsonObject{{"mode", "archive"}}, 500, 1.);
     if (getHit(hud.hits, "mobile:playlist-sort")["label"] != QStringLiteral("歌名↓") ||
         !music.archiveSelectColumnAtPosition(0)) {
+        qCritical() << "The compact playlist did not expose the descending title sort";
         return false;
     }
-    return music.openArchiveCollection(playlist, true) &&
-           music.player.current["id"] == "5" && playlistRequests == 1;
+    if (!music.openArchiveCollection(playlist, true) ||
+        music.player.current["id"] != "5" || playlistRequests != 1 ||
+        !waitFor([&] { return requestedTrackLyrics; })) {
+        qCritical() << "Playing the restored playlist did not request lyrics through its own host";
+        return false;
+    }
+    return true;
 }
 
 bool checkNeteasePlaylistLoadingAndRetry(const QString &root, Glyphs &glyphs) {
@@ -5035,8 +5063,22 @@ bool checkNeteasePlaylistLoadingAndRetry(const QString &root, Glyphs &glyphs) {
 }
 
 bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) {
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!predicate() && timer.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return predicate();
+    };
     Host host(root, true);
     MusicLibrary music(&host, content);
+    // Drain the default provider's initial catalog request before installing another provider's fixture.
+    if (!waitFor([&] { return !music.sirenCatalogLoading; })) {
+        qCritical() << "The default catalog request was still pending before archive cache setup";
+        return false;
+    }
     music.provider = music.api.provider = "archive-cache-fixture";
     music.uid = "cache-fixture";
     music.frame["mode"] = "archive";
@@ -5081,6 +5123,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
 
     QStringList detailsRequested;
     QList<QJsonArray> pagesRequested;
+    bool requestedTrackLyrics = false;
     int staleStatus = 503;
     host.fixture = [&](const QString &route, const QJsonObject &params) {
         const auto args = params["args"].toArray();
@@ -5112,18 +5155,15 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
             } else if (ids == QJsonArray{"10", "11"}) {
                 result = {track(10), track(11)};
             }
+        } else {
+            if (route == "/native/archive-cache-fixture/lyrics" && args.at(0).toObject()["id"] == "3") {
+                requestedTrackLyrics = true;
+            }
+            return QJsonObject{{"body", QJsonObject{{"code", 404}, {"message", "未配置测试响应"}}}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", result}}}};
     };
-    const auto waitFor = [](const auto &predicate) {
-        QElapsedTimer timer;
-        timer.start();
-        while (!predicate() && timer.elapsed() < 3000) {
-            QCoreApplication::processEvents();
-            QThread::msleep(1);
-        }
-        return predicate();
-    };
+    const auto clearFixture = qScopeGuard([&host] { host.fixture = {}; });
     music.setDesktopArchiveEnabled(true);
     if (!music.sessionState()["archiveCollections"].toObject().contains(stale["key"].toString()) ||
         !music.openArchiveCollection(stale, true) || music.directoryLoading || music.current["id"] != "3" ||
@@ -5134,13 +5174,13 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
         qCritical() << "Archive snapshots did not restore or play immediately" << detailsRequested;
         return false;
     }
-    if (!waitFor([&] { return !pagesRequested.isEmpty(); }) ||
+    if (!waitFor([&] { return requestedTrackLyrics && !pagesRequested.isEmpty(); }) ||
         detailsRequested != QStringList{"paging"} || pagesRequested != QList<QJsonArray>{QJsonArray{"6"}} ||
         music.directoryLoading || music.current["id"] != "5" || music.player.current["id"] != "3" ||
         music.libraryItems() != QJsonArray{track(5)} || music.directory->ids != QJsonArray{"5", "7"} ||
         !music.archiveSelectTrack(1, false) || !waitFor([&] { return music.current["id"] == "7"; })) {
         qCritical() << "Archive playlist refresh did not isolate the old page" << detailsRequested
-                    << pagesRequested << music.directoryLoading << music.current["id"];
+                    << pagesRequested << music.directoryLoading << music.current["id"] << requestedTrackLyrics;
         return false;
     }
 
