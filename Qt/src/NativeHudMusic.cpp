@@ -457,7 +457,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name.startsWith("project-")) {
         static const QHash<QString, QString> links{
-            {"project-home", "https://github.com/MikeQu223/Rhine-Music-Database"},
+            {"project-home", "https://github.com/Rhine-Music-Database/Rhine-Music-Database"},
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},
             {"project-lyricskit", "https://github.com/MxIris-LyricsX-Project/LyricsKit"},
