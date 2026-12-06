@@ -2,6 +2,7 @@
 #include "fg/FgConfig.h"
 #include "GraphicsBackend.h"
 #include "NativeHud.h"
+#include "ArchiveKeyboard.h"
 #include "AudioCacheCard.h"
 #include "UiSoundFeedback.h"
 #if RHINE_SENTRY
@@ -1301,6 +1302,13 @@ void NativeHud::action(QString value) {
         }
         return;
     }
+    if (value == "archive:retry-playlist") {
+        if (modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
+            !m_archiveOverviewSelection) {
+            music.retryArchivePlaylist();
+        }
+        return;
+    }
     if (value == "archive:return-playing") {
         if (modal.isEmpty() && !frame["viewer"].toBool() && m_music->archiveReturnToPlaybackSource()) {
             lyricsMode = false;
@@ -2135,9 +2143,8 @@ void NativeHud::key(QString value, bool command) {
     const bool detail = frame["mode"] == "detail";
     if (!command && m_music->desktopArchiveEnabled() &&
         (detail || (frame["mode"] == "archive" && m_music->desktopArchiveViewing()))) {
-        if (value == "ArrowUp" || value == "ArrowDown") {
+        if (const int step = ArchiveKeyboard::trackStep(value); step != 0) {
             const auto action = m_trackKeyAction;
-            const int step = value == "ArrowUp" ? -1 : 1;
             if (action != MusicLibrary::TrackAction::Play) {
                 lyricsMode = false;
                 m_music->followPlaybackForLyrics = false;
@@ -2153,14 +2160,14 @@ void NativeHud::key(QString value, bool command) {
             }
             return;
         }
-        if (value == "ArrowLeft" || value == "ArrowRight") {
+        if (const int step = ArchiveKeyboard::collectionStep(value); step != 0) {
             lyricsMode = false;
             m_music->followPlaybackForLyrics = false;
             suspendLyricsControls();
             commentsMode = false;
             playlistSearchActive = false;
             detailQuery.clear();
-            m_music->archiveMoveColumn(value == "ArrowLeft" ? 1 : -1, detail, m_columnKeyPlays);
+            m_music->archiveMoveColumn(step, detail, m_columnKeyPlays);
             return;
         }
     }

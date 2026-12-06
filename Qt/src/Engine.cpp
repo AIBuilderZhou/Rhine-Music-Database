@@ -4,6 +4,7 @@
 #endif
 #include "Engine.h"
 #include "AppStorage.h"
+#include "ArchiveKeyboard.h"
 #include "PlatformFeatures.h"
 #include "DiscGeometry.h"
 #include "MusicData.h"
@@ -1325,11 +1326,6 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
             break;
         }
 #endif
-        if (autoRepeat && modifiers == Qt::NoModifier && archiveInputAvailable() &&
-            scene.hasArchiveTracks() && !app->music.isLocal()) {
-            // Let the visible window settle before fetching cold thumbnails for passing rows.
-            m_archiveSpineDownloadAfter = clock.elapsed() + 120;
-        }
         text = up ? "ArrowUp" : "ArrowDown";
         break;
     }
@@ -1358,6 +1354,11 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
     }
     if (text.isEmpty()) {
         return false;
+    }
+    if (autoRepeat && modifiers == Qt::NoModifier && ArchiveKeyboard::trackStep(text) != 0 &&
+        archiveInputAvailable() && scene.hasArchiveTracks() && !app->music.isLocal()) {
+        // Let the visible window settle before fetching cold thumbnails for passing rows.
+        m_archiveSpineDownloadAfter = clock.elapsed() + 120;
     }
     // Qt 在 macOS 将 ControlModifier 映射到命令键。
     key(text, modifiers & Qt::ControlModifier);
@@ -1425,8 +1426,9 @@ void Engine::query(QString value) {
 }
 void Engine::key(QString value, bool command) {
     const bool archiveInput = archiveInputAvailable();
-    const bool columnKey = value == "ArrowLeft" || value == "ArrowRight";
-    if (!command && columnKey && archiveInput) {
+    const int collectionStep = ArchiveKeyboard::collectionStep(value);
+    const int trackStep = ArchiveKeyboard::trackStep(value);
+    if (!command && collectionStep != 0 && archiveInput) {
         const qint64 now = clock.elapsed();
         // Accept the first key immediately. Ignore events inside the interval so
         // releasing the key never leaves a backlog of rack changes.
@@ -1441,9 +1443,9 @@ void Engine::key(QString value, bool command) {
                 confirmArchiveOverview();
             } else if (value == "Escape") {
                 cancelArchiveInput();
-            } else if (value == "ArrowUp" || value == "ArrowDown" || columnKey) {
+            } else if (collectionStep != 0 || trackStep != 0) {
                 releaseArchiveGesture();
-                const int direction = value == "ArrowUp" || value == "ArrowRight" ? -1 : 1;
+                const int direction = collectionStep != 0 ? collectionStep : trackStep;
                 previewArchiveOverview(m_archiveOverview->selected + direction);
             }
         }
@@ -1453,10 +1455,8 @@ void Engine::key(QString value, bool command) {
     cancelArchiveInput();
     if (archiveInput && scene.hasArchiveTracks() && !command) {
         auto &music = app->music;
-        int step = 0;
-        if (value == "ArrowUp" || value == "ArrowDown") {
-            step = value == "ArrowUp" ? -1 : 1;
-        } else if (value == "PageUp" || value == "PageDown") {
+        int step = trackStep;
+        if (value == "PageUp" || value == "PageDown") {
             step = value == "PageUp" ? -8 : 8;
         }
         if (step != 0) {
@@ -1465,9 +1465,8 @@ void Engine::key(QString value, bool command) {
                 scene.setArchiveCommitOffset(0, step);
                 m_archiveDirty = true;
             }
-        } else if (columnKey) {
-            // Left follows the next rack in archive order, even across sparse positions.
-            const int offset = music.archiveColumnStepOffset(value == "ArrowLeft");
+        } else if (collectionStep != 0) {
+            const int offset = music.archiveColumnStepOffset(collectionStep > 0);
             if (offset != 0) {
                 scene.setArchiveCommitOffset(offset, 0);
                 m_archiveDirty = true;
@@ -3057,7 +3056,7 @@ int Engine::selfTest() {
         routeArchivePointer("pointerup", {});
         held = held && !m_archivePress && m_archiveOverview && m_archiveOverview->position() == position;
 
-        key("ArrowDown", false);
+        key("ArrowRight", false);
         held = held && m_archiveOverview && m_archiveOverview->position() != position &&
                app->music.archiveColumnPosition() == position;
         const auto keySelection = m_archiveOverview ? m_archiveOverview->position() : position;
@@ -3082,18 +3081,18 @@ int Engine::selfTest() {
         music.skipDetailOnSwitch = previousSkip;
         music.player.current = previousTrack;
         music.player.queue.syncSnapshot(previousQueue, previousRow);
-        key("ArrowLeft", false);
-        const auto overviewLeft = m_archiveOverview ? m_archiveOverview->position() : keySelection;
-        key("ArrowRight", false);
-        held = held && m_archiveOverview && overviewLeft != keySelection &&
-               m_archiveOverview->position() == overviewLeft;
-        m_archiveColumnKeyAt = clock.elapsed() - ArchiveColumnKeyIntervalMs;
-        key("ArrowRight", false);
-        held = held && m_archiveOverview && m_archiveOverview->position() == keySelection;
-        // Up and down remain available for stepping through the overview.
-        key("ArrowDown", false);
-        held = held && m_archiveOverview && m_archiveOverview->position() != keySelection;
         key("ArrowUp", false);
+        const auto overviewUp = m_archiveOverview ? m_archiveOverview->position() : keySelection;
+        key("ArrowDown", false);
+        held = held && m_archiveOverview && overviewUp != keySelection &&
+               m_archiveOverview->position() == overviewUp;
+        m_archiveColumnKeyAt = clock.elapsed() - ArchiveColumnKeyIntervalMs;
+        key("ArrowDown", false);
+        held = held && m_archiveOverview && m_archiveOverview->position() == keySelection;
+        // In the overview, the other axis also previews neighbouring collections.
+        key("ArrowRight", false);
+        held = held && m_archiveOverview && m_archiveOverview->position() != keySelection;
+        key("ArrowLeft", false);
         const double targetOffset =
             m_archiveOverview ? double(m_archiveOverview->lane(m_archiveOverview->selected) +
                                        m_archiveOverview->basePosition)
@@ -3122,17 +3121,22 @@ int Engine::selfTest() {
         held = held && !m_archiveOverview && app->music.archiveColumnPosition() == keySelection &&
                app->music.archiveTrackIndex() == track;
         syncArchiveScene();
-        key("ArrowLeft", false);
-        const int archiveLeft = music.archiveColumnPosition();
-        key("ArrowRight", false);
-        held = held && archiveLeft != keySelection && music.archiveColumnPosition() == archiveLeft;
+        key("ArrowUp", false);
+        const int archiveUp = music.archiveColumnPosition();
+        key("ArrowDown", false);
+        held = held && archiveUp != keySelection && music.archiveColumnPosition() == archiveUp;
         m_archiveColumnKeyAt = clock.elapsed() - ArchiveColumnKeyIntervalMs;
-        key("ArrowRight", false);
+        key("ArrowDown", false);
         held = held && music.archiveColumnPosition() == keySelection;
+        keyEvent(Qt::Key_Right, Qt::NoModifier, {}, false);
+        held = held && music.archiveTrackIndex() == (track + 1) % 2 &&
+               music.archiveColumnPosition() == keySelection;
+        keyEvent(Qt::Key_Left, Qt::NoModifier, {}, false);
+        held = held && music.archiveTrackIndex() == track && music.archiveColumnPosition() == keySelection;
         syncArchiveScene();
         m_archivePress = ArchivePress{{}, clock.elapsed() - ArchiveHoldMs, keySelection, track, track};
         advanceArchiveInput(clock.elapsed());
-        key("ArrowUp", false);
+        key("ArrowLeft", false);
         action("archive:overview:cancel");
         held = held && !m_archiveOverview && app->music.archiveColumnPosition() == keySelection;
 

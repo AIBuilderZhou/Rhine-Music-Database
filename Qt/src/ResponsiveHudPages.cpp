@@ -42,6 +42,8 @@ double ResponsiveHudLayout::archiveListTop() const {
 /** 竖屏主界面：tab 列表取代资料卡与上下切换，收藏集导航移到页头右侧。 */
 double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s) {
     const auto rows = s["archiveRows"].toArray();
+    const auto playlistMessage = s["archivePlaylistMessage"].toString();
+    const bool playlistRetry = s["archivePlaylistRetry"].toBool();
     const auto rawIndices = s["archiveRawIndices"].toArray();
     m_archiveSourceIndices.clear();
     for (const auto &value : rawIndices) {
@@ -83,13 +85,17 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
               source["label"].toString());
     }
     c.fill({tabIndicator("archive", selectedTabX), 98, tabWidth - 8, 2}, c.amber);
-    const auto countBadge = QString::number(total);
+    const bool showPlaylistStateInHeader = !rows.isEmpty() && !playlistMessage.isEmpty();
+    const auto countBadge = showPlaylistStateInHeader ? QStringLiteral("加载中") : QString::number(total);
     const double countBadgeWidth =
-        playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.;
+        showPlaylistStateInHeader && playlistRetry ? 76. :
+        (playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.);
     const double countBadgeX = 370. - countBadgeWidth;
     c.text(s["archiveName"].toString("音乐档案"), 23, 123, 23, playlistDirectory ? countBadgeX - 35. : 244,
            "bold");
-    if (playlistDirectory) {
+    if (showPlaylistStateInHeader && playlistRetry) {
+        c.button({countBadgeX, 113, countBadgeWidth, 40}, QStringLiteral("重试"), "archive:retry-playlist", true);
+    } else if (playlistDirectory) {
         c.fill({countBadgeX, 121, countBadgeWidth, 24}, c.ink);
         c.centered(countBadge, countBadgeX + countBadgeWidth / 2., 133, 10, "demibold", c.paper);
     }
@@ -200,6 +206,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         highlight[3] = .14;
         c.fill({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight);
         c.fill({20, slotY + 2, 2, ArchiveRowHeight - 4}, c.amber);
+    } else if (!playlistMessage.isEmpty()) {
+        c.text(playlistMessage, 23, listTop + 18, 13, 347, "demibold", c.muted);
+        if (playlistRetry) {
+            c.button({23, listTop + 48, 120, 42}, QStringLiteral("重试"), "archive:retry-playlist", true);
+        }
     }
     const auto [first, last] =
         c.visibleRows(slotY - offsetRows * ArchiveRowHeight, ArchiveRowHeight, int(rows.size()));
