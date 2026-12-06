@@ -1884,6 +1884,22 @@ bool checkArchivePickRectLattice(const QString &root) {
         qCritical() << "Archive pick lattice had too few adjacent rows" << checked;
         return false;
     }
+    // 拾取成本自测：拿一张真实卡片的屏幕中心反复点，给出单次耗时（#103 性能要求）。
+    const auto first = rects.first().toObject();
+    const double pickX = first.value("x").toDouble();
+    const double pickY = first.value("y").toDouble();
+    if (scene.archivePick(pickX, pickY)) {
+        QElapsedTimer timer;
+        timer.start();
+        int hits = 0;
+        for (int index = 0; index < 20000; ++index) {
+            if (scene.archivePick(pickX, pickY)) {
+                ++hits;
+            }
+        }
+        const double micros = double(timer.nsecsElapsed()) / 1000.0 / 20000.0;
+        qInfo() << "[pick cost] usec per pick" << micros << "hits" << hits;
+    }
     return true;
 }
 bool checkGlassArchiveScene(const QString &root) {
@@ -6820,6 +6836,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
+
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {
