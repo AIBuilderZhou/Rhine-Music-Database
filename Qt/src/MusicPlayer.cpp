@@ -547,7 +547,9 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                                                    providerFailureCode(result.failure));
                 failure.recoverable = result.failure.value(QStringLiteral("retryable")).toBool();
 #ifdef Q_OS_WIN
-                if (failure.recoverable && !result.failure["authExpired"].toBool() &&
+                if (shouldRecoverProviderFailure(failure.recoverable,
+                                                 result.failure["authExpired"].toBool(),
+                                                 m_host->offline, current, m_recoveryAttempts) &&
                     tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused)) {
                     return;
                 }
@@ -683,9 +685,15 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 }
 
 #ifdef Q_OS_WIN
+bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+                                               const QJsonObject &track, int attempts) {
+    return recoverable && !authExpired && !offline && track["provider"].toString() != "local" &&
+           attempts < MaxPlaybackRecoveryAttempts;
+}
+
 bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
-    if (!requested || m_host->offline || current["provider"] == "local" ||
-        m_recoveryAttempts >= MaxPlaybackRecoveryAttempts) {
+    if (!requested ||
+        !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
         return false;
     }
     recoverPlayback(position, false);

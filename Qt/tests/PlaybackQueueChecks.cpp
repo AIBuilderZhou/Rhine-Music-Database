@@ -1,4 +1,5 @@
 #include "PlaybackQueue.h"
+#include "MusicPlayer.h"
 #include "AppStorage.h"
 #include "MusicApi.h"
 #include <QElapsedTimer>
@@ -32,6 +33,25 @@ int main(int argc, char **argv) {
         }
     };
 
+    // 取址失败的可见重连策略（社区反馈：502/ETIMEDOUT 会直接停播）：
+    // 可重试就重连，登录过期/离线/本地曲目/超上限不重连；这套以前只在 Windows 生效。
+    {
+        auto remote = song("recover");
+        check(MusicPlayer::shouldRecoverProviderFailure(true, false, false, remote, 0),
+              "a retryable provider failure asks for a reconnect");
+        check(!MusicPlayer::shouldRecoverProviderFailure(false, false, false, remote, 0),
+              "a non-retryable provider failure does not reconnect");
+        check(!MusicPlayer::shouldRecoverProviderFailure(true, true, false, remote, 0),
+              "an expired login does not reconnect");
+        check(!MusicPlayer::shouldRecoverProviderFailure(true, false, true, remote, 0),
+              "offline playback does not reconnect");
+        check(!MusicPlayer::shouldRecoverProviderFailure(true, false, false, remote, 6),
+              "the reconnect attempts are capped");
+        auto local = remote;
+        local["provider"] = "local";
+        check(!MusicPlayer::shouldRecoverProviderFailure(true, false, false, local, 0),
+              "local tracks never reconnect through the provider");
+    }
     PlaybackQueue queue(nullptr);
 
     // 替换只接受完整歌曲，按身份去重并保持输入顺序。

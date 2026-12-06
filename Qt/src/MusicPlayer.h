@@ -31,6 +31,10 @@ class MusicPlayer : public QObject {
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);
+    /// 取址失败后是否该重连：可重试、不是登录过期、不在离线、非本地曲目、未超上限。
+    /// 纯函数，便于回归测试（平台无关——之前这套只在 Windows 生效）。
+    static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+                                           const QJsonObject &track, int attempts);
     void remove(int index);
     void clearUpcoming();
     void stop();
