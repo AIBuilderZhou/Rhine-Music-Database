@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QPointer>
 #ifdef Q_OS_WIN
+#include <QRandomGenerator>
 #include <QTimer>
 #endif
 #include <QUuid>
@@ -19,6 +20,9 @@ namespace {
 #ifdef Q_OS_WIN
 constexpr int MaxPlaybackRecoveryAttempts = 6;
 constexpr int MaxRecoveryDelayMs = 4000;
+// 风控预算：60 秒窗口内最多 8 次重连（连续失败一整张歌单也只会花掉这个上限）。
+constexpr qint64 RecoveryWindowMs = 60000;
+constexpr int MaxRecoveryPerWindow = 8;
 #endif
 
 /** 试听信息判断 */
@@ -692,9 +696,24 @@ bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpire
            attempts < MaxPlaybackRecoveryAttempts;
 }
 
-int MusicPlayer::recoveryDelayMs(int attempts) {
+int MusicPlayer::recoveryDelayMs(int attempts, int retryAfterMs) {
     const int shift = std::clamp(attempts, 0, 4);
-    return std::min(MaxRecoveryDelayMs, 250 << shift);
+    const int backoff = std::min(MaxRecoveryDelayMs, 250 << shift);
+    // 服务端明确说了 retryAfterMs 就听它的（上限 60s），否则用我们自己的退避。
+    const int floorMs = std::max(backoff, std::clamp(retryAfterMs, 0, 60000));
+    // ±20% 抖动：避免固定节奏的请求特征。
+    const int jitter = QRandomGenerator::global()->bounded(floorMs / 5 + 1);
+    return floorMs + jitter;
+}
+
+bool MusicPlayer::recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now) {
+    int recent = 0;
+    for (const qint64 stamp : stamps) {
+        if (now - stamp <= RecoveryWindowMs) {
+            ++recent;
+        }
+    }
+    return recent < MaxRecoveryPerWindow;
 }
 
 bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
@@ -702,8 +721,14 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
         !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
         return false;
     }
-    // 指数退避：250ms、500ms、1s、2s、4s…。持续 502/连接超时时，不退避会把这几次重试
-    // 在几百毫秒内全部打光，然后就永久停播。
+    // 风控预算：60 秒内最多 8 次。整张歌单都 502 时，超出预算就停下来等用户手动重试，
+    // 而不是继续对服务端刷请求（那正是容易被风控的行为）。
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!recoveryBudgetAllows(m_recoveryStamps, now)) {
+        return false;
+    }
+    m_recoveryStamps.append(now);
+    // 指数退避：250ms、500ms、1s、2s、4s…，并尊重服务端给的 retryAfterMs。
     const int delay = recoveryDelayMs(m_recoveryAttempts);
     const auto generation = m_generation;
     setLoading(true);

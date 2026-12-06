@@ -51,11 +51,29 @@ int main(int argc, char **argv) {
         local["provider"] = "local";
         check(!MusicPlayer::shouldRecoverProviderFailure(true, false, false, local, 0),
               "local tracks never reconnect through the provider");
-        // 退避：250ms 起翻倍、封顶 4s，避免持续故障把这几次重试瞬间打光。
-        check(MusicPlayer::recoveryDelayMs(0) == 250 && MusicPlayer::recoveryDelayMs(1) == 500 &&
-                  MusicPlayer::recoveryDelayMs(2) == 1000 && MusicPlayer::recoveryDelayMs(3) == 2000 &&
-                  MusicPlayer::recoveryDelayMs(4) == 4000 && MusicPlayer::recoveryDelayMs(9) == 4000,
-              "recovery backoff doubles from 250ms and caps at 4s");
+        // 退避：250ms 起翻倍、封顶 4s，并带 ±20% 抖动（所以用区间断言）。
+        const auto inBand = [](int value, int base) {
+            return value >= base && value <= base + base / 5 + 1;
+        };
+        check(inBand(MusicPlayer::recoveryDelayMs(0), 250) && inBand(MusicPlayer::recoveryDelayMs(1), 500) &&
+                  inBand(MusicPlayer::recoveryDelayMs(2), 1000) &&
+                  inBand(MusicPlayer::recoveryDelayMs(3), 2000) &&
+                  inBand(MusicPlayer::recoveryDelayMs(4), 4000) &&
+                  inBand(MusicPlayer::recoveryDelayMs(9), 4000),
+              "recovery backoff doubles from 250ms, jitters, and caps at 4s");
+        check(MusicPlayer::recoveryDelayMs(0, 5000) >= 5000,
+              "a server supplied retry-after wins over our own backoff");
+        // 风控预算：60 秒窗口内最多 8 次重连。
+        const qint64 now = 1700000000000LL;
+        check(MusicPlayer::recoveryBudgetAllows({}, now), "an empty recovery window is allowed");
+        check(MusicPlayer::recoveryBudgetAllows({now - 2000, now - 1000}, now),
+              "a few recent attempts are still within budget");
+        check(!MusicPlayer::recoveryBudgetAllows({now - 100, now - 200, now - 300, now - 400, now - 500,
+                                                  now - 600, now - 700, now - 800},
+                                                 now),
+              "the recovery budget stops after 8 attempts inside a minute");
+        check(MusicPlayer::recoveryBudgetAllows({now - 70000, now - 65000, now - 61000}, now),
+              "attempts older than the window do not count");
     }
     PlaybackQueue queue(nullptr);
 

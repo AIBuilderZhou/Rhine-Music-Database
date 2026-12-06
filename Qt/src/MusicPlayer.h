@@ -33,8 +33,10 @@ class MusicPlayer : public QObject {
     void next(int direction = 1, bool ended = false);
     /// 取址失败后是否该重连：可重试、不是登录过期、不在离线、非本地曲目、未超上限。
     /// 纯函数，便于回归测试（平台无关——之前这套只在 Windows 生效）。
-    /// 重连退避：250ms 起翻倍，上限 4s；避免持续 502/超时时把 6 次重试瞬间打光。
-    static int recoveryDelayMs(int attempts);
+    /// 重连退避：250ms 起翻倍、上限 4s，与服务端给的 retryAfterMs 取较大值，再加 ±20% 抖动。
+    static int recoveryDelayMs(int attempts, int retryAfterMs = 0);
+    /// 60 秒滑动窗口内的重连预算（防触发服务端风控）：窗口内最多 8 次。
+    static bool recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now);
     static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                            const QJsonObject &track, int attempts);
     void remove(int index);
@@ -88,6 +90,8 @@ class MusicPlayer : public QObject {
     bool m_resumePaused = false;
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
+    // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。
+    QVector<qint64> m_recoveryStamps;
     int m_selectionSerial = 0;
 #ifdef Q_OS_WIN
     qint64 m_servicePid = 0;
