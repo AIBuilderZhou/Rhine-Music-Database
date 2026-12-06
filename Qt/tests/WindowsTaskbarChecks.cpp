@@ -1,13 +1,20 @@
 #include "WindowsTaskbar.h"
+#include "Engine.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
 #include <functional>
 
 namespace {
+QString caption(HWND window) {
+    wchar_t title[512]{};
+    return QString::fromWCharArray(title, GetWindowTextW(window, title, 512));
+}
+
 bool waitFor(const std::function<bool()> &ready) {
     QElapsedTimer elapsed;
     elapsed.start();
@@ -43,6 +50,42 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(tab && tab != hwnd && taskbar.toolbarHandle() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
               !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
           "taskbar cover and buttons use a hidden owned tab");
+    {
+        QScopedValueRollback<bool> preferences(engine.host.offline, false);
+        const auto saved = engine.host.preference("taskbar-title");
+        engine.app->hud.action("setting:taskbar-title:app");
+        const auto appCaption = caption(hwnd);
+        const auto tabCaption = caption(tab);
+        auto &player = engine.app->music.player;
+        player.current = {{"kind", "song"}, {"title", QStringLiteral("测试歌曲")},
+                          {"artist", QStringLiteral("测试歌手")}};
+        emit player.changed();
+        check(caption(hwnd) == appCaption, "application title stays selected by default");
+
+        engine.app->hud.action("setting:taskbar-title:track");
+        const auto trackTitle = QStringLiteral("测试歌曲 - 测试歌手");
+        check(caption(hwnd) == trackTitle && caption(tab) == trackTitle &&
+                  engine.host.preference("taskbar-title") == "track",
+              "track title updates the native taskbar captions and saves the preference");
+
+        player.current = {{"kind", "song"}, {"title", QStringLiteral("另一首歌")}};
+        emit player.changed();
+        check(caption(hwnd) == QStringLiteral("另一首歌") && caption(tab) == caption(hwnd),
+              "track changes update both captions and omit the separator for missing artist metadata");
+        player.current = {};
+        emit player.changed();
+        check(caption(hwnd) == appCaption && caption(tab) == tabCaption,
+              "clearing playback restores the original captions");
+
+        player.current = {{"kind", "song"}, {"title", QStringLiteral("正在播放")}};
+        emit player.changed();
+        engine.app->hud.action("setting:taskbar-title:app");
+        check(caption(hwnd) == appCaption && caption(tab) == tabCaption,
+              "switching back to the application title takes effect during playback");
+        player.current = {};
+        emit player.changed();
+        engine.host.setPreference("taskbar-title", saved);
+    }
     MSG preview{};
     preview.hwnd = hwnd;
     qintptr result = 0;

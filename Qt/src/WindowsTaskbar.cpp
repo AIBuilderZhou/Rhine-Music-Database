@@ -20,6 +20,30 @@ namespace {
 constexpr UINT FIRST_BUTTON_ID = 0x5200;
 enum Icon { Previous, Play, Pause, Next, Like, Liked };
 
+QString windowCaption(HWND window) {
+    const int length = GetWindowTextLengthW(window);
+    QString caption(length + 1, Qt::Uninitialized);
+    caption.resize(GetWindowTextW(window, reinterpret_cast<LPWSTR>(caption.data()), length + 1));
+    return caption;
+}
+
+void updateWindowCaption(HWND window, const QString &trackTitle, std::optional<QString> &originalCaption) {
+    if (!window || (trackTitle.isEmpty() && !originalCaption)) {
+        return;
+    }
+    const auto current = windowCaption(window);
+    if (!originalCaption) {
+        originalCaption = current;
+    }
+    const auto &title = trackTitle.isEmpty() ? *originalCaption : trackTitle;
+    if (current != title) {
+        SetWindowTextW(window, reinterpret_cast<LPCWSTR>(title.utf16()));
+    }
+    if (trackTitle.isEmpty()) {
+        originalCaption.reset();
+    }
+}
+
 // 创建 Windows 图标与位图
 HBITMAP createBitmap(const QImage &source) {
     const auto image = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -100,6 +124,14 @@ HICON createButtonIcon(int kind) {
 }
 
 WindowsTaskbar::WindowsTaskbar(Engine *engine, QWindow *window) : m_engine(engine) {
+    m_showTrackTitle = engine->host.preference(QStringLiteral("taskbar-title")) == "track";
+    connect(&engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
+        if (key == QLatin1String("taskbar-title")) {
+            m_showTrackTitle = value == "track";
+            updateTitle();
+        }
+    });
+    connect(&engine->app->music.player, &MusicPlayer::changed, this, &WindowsTaskbar::updateTitle);
     const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     m_comInitialized = SUCCEEDED(initialized);
     if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) {
@@ -129,6 +161,7 @@ void WindowsTaskbar::bindWindow(QWindow *window) {
     if (m_window) {
         m_window->removeEventFilter(this);
     }
+    updateWindowCaption(m_handle, {}, m_windowCaption);
     resetToolbar();
     m_window = window;
     m_handle = handle;
@@ -145,6 +178,7 @@ void WindowsTaskbar::bindWindow(QWindow *window) {
         SetWindowPos(m_handle, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
+    updateTitle();
     initializeToolbar();
 }
 
@@ -214,6 +248,7 @@ void WindowsTaskbar::initializePreview() {
         taskbar->SetTabProperties(handle, STPF_USEAPPPEEKALWAYS);
         taskbar->Release();
     }
+    updateTitle();
     updatePreview();
 }
 
@@ -224,8 +259,27 @@ void WindowsTaskbar::releasePreview() {
         m_taskbar->UnregisterTab(handle);
     }
     m_previewWindow.reset();
+    m_previewCaption.reset();
     m_previewCoverKey.clear();
     m_previewCover = {};
+}
+
+void WindowsTaskbar::updateTitle() {
+    if (!m_handle) {
+        return;
+    }
+    const auto &track = m_engine->app->music.player.current;
+    QString title;
+    if (m_showTrackTitle && track["kind"] == "song") {
+        title = track["title"].toString().simplified();
+        const auto artist = track["artist"].toString().simplified();
+        if (!title.isEmpty() && !artist.isEmpty()) {
+            title += QStringLiteral(" - ") + artist;
+        }
+    }
+    // Explorer 读取原生窗口标题。直接设置 caption，避免 Qt 在歌名后追加应用名称。
+    updateWindowCaption(m_handle, title, m_windowCaption);
+    updateWindowCaption(m_previewHandle, title, m_previewCaption);
 }
 
 void WindowsTaskbar::updatePreview() {
@@ -314,6 +368,7 @@ bool WindowsTaskbar::eventFilter(QObject *watched, QEvent *event) {
                 m_readyWindows.remove(quintptr(m_handle));
                 resetToolbar();
                 m_handle = nullptr;
+                m_windowCaption.reset();
             } else {
                 bindWindow(m_window);
             }
@@ -325,9 +380,13 @@ bool WindowsTaskbar::eventFilter(QObject *watched, QEvent *event) {
                 m_readyWindows.remove(quintptr(m_handle));
                 resetToolbar();
                 m_handle = nullptr;
+                m_windowCaption.reset();
             }
         } else if (event->type() == QEvent::Show) {
-            QTimer::singleShot(0, this, &WindowsTaskbar::initializeToolbar);
+            QTimer::singleShot(0, this, [this] {
+                updateTitle();
+                initializeToolbar();
+            });
         }
     }
     return QObject::eventFilter(watched, event);
@@ -336,10 +395,7 @@ bool WindowsTaskbar::eventFilter(QObject *watched, QEvent *event) {
 // 移除消息入口，释放图标与 COM 引用
 WindowsTaskbar::~WindowsTaskbar() {
     QCoreApplication::instance()->removeNativeEventFilter(this);
-    if (m_window) {
-        m_window->removeEventFilter(this);
-    }
-    resetToolbar();
+    bindWindow(nullptr);
     for (const auto icon : m_icons) {
         if (icon) {
             DestroyIcon(icon);

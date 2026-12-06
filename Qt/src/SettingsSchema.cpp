@@ -586,6 +586,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "播放键样式",
              .defaultValue = "plain",
              .choices = {{"boxed", QStringLiteral("方块")}, {"plain", QStringLiteral("无方块")}}});
+#ifdef Q_OS_WIN
+        add({.id = "taskbar-title",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "taskbar-title",
+                         .actionPrefix = "setting:taskbar-title:"},
+             .storage = StorageType::Enum,
+             .order = 116,
+             .titleEn = "TASKBAR TITLE",
+             .titleZh = "任务栏标题",
+             .defaultValue = "app",
+             .choices = {{"app", QStringLiteral("软件名称")}, {"track", QStringLiteral("歌名 - 歌手")}}});
+#endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
                  .section = SectionId::Preferences,
