@@ -78,7 +78,8 @@ bool MusicLibrary::directoryIsPlaybackSource() const {
 void MusicLibrary::playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart) {
     rememberArchivePlaybackSource(directory);
     player.play(song, source.items, std::nullopt, false, std::nullopt,
-                MusicPlayer::CollectionSource{collectionPlaybackKey(directory->item), source.ids, restart});
+                MusicPlayer::CollectionSource{collectionPlaybackKey(directory->item), source.ids, restart,
+                                      directory->item["virtual"].toBool()});
 }
 
 /** 从当前歌单显示顺序播放指定曲目，沿用“单曲播放”对队列的替换或保留规则。 */

@@ -102,6 +102,7 @@ void PlaybackQueue::cancelLoad() {
     m_missing = {};
     m_resolved.clear();
     m_collectionKey.clear();
+    m_collectionTemporary = false;
     m_collectionOrder = {};
     m_selectedKey.clear();
 }
@@ -349,7 +350,7 @@ int PlaybackQueue::navigate(int direction, const QString &mode) {
 }
 
 void PlaybackQueue::selectCollectionTrack(const QString &key, const QJsonArray &ids, const QJsonArray &known,
-                                          const QJsonObject &track, bool restart) {
+                                          const QJsonObject &track, bool restart, bool temporary) {
     auto order = ids;
     if (order.isEmpty()) {
         for (const auto &value : known) {
@@ -377,6 +378,7 @@ void PlaybackQueue::selectCollectionTrack(const QString &key, const QJsonArray &
         shuffle();
     }
     m_collectionKey = key;
+    m_collectionTemporary = temporary;
     m_collectionOrder = std::move(order);
     loadTracks(ids, known);
 }

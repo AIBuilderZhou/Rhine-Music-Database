@@ -54,9 +54,13 @@ class PlaybackQueue : public QObject {
     void load(const QJsonArray &ids, const QJsonArray &known);
     /// 重选同一来源的曲目时沿用现有队列、排序与补全进度。
     void selectCollectionTrack(const QString &key, const QJsonArray &ids, const QJsonArray &known,
-                               const QJsonObject &track, bool replace = false);
+                               const QJsonObject &track, bool replace = false, bool temporary = false);
     /// 恢复会话；只有完整曲目会立即进入队列，占位 ID 在后台补全。
     void restore(const QJsonArray &saved, int savedIndex, bool hydrate, const QString &collectionKey = {});
+    /// 来源是不是一次性视图（搜索 / 发现 / 播放队列）：这类列重启后不存在，
+    /// 不能当成可恢复的列身份去匹配。
+    bool collectionTemporary() const { return m_collectionTemporary; }
+    void setCollectionTemporary(bool temporary) { m_collectionTemporary = temporary; }
 
     QJsonArray toJson() const;
 
@@ -83,6 +87,7 @@ class PlaybackQueue : public QObject {
     QString m_requestProvider;
     int m_requestEpoch = 0;
     QString m_collectionKey;
+    bool m_collectionTemporary = false;
     QJsonArray m_collectionOrder;
     QString m_selectedKey;
     int m_index = -1;

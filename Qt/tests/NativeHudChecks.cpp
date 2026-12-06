@@ -6897,30 +6897,42 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
 /// 一首歌同时属于多个歌单时，会话恢复后必须把播放来源接回原歌单。
 /// 否则资料库只剩「第一个含它的列」这条兜底，重启后第一下切歌就会在两张唱片之间飞。
 bool checkArchivePlaybackSourceAfterRestore(Host &host, const QJsonObject &content) {
-    MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
-    auto shared = song(120);
-    auto other = song(121);
-    shared["provider"] = music.provider;
-    other["provider"] = music.provider;
-    // 两个列都含这首歌：发现列才是真正的播放来源，搜索列排在列顺序最前、
-    // 是「第一个含它的列」这条兜底最容易误选的那一个。
-    if (!music.openArchiveSnapshot("发现结果", QJsonArray{shared, other}, shared, false, true) ||
-        !music.openArchiveSnapshot("搜索结果", QJsonArray{shared}, shared, false)) {
-        qCritical() << "Unable to open the snapshot columns for the restore check";
+    // 每次判定都用新实例：模拟"重启后 m_archivePlaybackFolder 还没建立"的初始状态。
+    const auto restore = [&](bool temporary, const QString &expected) {
+        MusicLibrary music(&host, content);
+        music.setDesktopArchiveEnabled(true);
+        auto shared = song(120);
+        auto other = song(121);
+        shared["provider"] = music.provider;
+        other["provider"] = music.provider;
+        // 两个列都含这首歌：搜索列排在列顺序最前，是「第一个含它的列」这条旧兜底最容易误选的。
+        if (!music.openArchiveSnapshot("发现结果", QJsonArray{shared, other}, shared, false, true) ||
+            !music.openArchiveSnapshot("搜索结果", QJsonArray{shared}, shared, false)) {
+            qCritical() << "Unable to open the snapshot columns for the restore check";
+            return false;
+        }
+        music.player.current = shared;
+        music.player.state["playing"] = true;
+        // 与 playDirectoryTrack 存进队列的口径一致：虚拟列会带上标题。
+        music.player.queue.syncSnapshot(
+            QJsonArray{shared, other}, 0,
+            music.provider + QStringLiteral(":playlist:archive:discover:发现结果"));
+        music.player.queue.setCollectionTemporary(temporary);
+        music.restoreArchivePlaybackSelection();
+        if (music.archivePlaybackKey() != expected) {
+            qCritical() << "Source landed on" << music.archivePlaybackKey() << "expected" << expected
+                        << "temporary" << temporary;
+            return false;
+        }
+        return music.current["id"] == shared["id"];
+    };
+    // 一次性视图（搜索/发现）当来源：重启后列已不存在，必须落到「播放队列」列，
+    // 不能再去扫「哪个列里有这首歌」——那会落到别的歌单里（评审复现的那个 bug）。
+    if (!restore(true, QStringLiteral("playback:queue"))) {
         return false;
     }
-    // 重启后的状态：队列带着来源歌单身份，资料库还没建立来源文件夹。
-    music.player.current = shared;
-    music.player.state["playing"] = true;
-    music.player.queue.syncSnapshot(QJsonArray{shared, other}, 0,
-                                    music.provider + QStringLiteral(":playlist:archive:discover"));
-    music.restoreArchivePlaybackSelection();
-    if (music.archivePlaybackKey() != QStringLiteral("archive:discover")) {
-        qCritical() << "Restored playback source column" << music.archivePlaybackKey() << "expected archive:discover";
-        return false;
-    }
-    return music.current["id"] == shared["id"];
+    // 真实歌单身份：能精确匹配到列，就回到那一列。
+    return restore(false, QStringLiteral("archive:discover"));
 }
 
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {

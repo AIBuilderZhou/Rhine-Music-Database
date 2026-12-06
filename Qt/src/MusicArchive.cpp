@@ -766,20 +766,19 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
         }
     }
 
-    // 会话恢复后 m_archivePlaybackFolder 还没建立，但队列记得自己的来源歌单。
-    // 一首曲目同时属于多个歌单时，「第一个含它的列」会把播放来源认成别的歌单，
-    // 重启后第一下切歌就看见场景在两张唱片之间飞；来源明确时必须以来源为准。
+    // 会话恢复后 m_archivePlaybackFolder 还没建立，这时只认**可恢复的来源身份**：
+    // 真实歌单/专辑的 provider:kind:id；临时视图（搜索/发现/播放队列）重启后列就不存在了，
+    // 不能当成列身份去匹配，也只能走到下面的播放队列。
     const auto sourceKey = player.queue.collectionKey();
-    if (!sourceKey.isEmpty()) {
+    if (!sourceKey.isEmpty() && !player.queue.collectionTemporary()) {
         QString sourceColumn;
         std::shared_ptr<MusicDirectory> sourceFolder;
         if (const auto direct = m_archiveEntries.constFind(sourceKey); direct != m_archiveEntries.cend()) {
             sourceColumn = sourceKey;
             sourceFolder = direct->folder;
         } else {
-            // 队列存的是 archiveItemKey 口径，列 key 是另一个名字（如 archive:discover）。
             for (auto i = m_archiveEntries.cbegin(); i != m_archiveEntries.cend(); ++i) {
-                if (i->folder && archiveItemKey(i->folder->item) == sourceKey) {
+                if (i->folder && collectionPlaybackKey(i->folder->item) == sourceKey) {
                     sourceColumn = i.key();
                     sourceFolder = i->folder;
                     break;
@@ -796,19 +795,20 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
         }
     }
 
-    auto order = archiveColumnOrder();
-    order.removeAll(PlaybackQueueKey);
-    if (order.removeAll(m_archiveKey)) {
-        order.prepend(m_archiveKey);
-    }
-    for (const auto &key : order) {
-        const auto folder = m_archiveEntries.value(key).folder;
-        if (folder) {
-            const int index = findTrack(folder->orderedSongs());
-            if (index >= 0) {
-                return select(key, index);
-            }
+    // 队列还恢复得出来：直接落到「播放队列」列。不再扫「哪个列里恰好有这首歌」——
+    // 那个猜法正是 #121 里画面落到别的歌单、切歌时乱飞的来源。
+    if (player.queue.isEmpty()) {
+        // 连队列都没了（缓存被清 / 登录过期）：退回「我喜欢」第一首；登录过期就留空。
+        if (uid.isEmpty() && !isLocal() && !isSiren()) {
+            return false;
         }
+        const auto liked = m_archiveEntries.constFind(QStringLiteral("archive:source:1"));
+        if (liked == m_archiveEntries.cend() || !liked->folder || liked->folder->songs.isEmpty()) {
+            return false;
+        }
+        m_archivePlaybackFolder = liked->folder;
+        m_archivePlaybackKey = QStringLiteral("archive:source:1");
+        return select(m_archivePlaybackKey, 0);
     }
 
     auto &entry = m_archiveEntries[PlaybackQueueKey];
@@ -844,6 +844,9 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
         m_archiveReturnKey = m_archiveKey;
         m_archiveReturnTrack = archiveTrackIndex();
     }
+    // 播放队列就是这次的播放来源：记下来，后续切歌才不会又去猜别的列。
+    m_archivePlaybackFolder = entry.folder;
+    m_archivePlaybackKey = PlaybackQueueKey;
     return select(PlaybackQueueKey, index);
 }
 

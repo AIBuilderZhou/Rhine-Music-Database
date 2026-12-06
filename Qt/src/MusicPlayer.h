@@ -16,6 +16,8 @@ class MusicPlayer : public QObject {
         QString key;
         QJsonArray ids;
         bool restart = false;
+        /// 来源是一次性视图（搜索 / 发现 / 播放队列）：重启后列不存在，不能当可恢复身份。
+        bool temporary = false;
     };
     void play(QJsonObject track, std::optional<QJsonArray> source = std::nullopt,
               std::optional<int> queueIndex = std::nullopt, bool preview = false,
