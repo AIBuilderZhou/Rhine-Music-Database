@@ -211,6 +211,8 @@ set(RHINE_APP_SOURCES
     Qt/src/SongDetailCard.cpp
     Qt/src/CollectionDetailCard.cpp
     Qt/src/NativeHudPlayer.cpp
+    Qt/src/SleepTimerController.h
+    Qt/src/SleepTimerController.cpp
     Qt/src/PlayerBar.h
     Qt/src/PlaybackQueueCard.h
     Qt/src/PlaybackQueueCard.cpp
@@ -875,6 +877,13 @@ if(WIN32)
     target_include_directories(RhineWindowsBridgeProxyRegression PRIVATE Qt/src)
     target_link_libraries(RhineWindowsBridgeProxyRegression PRIVATE Qt6::Network)
     add_test(NAME qt_windows_bridge_proxy_regression COMMAND RhineWindowsBridgeProxyRegression)
+    qt_add_executable(RhineWindowsWindowSizeRegression Qt/tests/WindowsWindowSizeChecks.cpp
+                      Qt/src/WindowsWindowSize.cpp Qt/src/AppStorage.cpp)
+    target_include_directories(RhineWindowsWindowSizeRegression PRIVATE Qt/src)
+    target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
+    add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -1194,6 +1203,14 @@ if(MSVC)
     target_compile_options(RhinePlaybackQueueRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
+
+qt_add_executable(RhineSleepTimerRegression Qt/tests/SleepTimerChecks.cpp)
+target_include_directories(RhineSleepTimerRegression PRIVATE Qt/src)
+target_link_libraries(RhineSleepTimerRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhineSleepTimerRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_sleep_timer_regression COMMAND RhineSleepTimerRegression)
 
 qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
                   Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)

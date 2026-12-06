@@ -100,10 +100,16 @@ class Painter {
             drawing.commands.append(QJsonArray{"path", value, 1.5, color, QJsonArray{}, 0});
         }
     }
-    void centeredLabel(QString value, QPointF center, double size, QString weight = "regular") {
+    void centeredLabel(QString value, QPointF center, double size, QString weight = "regular",
+                       const QJsonArray &color = {}) {
         const auto bounds = glyphs.bounds(value, size, weight);
-        label(value, center.x() - bounds["x"].toDouble() - bounds["width"].toDouble() / 2,
-              center.y() - bounds["y"].toDouble() - bounds["height"].toDouble() / 2, size, 100, weight);
+        const auto x = center.x() - bounds["x"].toDouble() - bounds["width"].toDouble() / 2;
+        const auto y = center.y() - bounds["y"].toDouble() - bounds["height"].toDouble() / 2;
+        if (color.isEmpty()) {
+            label(value, x, y, size, 100, weight);
+        } else {
+            drawing.commands.append(QJsonArray{"text", value, x, y, size * glyphs.textScale(), weight, 0, color});
+        }
     }
     void controls(const State &state, double x, double y) {
         drawing.commands.append(QJsonArray{"save"});
@@ -262,6 +268,53 @@ void playbackMode(Painter &paint, const State &state, double x, double y) {
     paint.hit({x - 24, y - 24, 48, 48}, "player:mode", label + "，点击切换播放模式");
 }
 
+void sleepTimer(Painter &paint, const State &state, double x, double y) {
+    const bool waitingTrack = state.sleepTimerWaitingTrack;
+    const bool countdown = state.sleepTimerActive && !waitingTrack && !state.sleepTimerLabel.isEmpty();
+    const bool active = waitingTrack || countdown;
+    const auto &handColor = active ? paint.amber : paint.ink;
+    paint.drawing.commands.append(QJsonArray{"save"});
+    paint.drawing.commands.append(QJsonArray{"translate", x, active ? y - 9. : y});
+    if (active) {
+        paint.drawing.commands.append(QJsonArray{"scale", 0.82, 0.82});
+    }
+    // 顶部按钮、右上侧按柄与八角倒角表盘，延续播放栏细线直角语言。
+    paint.path("M -3 -12 L 3 -12 M 0 -12 L 0 -9 M 6 -9 L 9 -12 "
+               "M -4 -9 L 4 -9 L 9 -4 L 9 5 L 4 10 L -4 10 L -9 5 L -9 -4 Z",
+               paint.ink);
+    paint.path("M 0 1 L 0 -5 M 0 1 L 4 3", handColor);
+    paint.drawing.commands.append(QJsonArray{"restore"});
+    if (waitingTrack) {
+        // 定时已到、等待当前歌曲播完：使用卫戍协议风格的三点错峰跳动省略号，避免与歌曲剩余时间混淆。
+        constexpr double dotSize = 3.6;
+        constexpr double spacing = 7.5;
+        constexpr double cycle = 1.05;
+        constexpr double stagger = 0.18;
+        constexpr double pulseWindow = 0.44;
+        const double baseY = y + 14.5;
+        for (int i = 0; i < 3; ++i) {
+            double bounce = 0.;
+            if (state.sleepTimerAnimTime >= 0.) {
+                const double phase = std::fmod(state.sleepTimerAnimTime - i * stagger + cycle * 4., cycle);
+                if (phase < pulseWindow) {
+                    bounce = std::sin(3.14159265358979323846 * (phase / pulseWindow));
+                }
+            }
+            const auto &color = bounce > 0.35 || state.sleepTimerAnimTime < 0. ? paint.amber : paint.ink;
+            const double dotX = x + (i - 1) * spacing - dotSize / 2.;
+            const double dotY = baseY - bounce * 3.8 - dotSize / 2.;
+            paint.fill({dotX, dotY, dotSize, dotSize}, color);
+        }
+    } else if (countdown) {
+        paint.centeredLabel(state.sleepTimerLabel, {x, y + 14.}, 10.5, "demibold", paint.ink);
+    }
+    const QString tooltip =
+        waitingTrack ? QStringLiteral("定时已到，等待当前歌曲播完后停止")
+                     : (countdown ? QStringLiteral("定时停止播放（") + state.sleepTimerLabel + QStringLiteral("）")
+                                  : QStringLiteral("定时停止播放"));
+    paint.hit({x - 26, y - 26, 52, 52}, "player:sleep-timer", tooltip);
+}
+
 void lyrics(Painter &paint, const State &state, double x, double y) {
     paint.centeredLabel("词", {x, y}, 19, "regular");
     if (state.hasTrack) {
@@ -311,7 +364,9 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     const auto centerY = row.center().y();
     favorite(paint, state, favoriteX, centerY);
     paint.controls(state, center, centerY);
-    lyrics(paint, state, row.right() - (state.musicVideo ? 490 : 470), centerY);
+    const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
+    sleepTimer(paint, state, lyricsX - 58, centerY);
+    lyrics(paint, state, lyricsX, centerY);
     if (state.musicVideo) {
         const auto mvX = row.right() - 435;
         paint.centeredLabel("MV", {mvX, centerY}, 15, "regular");

@@ -18,31 +18,27 @@ namespace {
 constexpr auto settingsKey = "window/normal-size";
 constexpr auto positionKey = "window/normal-offset";
 constexpr auto screenKey = "window/normal-screen";
+constexpr auto maximizedKey = "window/maximized";
 constexpr auto minimumSize = QSize(320, 540);
 
 class WindowSizeTracker final : public QObject {
-public:
-    explicit WindowSizeTracker(QWindow *window)
-        : QObject(window), m_window(window) {
+  public:
+    explicit WindowSizeTracker(QWindow *window) : QObject(window), m_window(window) {
         m_saveTimer.setSingleShot(true);
         m_saveTimer.setInterval(300);
         connect(&m_saveTimer, &QTimer::timeout, this, &WindowSizeTracker::save);
         connect(qApp, &QCoreApplication::aboutToQuit, this, &WindowSizeTracker::save);
+        connect(window, &QWindow::windowStateChanged, this, &WindowSizeTracker::rememberState);
         window->installEventFilter(this);
-        remember();
+        rememberState(window->windowState());
     }
 
-protected:
+  protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
         case QEvent::Move:
         case QEvent::Resize:
             remember();
-            break;
-        case QEvent::WindowStateChange:
-            if (!isNormalWindow()) {
-                save();
-            }
             break;
         case QEvent::Hide:
         case QEvent::Close:
@@ -54,7 +50,24 @@ protected:
         return QObject::eventFilter(watched, event);
     }
 
-private:
+  private:
+    void rememberState(Qt::WindowState state) {
+        if (state == Qt::WindowNoState) {
+            remember();
+        } else if (state != Qt::WindowMaximized) {
+            // Minimize and fullscreen preserve the last windowed state.
+            save();
+            return;
+        }
+
+        const bool maximized = state == Qt::WindowMaximized;
+        if (m_maximized != maximized) {
+            m_maximized = maximized;
+            m_dirty = true;
+            m_saveTimer.start();
+        }
+    }
+
     void remember() {
         const auto *screen = m_window->screen();
         if (!screen || !m_window->isVisible() || !isNormalWindow() || m_window->size().isEmpty()) {
@@ -85,9 +98,12 @@ private:
         m_saveTimer.stop();
         m_dirty = false;
         auto settings = AppStorage::settings();
-        settings.setValue(QLatin1String(settingsKey), m_normalSize);
-        settings.setValue(QLatin1String(positionKey), m_offset);
-        settings.setValue(QLatin1String(screenKey), m_screenName);
+        if (!m_normalSize.isEmpty()) {
+            settings.setValue(QLatin1String(settingsKey), m_normalSize);
+            settings.setValue(QLatin1String(positionKey), m_offset);
+            settings.setValue(QLatin1String(screenKey), m_screenName);
+        }
+        settings.setValue(QLatin1String(maximizedKey), m_maximized);
         settings.sync();
     }
 
@@ -96,6 +112,7 @@ private:
     QPoint m_offset;
     QString m_screenName;
     QTimer m_saveTimer;
+    bool m_maximized = false;
     bool m_dirty = false;
 };
 } // namespace
@@ -104,6 +121,7 @@ WindowsWindowSize::Placement WindowsWindowSize::restore(QSize defaultSize) {
     const auto settings = AppStorage::settings();
     const auto remembered = settings.value(QLatin1String(settingsKey)).toSize();
     const auto size = remembered.isEmpty() ? defaultSize : remembered;
+    const bool maximized = settings.value(QLatin1String(maximizedKey), false).toBool();
     const auto savedScreen = settings.value(QLatin1String(screenKey)).toString();
     auto *screen = QGuiApplication::primaryScreen();
     for (auto *candidate : QGuiApplication::screens()) {
@@ -113,18 +131,20 @@ WindowsWindowSize::Placement WindowsWindowSize::restore(QSize defaultSize) {
         }
     }
     if (!screen) {
-        return {size.expandedTo(minimumSize), std::nullopt};
+        return {size.expandedTo(minimumSize), std::nullopt, maximized};
     }
     const auto work = screen->availableGeometry();
     const auto restored = size.expandedTo(minimumSize).boundedTo(work.size().expandedTo(minimumSize));
     const auto savedOffset = settings.value(QLatin1String(positionKey));
     if (!savedOffset.canConvert<QPoint>()) {
-        return {restored, std::nullopt};
+        return {restored, std::nullopt, maximized};
     }
     const int maxX = std::max(0, work.width() - restored.width());
     const int maxY = std::max(0, work.height() - restored.height());
     const auto offset = screen->name() == savedScreen ? savedOffset.toPoint() : QPoint(maxX / 2, maxY / 2);
-    return {restored, work.topLeft() + QPoint(std::clamp(offset.x(), 0, maxX), std::clamp(offset.y(), 0, maxY))};
+    return {restored,
+            work.topLeft() + QPoint(std::clamp(offset.x(), 0, maxX), std::clamp(offset.y(), 0, maxY)),
+            maximized};
 }
 
 void WindowsWindowSize::track(QWindow *window) {
