@@ -80,6 +80,9 @@ function errorBody(error, fallbackMessage = '插件请求失败') {
         code,
         message: failure.message || error?.message || fallbackMessage,
     };
+    if (error?.code === 'ECONNRESET' || error?.cause?.code === 'ECONNRESET') {
+        body.errorKey ||= 'network.connection-reset';
+    }
     if (
         process.platform === 'win32' &&
         body.retryable === undefined &&

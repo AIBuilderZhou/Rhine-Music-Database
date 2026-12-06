@@ -3150,13 +3150,13 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
     // 离线 Host 不写入偏好，直接送达设置变更通知。
     host.preferenceChanged(tutorial->binding.preferenceKey, "off");
     hud.draw(archive, 1920, 10.1);
-    if (textY("上下选曲") || hasAction(hud.hits, tutorial->binding.actionPrefix + "off")) {
+    if (textY("左右选曲") || hasAction(hud.hits, tutorial->binding.actionPrefix + "off")) {
         qCritical() << "Archive tutorial remained visible after being hidden";
         return false;
     }
     host.preferenceChanged(tutorial->binding.preferenceKey, "on");
     hud.draw(archive, 1920, 10.2);
-    if (!textY("上下选曲") || !hasAction(hud.hits, tutorial->binding.actionPrefix + "off")) {
+    if (!textY("左右选曲") || !hasAction(hud.hits, tutorial->binding.actionPrefix + "off")) {
         qCritical() << "Archive tutorial did not return after being enabled";
         return false;
     }
@@ -4943,6 +4943,97 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
            music.player.current["id"] == "5" && playlistRequests == 1;
 }
 
+bool checkNeteasePlaylistLoadingAndRetry(const QString &root, Glyphs &glyphs) {
+    Host host(root, true);
+    const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    music.uid = "playlist-fixture";
+    music.frame["mode"] = "archive";
+    music.hasMore.fill(false);
+    const auto playlist = MusicData::item("playlist", "retry-playlist", "Fixture Playlist", {}, music.provider);
+    auto track = song(1);
+    track["provider"] = music.provider;
+    music.lists[1] = {track};
+    music.lists[2] = {playlist};
+    int requests = 0;
+    host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+        if (!route.endsWith("/netease/detail")) {
+            return {};
+        }
+        switch (++requests) {
+        case 1:
+            return {{"body", QJsonObject{{"code", 502}, {"message", "Bad Gateway"}}}};
+        case 2:
+            return {{"body", QJsonObject{{"code", 503}, {"message", "read ECONNRESET"}}}};
+        default:
+            return {{"body", QJsonObject{{"code", 200},
+                                         {"value", QJsonArray{playlist, QJsonArray{track}, QJsonArray{"1"}}}}}};
+        }
+    };
+    music.setDesktopArchiveEnabled(true);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    double time = 1.;
+    const auto draw = [&](double width) {
+        hud.draw(QJsonObject{{"mode", "archive"}, {"viewer", false}}, width, time++, width);
+    };
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!predicate() && timer.elapsed() < 4000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return predicate();
+    };
+    using State = MusicLibrary::ArchivePlaylistState;
+    const auto loading = [&] {
+        return music.archivePlaylistState() == State::Loading &&
+               hasHudText(hud, QStringLiteral("正在加载歌单…")) &&
+               !hasAction(hud.hits, "music:directory-info") && !hasAction(hud.hits, "archive:retry-playlist");
+    };
+    if (!music.openArchiveCollection(playlist, false)) {
+        return false;
+    }
+    for (const auto width : {1920., 720.}) {
+        draw(width);
+        if (!loading()) {
+            qCritical() << "Cold NetEase playlist did not display only its loading state" << width;
+            return false;
+        }
+    }
+    for (const auto expectedRequests : {1, 2}) {
+        if (!waitFor([&] { return music.archivePlaylistState() == State::RetryableFailure; }) ||
+            requests != expectedRequests) {
+            qCritical() << "NetEase gateway or connection-reset failure could not be retried" << requests;
+            return false;
+        }
+        for (const auto width : {1920., 720.}) {
+            draw(width);
+            if (!hasAction(hud.hits, "archive:retry-playlist") || hasAction(hud.hits, "music:directory-info")) {
+                qCritical() << "Retry did not replace the playlist details action" << width;
+                return false;
+            }
+        }
+        hud.action("archive:retry-playlist");
+        // Repeated clicks on a stale hit must not issue another network request.
+        hud.action("archive:retry-playlist");
+        draw(1920.);
+        if (!loading()) {
+            qCritical() << "Retry did not restore the loading state";
+            return false;
+        }
+    }
+    if (!waitFor([&] { return music.libraryItems() == QJsonArray{track}; }) || requests != 3 ||
+        music.archivePlaylistState() != State::None) {
+        qCritical() << "Successful NetEase retry did not restore playlist browsing" << requests;
+        return false;
+    }
+    draw(1920.);
+    return hasAction(hud.hits, "music:directory-info") && !hasAction(hud.hits, "archive:retry-playlist");
+}
+
 bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) {
     Host host(root, true);
     MusicLibrary music(&host, content);
@@ -5278,12 +5369,16 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     const int started = playRequests;
-    hud.key("ArrowDown", false);
+    const auto nextTrackKey = RHINE_MOBILE ? "ArrowDown" : "ArrowRight";
+    const auto previousTrackKey = RHINE_MOBILE ? "ArrowUp" : "ArrowLeft";
+    const auto nextCollectionKey = RHINE_MOBILE ? "ArrowLeft" : "ArrowUp";
+    const auto previousCollectionKey = RHINE_MOBILE ? "ArrowRight" : "ArrowDown";
+    hud.key(nextTrackKey, false);
     if (music.archiveTrackIndex() != 1 || playRequests != started) {
         qCritical() << "Keyboard browsing started playback with the direct-play preference off";
         return false;
     }
-    hud.key("ArrowUp", false);
+    hud.key(previousTrackKey, false);
     hud.key("Enter", false);
     if (music.archiveTrackIndex() != 0 || playRequests != started) {
         qCritical() << "Enter did not respect the detail autoplay preference";
@@ -5295,9 +5390,9 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     const bool pageDown = music.archiveTrackIndex() == 2;
     hud.key("PageUp", false);
     const bool pageUp = music.archiveTrackIndex() == 0;
-    hud.key("ArrowUp", false);
+    hud.key(previousTrackKey, false);
     const bool previous = music.archiveTrackIndex() == 2;
-    hud.key("ArrowDown", false);
+    hud.key(nextTrackKey, false);
     if (!pageDown || !pageUp || !previous || music.archiveTrackIndex() != 0 ||
         playRequests != started + 4) {
         qCritical() << "Archive keyboard paging or single-track playback did not wrap";
@@ -5387,18 +5482,18 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     hud.draw(detail, 1920, 56.);
     const int detailColumn = music.archiveColumnPosition();
     const int detailPlayRequests = playRequests;
-    hud.key("ArrowDown", false);
+    hud.key(nextTrackKey, false);
     if (music.current["id"] != "2" || music.player.current["id"] != "2" ||
         music.frame["mode"] != "detail" || playRequests != detailPlayRequests + 1) {
-        qCritical() << "Down in song detail did not select, play, and stay in detail";
+        qCritical() << "Next-track key did not select, play, and stay in song detail";
         return false;
     }
     hud.lyricsMode = true;
     hud.draw(detail, 1920, 56.1);
-    hud.key("ArrowUp", false);
+    hud.key(previousTrackKey, false);
     if (!hud.lyricsMode || music.current["id"] != "1" || music.player.current["id"] != "1" ||
         music.frame["mode"] != "detail" || playRequests != detailPlayRequests + 2) {
-        qCritical() << "Up in lyrics did not play the previous song while retaining lyrics mode";
+        qCritical() << "Previous-track key did not retain lyrics mode during playback";
         return false;
     }
     const auto playingFolder = music.directory;
@@ -5412,16 +5507,16 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
 
     music.frame = detail;
     hud.draw(detail, 1920, 56.2);
-    hud.key("ArrowLeft", false);
+    hud.key(nextCollectionKey, false);
     if (hud.lyricsMode || music.frame["mode"] != "archive" ||
         music.archiveColumnPosition() != detailColumn + 1 || playRequests != detailPlayRequests + 2) {
-        qCritical() << "Left from lyrics did not return to the left collection without changing playback";
+        qCritical() << "Next-collection key did not leave lyrics and preserve playback";
         return false;
     }
     hud.draw(archive, 1920, 56.3);
-    hud.key("ArrowRight", false);
+    hud.key(previousCollectionKey, false);
     if (music.archiveColumnPosition() != detailColumn || playRequests != detailPlayRequests + 2) {
-        qCritical() << "Right in archive did not move back to the right collection without changing playback";
+        qCritical() << "Previous-collection key did not move back and preserve playback";
         return false;
     }
     music.frame = detail;
@@ -5443,7 +5538,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     hud.draw(archive, 1920, 57.);
     host.preferenceChanged("archive-column-key-action", "play");
     const int beforeAlbum = playRequests;
-    hud.key("ArrowLeft", false);
+    hud.key(nextCollectionKey, false);
     if (!waitFor([&] { return playRequests == beforeAlbum + 1; }) ||
         music.archiveColumnPosition() != 5 || !music.archiveSelectionIsPlaybackSource() ||
         music.archiveTrackIndex() != 0 || music.player.current["id"] != "1") {
@@ -5451,14 +5546,14 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     host.preferenceChanged("archive-track-key-action", "details");
-    hud.key("ArrowDown", false);
+    hud.key(nextTrackKey, false);
     if (music.frame["mode"] != "detail" || music.current["id"] != "2" || playRequests != beforeAlbum + 1) {
         qCritical() << "Track details implicitly started playback";
         return false;
     }
     hud.draw(detail, 1920, 58.);
     host.preferenceChanged("archive-track-key-action", "preview");
-    hud.key("ArrowDown", false);
+    hud.key(nextTrackKey, false);
     if (music.frame["mode"] != "archive" || music.current["id"] != "3" ||
         music.player.current["id"] != "1" || playRequests != beforeAlbum + 1) {
         qCritical() << "Track preview from details changed playback";
@@ -7813,6 +7908,9 @@ int main(int argc, char **argv) {
     Glyphs glyphs(root);
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;
+    }
+    if (application.arguments().contains("--netease-playlist-state")) {
+        return checkNeteasePlaylistLoadingAndRetry(root, glyphs) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }

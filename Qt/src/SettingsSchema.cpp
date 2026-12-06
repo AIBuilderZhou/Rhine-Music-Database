@@ -1,4 +1,5 @@
 #include "SettingsSchema.h"
+#include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
 #include "MusicLibrary.h"
@@ -800,7 +801,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .storage = StorageType::Enum,
              .order = 123,
              .titleEn = "TRACK ARROW KEYS",
-             .titleZh = "上下方向键操作",
+             .titleZh = ArchiveKeyboard::VerticalCollections ? "左右方向键操作" : "上下方向键操作",
              .defaultValue = "preview",
              .choices = archiveTrackChoices(),
              .visible = desktopHudVisible});
@@ -813,7 +814,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .storage = StorageType::Enum,
              .order = 124,
              .titleEn = "ALBUM ARROW KEYS",
-             .titleZh = "左右方向键操作",
+             .titleZh = ArchiveKeyboard::VerticalCollections ? "上下方向键操作" : "左右方向键操作",
              .defaultValue = "preview",
              .choices = {{"preview", QStringLiteral("预览专辑")}, {"play", QStringLiteral("直接切换播放")}},
              .visible = desktopHudVisible});

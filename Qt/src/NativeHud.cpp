@@ -21,6 +21,18 @@
 #include <iterator>
 
 namespace {
+using ArchivePlaylistState = MusicLibrary::ArchivePlaylistState;
+
+QString archivePlaylistMessage(ArchivePlaylistState state) {
+    if (state == ArchivePlaylistState::Loading) {
+        return QStringLiteral("正在加载歌单…");
+    }
+    if (state == ArchivePlaylistState::RetryableFailure) {
+        return QStringLiteral("歌单加载失败，请重试");
+    }
+    return {};
+}
+
 QJsonArray colorArray(const QColor &color) {
     return {color.redF(), color.greenF(), color.blueF(), color.alphaF()};
 }
@@ -1168,6 +1180,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["archiveColumnIndex"] = columnIndex;
     mobile["archiveLiked"] = likedArchive;
     mobile["archivePlaylist"] = mobile["archiveKind"] == "playlist";
+    const auto playlistState = m_music->archivePlaylistState();
+    mobile["archivePlaylistMessage"] = archivePlaylistMessage(playlistState);
+    mobile["archivePlaylistRetry"] = playlistState == ArchivePlaylistState::RetryableFailure;
     mobile["archivePlayAction"] =
         likedArchive ? QStringLiteral("mobile:play-liked") : QStringLiteral("mobile:play-archive");
     mobile["archiveKey"] = (likedArchive ? QStringLiteral("liked:") + m_music->provider + ":" +
@@ -1357,7 +1372,8 @@ void NativeHud::brand() {
     constexpr double subtitleTop = 173;
     aligned("RHINE LAB / MUSIC DATABASE", 59, subtitleTop, 14, "demibold", 1);
     if (frame["mode"] == "archive" && modal.isEmpty() && !lyricsMode && !commentsMode &&
-        m_music->desktopArchiveEnabled() && m_music->directory && measured > 0) {
+        m_music->desktopArchiveEnabled() && m_music->directory && measured > 0 &&
+        m_music->archivePlaylistState() == ArchivePlaylistState::None) {
         const bool album = m_music->directory->item["kind"] == "album";
         hit(59, top, std::min(available, measured), subtitleTop - top, "music:directory-info",
             album ? "查看专辑详情" : "查看歌单详情");
@@ -1419,7 +1435,15 @@ void NativeHud::empty(double width) {
     QString title = "音乐资料库";
     QString label = "检索音乐 →";
     QString action = "search";
-    if (music.directory) {
+    auto message = music.directory ? music.status : music.sourceMessage(music.selectedLane);
+    const auto playlistState = music.archivePlaylistState();
+    if (playlistState != ArchivePlaylistState::None) {
+        title = music.libraryName();
+        message = archivePlaylistMessage(playlistState);
+        label = QStringLiteral("重试");
+        action = playlistState == ArchivePlaylistState::RetryableFailure
+                     ? QStringLiteral("archive:retry-playlist") : QString();
+    } else if (music.directory) {
         title = music.libraryName();
         label = "查看歌单详情 →";
         action = "music:directory-info";
@@ -1435,9 +1459,12 @@ void NativeHud::empty(double width) {
     }
     limited(title, x, 509, 28, width - x - 59, "bold");
     rule(x, 601, width - x - 59);
-    limited(music.directory ? music.status : music.sourceMessage(music.selectedLane), x, 624, 16,
-            width - x - 117);
-    button(label, x, 703, 300, 32, action, 14);
+    limited(message, x, 624, 16, width - x - 117);
+    if (playlistState == ArchivePlaylistState::RetryableFailure) {
+        control(label, x, 703, 126, action, true);
+    } else if (!action.isEmpty()) {
+        button(label, x, 703, 300, 32, action, 14);
+    }
 }
 void NativeHud::archiveChrome(double dx, double dy, const std::function<void()> &draw) {
     const double overview = frame.value("archiveOverview").toDouble();
@@ -1467,6 +1494,7 @@ void NativeHud::archive(double width) {
     const auto item = music.current;
     const bool desktop = music.desktopArchiveEnabled();
     const bool hasItem = !item.isEmpty() && !item["id"].toString().isEmpty();
+    const auto playlistState = music.archivePlaylistState();
     const bool canReturnToPlaying = music.archiveCanReturnToPlaybackSource();
     if (canReturnToPlaying) {
         archiveChrome(-88, -18, [&] {
@@ -1500,6 +1528,16 @@ void NativeHud::archive(double width) {
         });
     }
     if (hasItem) {
+        if (playlistState != ArchivePlaylistState::None) {
+            archiveChrome(-88, -18, [&] {
+                if (playlistState == ArchivePlaylistState::RetryableFailure) {
+                    control(QStringLiteral("重试"), 59, 278, 126, "archive:retry-playlist", true);
+                    text(QStringLiteral("歌单加载失败"), 207, 294, 16);
+                } else {
+                    text(archivePlaylistMessage(playlistState), 59, 294, 16);
+                }
+            });
+        }
         const auto x = navigationLeft(width);
         archiveChrome(108, 10, [&] {
             const bool song = item["kind"] == "song";
@@ -1509,7 +1547,7 @@ void NativeHud::archive(double width) {
             if (!showTrackList) {
                 const auto source = "MUSIC DATABASE / " + music.libraryName();
                 const auto sourceWidth = width - x - 59;
-                if (hasCollection) {
+                if (hasCollection && playlistState == ArchivePlaylistState::None) {
                     constexpr double size = 12;
                     const auto arrow = QStringLiteral("  ↗");
                     const auto caption = fit(source, size, sourceWidth - m_glyphs->width(arrow, size)) + arrow;
@@ -1657,8 +1695,8 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
         const double right = shortcutGuideRow(firstRowY + index * rowHeight, keyX, label, keys, longPress);
         guideRight = std::max(guideRight, right);
     };
-    row(0, "上下选曲", {"↑", "↓"});
-    row(1, "切换歌单 / 专辑", {"←", "→"});
+    row(0, "左右选曲", {"←", "→"});
+    row(1, "切换歌单 / 专辑", {"↑", "↓"});
 #ifdef Q_OS_MACOS
     row(2, "前后跳 8 首", {"Option", "↑ / ↓"});
 #else

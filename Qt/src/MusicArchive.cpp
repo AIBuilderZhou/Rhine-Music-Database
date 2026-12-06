@@ -33,6 +33,24 @@ bool collectionItem(const QJsonObject &item) {
     return kind == "album" || kind == "playlist" || kind == "folder";
 }
 
+bool archiveGatewayFailure(const QJsonObject &failure) {
+    return failure["code"].toInt() == 502 || failure["upstreamHttpStatus"].toInt() == 502 ||
+           failure["upstreamCode"].toInt() == 502 ||
+           failure["errorKey"] == "network.connection-reset" ||
+           failure["errorKey"] == "network.interrupted" ||
+           failure["upstreamErrorKey"] == "network.connection-reset";
+}
+
+bool retryableArchiveFailure(const MusicReply &reply) {
+    const int code = reply.failure["code"].toInt();
+    if (reply.failure["authExpired"].toBool() || code == 401 || code == 403 || code == 404) {
+        return false;
+    }
+    return archiveGatewayFailure(reply.failure) || archiveGatewayFailure(reply.failure["lastFailure"].toObject()) ||
+           archiveGatewayFailure(reply.failure["primaryFailure"].toObject()) ||
+           reply.error.contains(QStringLiteral("ECONNRESET"), Qt::CaseInsensitive);
+}
+
 QJsonArray songIds(const QJsonArray &songs) {
     QJsonArray ids;
     for (const auto &value : songs) {
@@ -301,8 +319,38 @@ bool MusicLibrary::isOnlineArchivePlaylist(const QJsonObject &item) const {
            !item["virtual"].toBool() && !item["localCollection"].toBool();
 }
 
+bool MusicLibrary::isNeteaseArchivePlaylist(const QJsonObject &item) const {
+    return provider == "netease" && item["provider"].toString(provider) == provider &&
+           isOnlineArchivePlaylist(item);
+}
+
+MusicLibrary::ArchivePlaylistState MusicLibrary::archivePlaylistState() const {
+    const auto entry = m_archiveEntries.constFind(m_archiveKey);
+    if (!m_desktopArchiveEnabled || !directory || entry == m_archiveEntries.cend() ||
+        entry->folder != directory || !isNeteaseArchivePlaylist(entry->item)) {
+        return ArchivePlaylistState::None;
+    }
+    if (entry->retryState != ArchivePlaylistState::None) {
+        return entry->retryState;
+    }
+    return !entry->loaded && (entry->loading || entry->request == 0) ? ArchivePlaylistState::Loading
+                                                                    : ArchivePlaylistState::None;
+}
+
+bool MusicLibrary::retryArchivePlaylist() {
+    if (archivePlaylistState() != ArchivePlaylistState::RetryableFailure) {
+        return false;
+    }
+    auto &entry = m_archiveEntries[m_archiveKey];
+    entry.retryState = ArchivePlaylistState::Loading;
+    directoryLoading |= !entry.loaded;
+    advanceArchiveLoads();
+    changed();
+    return true;
+}
+
 bool MusicLibrary::archivePlaylistNeedsRevalidation(const ArchiveEntry &entry) const {
-    if (!entry.loaded || !isOnlineArchivePlaylist(entry.item)) {
+    if (!entry.loaded || !isOnlineArchivePlaylist(entry.item) || entry.retryState != ArchivePlaylistState::None) {
         return false;
     }
     const auto now = QDateTime::currentMSecsSinceEpoch();
@@ -330,6 +378,10 @@ void MusicLibrary::advanceArchiveLoads() {
     }
     const auto active = m_archiveEntries.constFind(m_archiveKey);
     if (active == m_archiveEntries.cend()) {
+        return;
+    }
+    if (active->retryState == ArchivePlaylistState::Loading && !active->loading) {
+        loadArchiveColumn(m_archiveKey, true);
         return;
     }
     if (active->lane == 0 && !active->loaded && active->request == 0) {
@@ -648,7 +700,7 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
         }
         directory = entry->folder;
         directoryInfo = false;
-        directoryLoading = !entry->loaded;
+        directoryLoading = !entry->loaded && entry->retryState != ArchivePlaylistState::RetryableFailure;
         if (!preserveDetail) {
             frame["mode"] = "archive";
             emit modeRequested("archive");
@@ -657,7 +709,7 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
                    false, false, change);
         }
     }
-    if (!entry->loaded && !entry->loading) {
+    if (!entry->loaded && !entry->loading && entry->retryState != ArchivePlaylistState::RetryableFailure) {
         entry->request = 0;
         directoryLoading = true;
     } else if (!same && !preserveDetail) {
@@ -667,7 +719,8 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
         if (entry->loaded && !directory->songs.isEmpty()) {
             archiveSelectTrack(0, false);
             playDirectory();
-        } else if (!entry->loaded || directory->cursor < directory->ids.size()) {
+        } else if (entry->retryState != ArchivePlaylistState::RetryableFailure &&
+                   (!entry->loaded || directory->cursor < directory->ids.size())) {
             m_archivePendingTrack = ArchiveTrackRequest{key, 0, TrackAction::Preview, -1, true};
         }
     }
@@ -852,6 +905,9 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
     const bool invalidDetail = onlinePlaylist && reply.ok() &&
         (archiveItemKey(detail) != archiveItemKey(entry->item) ||
          !result.at(1).isArray() || !result.at(2).isArray());
+    entry->retryState = isNeteaseArchivePlaylist(entry->item) && !reply.ok() && retryableArchiveFailure(reply)
+                            ? ArchivePlaylistState::RetryableFailure
+                            : ArchivePlaylistState::None;
     if (m_startupArchiveAccount == m_accountGeneration && key == m_startupArchiveKey) {
         m_startupArchiveTracksReady = reply.ok() && !invalidDetail;
     }
@@ -1010,6 +1066,7 @@ void MusicLibrary::archivePlaylistEdited(const QString &id, bool tracksChanged) 
         }
         entry.request = 0;
         entry.loading = false;
+        entry.retryState = ArchivePlaylistState::None;
         entry.needsRevalidation = true;
         const bool active = entry.folder && entry.folder == directory;
         if (active) {
@@ -1192,6 +1249,9 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
     const auto count = int(songs.size());
     m_archivePendingTrack.reset();
     if (index >= count && archiveTrackHasMore()) {
+        if (!it->loaded && it->retryState == ArchivePlaylistState::RetryableFailure) {
+            return false;
+        }
         const auto pendingIndex = cyclic ? index - directory->index : index;
         m_archivePendingTrack = ArchiveTrackRequest{m_archiveKey, pendingIndex, action, -1, false, cyclic};
         if (!it->loaded && !it->loading) {

@@ -77,6 +77,9 @@ class MusicLibrary : public QObject {
     bool archiveMoveDetailTrack(int step, TrackAction action);
     int archiveTrackIndex() const;
     int archiveSourceLane() const;
+    enum class ArchivePlaylistState { None, Loading, RetryableFailure };
+    ArchivePlaylistState archivePlaylistState() const;
+    bool retryArchivePlaylist();
     void prefetchArchiveOverview(std::optional<int> position);
     enum class PluginArchivePreload { Catalog, Tracks, Ready, Deferred };
     void preloadPluginArchive();
@@ -339,6 +342,7 @@ class MusicLibrary : public QObject {
         bool needsDetails = false;
         int sourceLane = 0;
         bool needsRevalidation = false;
+        ArchivePlaylistState retryState = ArchivePlaylistState::None;
     };
     bool m_desktopArchiveEnabled = false;
     bool m_archiveRefreshScheduled = false;
@@ -386,6 +390,7 @@ class MusicLibrary : public QObject {
     QString archiveKeyAtPosition(int position) const;
     QStringList archiveColumnOrder() const;
     bool isOnlineArchivePlaylist(const QJsonObject &item) const;
+    bool isNeteaseArchivePlaylist(const QJsonObject &item) const;
     bool archivePlaylistNeedsRevalidation(const ArchiveEntry &entry) const;
     void startArchiveDwell();
     void scheduleArchiveRevalidation();
