@@ -57,7 +57,7 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 
 ### 获取应用
 
-请从 [GitHub Releases](https://github.com/MikeQu223/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
+请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 
 | 平台         | 程序                                                         |
 | ------------ | ------------------------------------------------------------ |
@@ -240,9 +240,9 @@ Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认�
 <a href="https://www.star-history.com/?repos=mikequ223%2Frhine-music-database&type=date&legend=top-left">
 
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
  </picture>
 </a>
 

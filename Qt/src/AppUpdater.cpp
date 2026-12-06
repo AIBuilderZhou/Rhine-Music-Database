@@ -11,7 +11,7 @@
 #include <QVersionNumber>
 
 namespace {
-const QString REPOSITORY = "MikeQu223/Rhine-Music-Database";
+const QString REPOSITORY = "Rhine-Music-Database/Rhine-Music-Database";
 constexpr qint64 MAX_PACKAGE_BYTES = 2LL * 1024 * 1024 * 1024;
 
 QVersionNumber parseVersion(QString value) {

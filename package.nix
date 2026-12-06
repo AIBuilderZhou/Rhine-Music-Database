@@ -107,7 +107,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Rhine Lab inspired desktop music player";
-    homepage = "https://github.com/MikeQu223/Rhine-Music-Database";
+    homepage = "https://github.com/Rhine-Music-Database/Rhine-Music-Database";
     license = with lib.licenses; [ mit mpl11 mpl20 boost ofl unfree ];
     mainProgram = "RhineMusicDatabase";
     platforms = [ "x86_64-linux" ];
