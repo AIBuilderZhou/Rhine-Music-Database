@@ -397,7 +397,7 @@ class Renderer {
     bool archiveIndexPending = false;
     float selectedEmission = 1.f;
     QRhiTexture *archiveSpineAtlas = nullptr;
-    int archiveSpineScale = ArchiveTextureWorker::NativeSpineScale;
+    int archiveSpineScale = 0;
     QHash<QString, int> archiveSpineIndices;
     QColor defaultSpineColor{0x71, 0x60, 0x4f};
     int defaultSpineRgb = packSealRgb(defaultSpineColor);
@@ -1342,7 +1342,7 @@ class Renderer {
     void initializeArchiveSpines() {
         const int scale = ArchiveTextureWorker::spineScaleQuarter(
             size, viewSize, rhi->resourceLimit(QRhi::TextureSizeMax));
-        if (archiveSpineAtlas && archiveSpineScale == scale) {
+        if (archiveSpineScale == scale) {
             return;
         }
         if (archiveSpineAtlas) {
@@ -1352,18 +1352,23 @@ class Renderer {
                 retire(entry.bindings);
             }
             retire(archiveSpineAtlas);
+            archiveSpineAtlas = nullptr;
         }
         archiveSpineScale = scale;
-        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
-        archiveSpineAtlas = texture({tile.width() * SpineColumns, tile.height() * SpineRows}, QRhiTexture::RGBA8);
-        archiveSpineTiles.fill(SpineTile{}, SpineColumns * SpineRows);
+        archiveSpineTiles.clear();
         archiveSpineIndices.clear();
         archiveSpineSlots.clear();
         archiveSpineReveal.clear();
         archiveSpineOpacity.clear();
         revealingSpineText.clear();
         archiveSpineRevealing = false;
-        archiveSpinePending = true;
+        archiveSpinePending = scale > 0;
+        if (!scale) {
+            return;
+        }
+        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
+        archiveSpineAtlas = texture({tile.width() * SpineColumns, tile.height() * SpineRows}, QRhiTexture::RGBA8);
+        archiveSpineTiles.resize(SpineColumns * SpineRows);
         const auto paper =
             ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor, scale});
         const QRhiTextureSubresourceUploadDescription paperUpload(paper);
@@ -1416,7 +1421,10 @@ class Renderer {
     void updateArchiveSpines(const QJsonArray &tracks, bool reducedMotion) {
         const bool wasImmediate = archiveSpineImmediate;
         archiveSpineImmediate = referenceRender || reducedMotion;
-        if (tracks.isEmpty()) {
+        if (!tracks.isEmpty()) {
+            initializeArchiveSpines();
+        }
+        if (tracks.isEmpty() || !archiveSpineAtlas) {
             archiveSpineSlots.clear();
             archiveSpineInstanceIds.clear();
             archiveSpineReveal.clear();
@@ -1434,7 +1442,6 @@ class Renderer {
             }
             return;
         }
-        initializeArchiveSpines();
         const auto ids = nativeBuffers.value(ArchiveSpineDrawId).ids;
         const bool tracksChanged = tracks != archiveSpineContents;
         const bool paletteChanged = tracksChanged || archiveSpineColors != archiveSpinePaletteContents;
@@ -3496,6 +3503,9 @@ class Renderer {
             } else if (mesh == -7) {
                 vertices = caseLetteringSpine;
             } else if (mesh == ArchiveSpineMesh) {
+                if (!archiveSpineAtlas) {
+                    continue;
+                }
                 if (glassSpineMesh >= 0) {
                     const auto &asset = meshes["cassette"];
                     const auto face = asset.parts[glassSpineMesh].toObject();

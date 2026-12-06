@@ -157,7 +157,41 @@ bool checkArchiveTextureWorker(Glyphs &glyphs) {
             return false;
         }
     }
-    for (const auto limit : {1024, 2048, 3072, 4096}) {
+    // Use dimensions that put each rounding boundary on a whole pixel on either axis.
+    constexpr QSize boundaryDisplay(1600, 800);
+    for (const int upperScale : {5, 6, 7, 8}) {
+        const auto boundary = boundaryDisplay * (2 * upperScale - 1) / 8;
+        for (const int delta : {-1, 0, 1}) {
+            const int expectedScale = delta < 0 ? upperScale - 1 : upperScale;
+            const QSize widthBoundary(boundary.width() + delta, boundary.height() + 1);
+            const QSize heightBoundary(boundary.width() + 1, boundary.height() + delta);
+            if (ArchiveTextureWorker::spineScaleQuarter(widthBoundary, boundaryDisplay, 4096) != expectedScale ||
+                ArchiveTextureWorker::spineScaleQuarter(heightBoundary, boundaryDisplay, 4096) != expectedScale) {
+                qCritical() << "Wrong spine tier at rounding boundary" << boundary << "offset" << delta;
+                return false;
+            }
+        }
+    }
+    for (const auto invalid : {QSize(0, 1080), QSize(1920, 0), QSize(-1, 1080), QSize(1920, -1)}) {
+        if (ArchiveTextureWorker::spineScaleQuarter(invalid, display, 4096) !=
+                ArchiveTextureWorker::NativeSpineScale ||
+            ArchiveTextureWorker::spineScaleQuarter(display, invalid, 4096) !=
+                ArchiveTextureWorker::NativeSpineScale) {
+            qCritical() << "Invalid render or display size did not use the native spine tier" << invalid;
+            return false;
+        }
+    }
+    for (const int limit : {1, 511}) {
+        if (ArchiveTextureWorker::spineScaleQuarter(display * 2, display, limit) != 0) {
+            qCritical() << "Spine atlas enabled below its minimum texture size" << limit;
+            return false;
+        }
+    }
+    if (ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 513) != 1) {
+        qCritical() << "Wrong spine tier immediately above the minimum texture size";
+        return false;
+    }
+    for (const auto limit : {512, 1024, 2048, 3072, 4096}) {
         const auto scale = ArchiveTextureWorker::spineScaleQuarter(display * 2, display, limit);
         const auto tile = ArchiveTextureWorker::spineTileSize(scale);
         if (tile.width() * ArchiveTextureWorker::SpineColumns > limit ||

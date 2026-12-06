@@ -145,7 +145,7 @@ int ArchiveTextureWorker::spineScaleQuarter(QSize renderSize, QSize displaySize,
     constexpr int atlasAxisPerQuarter =
         std::max(SpineWidth * SpineColumns, SpineHeight * SpineRows) / NativeSpineScale;
     return maxTextureDimension > 0
-               ? std::min(requested, std::max(1, maxTextureDimension / atlasAxisPerQuarter))
+               ? std::min(requested, maxTextureDimension / atlasAxisPerQuarter)
                : requested;
 }
 
