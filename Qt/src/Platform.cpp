@@ -225,7 +225,11 @@ class MprisObject : public QDBusVirtualObject {
         } else if (member == QLatin1String("Seek")) {
             seekTo(currentPositionMs(m_state) + message.arguments().value(0).toLongLong() / 1000);
         } else if (member == QLatin1String("SetPosition")) {
-            seekTo(message.arguments().value(1).toLongLong() / 1000);
+            // 延迟到达的跳转请求可能属于上一首；对象路径与当前曲目不一致时忽略。
+            const auto requested = message.arguments().value(0).value<QDBusObjectPath>().path();
+            if (!m_state.title.isEmpty() && requested == trackObjectPath(m_state)) {
+                seekTo(message.arguments().value(1).toLongLong() / 1000);
+            }
         } else if (member == QLatin1String("OpenUri")) {
             // 播放地址由应用自己的队列管理，不接受外部 URI。
         } else {
@@ -240,6 +244,8 @@ class MprisObject : public QDBusVirtualObject {
         const auto previousStatus = playbackStatus(m_state);
         const auto previousMetadata = metadataKey(m_state);
         const double previousVolume = m_state.volume;
+        const bool previousCanPlay = !m_state.title.isEmpty();
+        const bool previousCanSeek = previousCanPlay && m_state.seekable;
 
         m_state.title = title.left(256);
         m_state.artist = artist.left(256);
@@ -261,6 +267,17 @@ class MprisObject : public QDBusVirtualObject {
         }
         if (!qFuzzyCompare(previousVolume + 1., m_state.volume + 1.)) {
             changed.append(QStringLiteral("Volume"));
+        }
+        const bool canPlay = !m_state.title.isEmpty();
+        const bool canSeek = canPlay && m_state.seekable;
+        if (canPlay != previousCanPlay) {
+            changed.append(QStringLiteral("CanPlay"));
+            changed.append(QStringLiteral("CanPause"));
+            changed.append(QStringLiteral("CanGoNext"));
+            changed.append(QStringLiteral("CanGoPrevious"));
+        }
+        if (canSeek != previousCanSeek) {
+            changed.append(QStringLiteral("CanSeek"));
         }
         emitChanged(changed);
     }

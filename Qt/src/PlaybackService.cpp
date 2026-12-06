@@ -197,7 +197,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             shutdown();
             return;
         } else if (action.startsWith("volume:")) {
-            m_host.mediaControl("volume", action.mid(7).toDouble());
+            // 走 MusicPlayer::volume，系统面板调音量也会同步持久化 volume 偏好。
+            m_player.volume(action.mid(7).toDouble());
         } else if (action.startsWith("seek:")) {
             m_host.mediaControl("seek", action.mid(5).toDouble());
         }
