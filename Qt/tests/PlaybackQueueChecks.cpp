@@ -103,18 +103,21 @@ int main(int argc, char **argv) {
               "shuffle walks every song once");
     }
     check(queue.nextIndex("shuffle") == 0, "shuffle wraps along the same order");
-    queue.restore(shuffled, 1, true);
-    check(queue.toJson() == shuffled && queue.index() == 1, "session restore keeps shuffled order");
+    queue.restore(shuffled, 1, true, "collection-a");
+    check(queue.toJson() == shuffled && queue.index() == 1 && queue.collectionKey() == "collection-a",
+          "session restore keeps shuffled order and playback source");
     queue.enqueue(song("6"), true);
     check(queue.at(queue.nextIndex("shuffle"))["id"] == "6", "explicit play-next precedes shuffle order");
     queue.setShuffle(false);
 
-    // 服务端快照只同步顺序与索引，不改写曲目内容。
-    queue.syncSnapshot(QJsonArray{song("5"), song("6")}, 1);
-    check(queue.size() == 2 && queue.index() == 1 && queue.at(1)["id"] == "6",
-          "snapshot replaces order and index");
+    // 服务端快照同步顺序、索引与来源，不改写曲目内容。
+    queue.syncSnapshot(QJsonArray{song("5"), song("6")}, 1, "collection-b");
+    check(queue.size() == 2 && queue.index() == 1 && queue.at(1)["id"] == "6" &&
+              queue.collectionKey() == "collection-b",
+          "snapshot replaces order, index and playback source");
     queue.clear();
-    check(queue.isEmpty() && queue.index() == -1, "clear empties the queue");
+    check(queue.isEmpty() && queue.index() == -1 && queue.collectionKey().isEmpty(),
+          "clear empties the queue and drops its playback source");
 
     // 按 ID 顺序装载已加载曲目，保持当前歌曲身份。
     queue.replace(QJsonArray{song("1")}, song("1"));
@@ -125,8 +128,9 @@ int main(int argc, char **argv) {
 
     // 会话恢复使用完整曲目和存档索引。
     queue.restore(QJsonArray{song("1"), song("2")}, 1, false);
-    check(queue.size() == 2 && queue.index() == 1 && queue.at(1)["id"] == "2",
-          "restore keeps complete tracks and the saved index");
+    check(queue.size() == 2 && queue.index() == 1 && queue.at(1)["id"] == "2" &&
+              queue.collectionKey().isEmpty(),
+          "restore keeps complete tracks, and old sessions have no playback source");
 
     QTemporaryDir directory;
     check(directory.isValid() && AppStorage::initializePortable(directory.path()).isEmpty(),

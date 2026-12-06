@@ -1768,8 +1768,8 @@ void MusicLibrary::playCollection(QJsonObject value) {
             folder->cursor = MusicData::cursor(songs, ids);
             rememberArchivePlaybackSource(folder);
         }
-        player.play(songs.first().toObject(), songs);
-        player.loadQueue(ids, songs);
+        player.play(songs.first().toObject(), songs, std::nullopt, false, std::nullopt,
+                    MusicPlayer::CollectionSource{collectionPlaybackKey(value), ids, true});
     };
     // 标题播放不能作废当前详情请求，否则其 loading 状态可能无法收束。
     const auto token = ++m_collectionPlayGeneration;

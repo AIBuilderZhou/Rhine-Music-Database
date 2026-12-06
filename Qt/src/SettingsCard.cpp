@@ -95,10 +95,19 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
     canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
     canvas.stroke(control, colors.line);
 
-    // 数值在减号左侧；进度条垂直居中并位于加减按钮之间。
-    canvas.text(canvas.fit(row.label, 15, 96, "demibold"), control.left() + 2,
-                control.center().y() - scaled(7, scale), 15,
-                "demibold", 0, row.enabled ? colors.ink : fade(colors.ink, 0.35));
+    // 倍率和采样说明分行，给减号和滑轨保留原来的空间。
+    const auto labelColor = row.enabled ? colors.ink : fade(colors.ink, 0.35);
+    const auto separator = row.descriptor->id == "render-scale" ? row.label.indexOf(QStringLiteral(" · ")) : -1;
+    if (separator >= 0) {
+        const auto x = control.left() + 8;
+        canvas.text(canvas.fit(row.label.left(separator), 15, 86, "demibold"), x,
+                    control.center().y() - scaled(17, scale), 15, "demibold", 0, labelColor);
+        canvas.text(canvas.fit(row.label.mid(separator + 3), 12, 86, "regular"), x,
+                    control.center().y() + scaled(2, scale), 12, "regular", 0, labelColor);
+    } else {
+        canvas.text(canvas.fit(row.label, 15, 96, "demibold"), control.left() + 2,
+                    control.center().y() - scaled(7, scale), 15, "demibold", 0, labelColor);
+    }
     const auto buttonSize = scaled(32, scale);
     const auto minus = QRectF(control.left() + 100, control.center().y() - buttonSize / 2,
                               buttonSize, buttonSize);
