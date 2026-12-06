@@ -551,14 +551,12 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 auto failure = makePlaybackFailure(RhineSentry::PlaybackFailureStage::ProviderRequest,
                                                    providerFailureCode(result.failure));
                 failure.recoverable = result.failure.value(QStringLiteral("retryable")).toBool();
-#ifdef Q_OS_WIN
                 if (shouldRecoverProviderFailure(failure.recoverable,
                                                  result.failure["authExpired"].toBool(),
                                                  m_host->offline, current, m_recoveryAttempts) &&
                     tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused)) {
                     return;
                 }
-#endif
                 failure.details = result.failure;
                 fail(result.error, failure);
                 return;
@@ -689,7 +687,6 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     emit changed();
 }
 
-#ifdef Q_OS_WIN
 bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                                const QJsonObject &track, int attempts) {
     return recoverable && !authExpired && !offline && track["provider"].toString() != "local" &&
@@ -745,7 +742,6 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
     });
     return true;
 }
-#endif
 
 /** 重新获取当前歌曲的地址并恢复位置。 */
 void MusicPlayer::recoverPlayback(double position, bool paused) {

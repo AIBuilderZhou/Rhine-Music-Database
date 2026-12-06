@@ -107,9 +107,7 @@ class MusicPlayer : public QObject {
     bool remoteCommand(const QString &method, QJsonObject arguments = {});
     void setLoading(bool value);
     void recoverPlayback(double position, bool paused);
-#ifdef Q_OS_WIN
     bool tryRecoverPlayback(double position, bool requested);
-#endif
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {});
