@@ -64,6 +64,9 @@ struct Stats {
     quint64 swapchainRecreates = 0;
     quint64 deviceIdleWaits = 0;
     quint64 resizeSkips = 0;
+    /// acquire 超时的累计次数。窗口被别的窗口盖住、合成器不取图时它持续增长，
+    /// 配合 mainProcessCpu 就能判断"卡顿是空转还是真的在渲染"。
+    quint64 acquireTimeouts = 0;
     /// 已弃用，呈现层不再写它（量的是 endFrame 之后那几条记账语句，恒≈0）。
     /// 字段暂时保留是因为 Qt/tests/FgCapabilityChecks.cpp 直接给它赋值；删掉会连带
     /// 打断不在本次改动范围内的 RhineFgCapabilityRegression，等测试那行清掉后可移除。

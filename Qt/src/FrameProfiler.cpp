@@ -702,6 +702,7 @@ void FrameProfiler::sample() {
     m_metrics.insert("fgSwapchainRecreates", fg.swapchainRecreates);
     m_metrics.insert("fgDeviceIdleWaits", fg.deviceIdleWaits);
     m_metrics.insert("fgResizeSkips", fg.resizeSkips);
+    m_metrics.insert("fgAcquireTimeouts", fg.acquireTimeouts);
     // 帧槽等待 / 离屏收尾的 EMA 与原始分位分开暴露。面板要能回答"每帧提交几次、
     // begin 等槽多久、end 收尾多久"，而不是只有一个含混的"起始/收尾"。
     m_metrics.insert("fgSubmitsPerFrame", fg.submitsPerFrame);

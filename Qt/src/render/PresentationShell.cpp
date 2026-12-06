@@ -658,6 +658,7 @@ void PresentationShell::publishStats(bool interpolatedThisStep) {
     m_stats.swapchainRecreates = m_presenter ? m_presenter->swapchainRecreates() : 0;
     m_stats.deviceIdleWaits = m_presenter ? m_presenter->deviceIdleWaits() : 0;
     m_stats.resizeSkips = m_presenter ? m_presenter->resizeSkips() : 0;
+    m_stats.acquireTimeouts = m_acquireTimeoutCount;
     // 离屏提交按"实际调用"计——呈现层取后端累计数（在真正 begin 成功处 +1），
     // QML 场景层/UI 层由 step() 对 SceneLayerHost 的两个公开计数取差分后累加。
     // 发布值 = 自上次 publishStats 以来发生的 beginFrame/endFrame 对数：正常一帧 3 次
@@ -865,8 +866,13 @@ void PresentationShell::step() {
     const bool engineDriven = m_backendName != QLatin1String("metal");
 #endif
     syncSizes();
+    // 遮挡期间（acquire 连续超时到深层退避）不再推进场景层：那些帧只会被画进没人取的
+    // 交换链图像里，白烧采样与绘制时间，还把 GUI 线程占住。恢复可见时窗口事件会标脏
+    // 两层并强制上屏，画面不会停在冻结那一帧。
+    const bool occluded = m_acquireBackoff.occluded();
     const bool scenePolicyChanged =
-        m_host->setSceneLayerPolicy(m_backend->sceneLayerVisible(), m_backend->sceneLayerFrozen());
+        m_host->setSceneLayerPolicy(occluded ? false : m_backend->sceneLayerVisible(),
+                                    occluded ? false : m_backend->sceneLayerFrozen());
     const bool sceneLayerActive = m_host->sceneLayerActive();
     if (scenePolicyChanged) {
         m_pendingRealFrame = false;
@@ -980,6 +986,8 @@ void PresentationShell::step() {
             if (!presentOne(frame, false, nullptr)) {
                 qWarning().noquote() << "FG: present 失败" << m_presenter->lastError();
                 m_needRecreate = true;
+            } else {
+                m_acquireBackoff.notePresented();
             }
         }
         // Timeout/Error：插值帧已经上屏，少补一帧即可，不必重建整条交换链。
@@ -1016,9 +1024,11 @@ void PresentationShell::step() {
             qWarning().noquote() << "FG: acquire 超时（窗口不可见/合成器未取图），累计"
                                  << m_acquireTimeoutCount;
         }
-        // 立即重试：出帧优先。acquire 超时通常意味着窗口不可见或合成器未取图，
-        // 这里不做节流，避免把上限压在人为延迟上。
-        scheduleNext();
+        // 前几次仍立即重试：前台窗口偶尔超时，退避会把出帧拖慢。连续超时说明窗口被
+        // 整块盖住、合成器不取图，再连轴转只是空转烧 CPU，按次数退到定时重试；
+        // 成功呈现或任何窗口事件会把计数清零，恢复可见时立刻回到全速。
+        m_acquireBackoff.noteTimeout();
+        scheduleNext(m_acquireBackoff.retryDelayMs());
         return;
     }
 
@@ -1075,6 +1085,7 @@ void PresentationShell::step() {
     m_pendingRealFrame = interpolated;
     publishStats(interpolated);
     m_forcePresent = false;
+    m_acquireBackoff.notePresented();
     reportStats();
     // 插帧后的真实帧还要上屏，其他 Windows 更新由内容变化或资源就绪唤醒。
 #ifdef Q_OS_WIN
@@ -1189,6 +1200,13 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
                 m_releaseTimer->stop();
             }
             m_forcePresent = true;
+            m_acquireBackoff.noteWindowVisible();
+            // 回来第一帧必须整帧重画。遮挡期间场景层会停止推进、交换链里留的是停顿前的
+            // 纹理；只"强制上屏"等于把旧内容先推上去，观感就是一闪空白、再慢慢补回来。
+            if (m_host) {
+                m_host->markSceneDirty();
+                m_host->markOverlayDirty();
+            }
             scheduleNext();
         } else {
             m_startupProbe.reset();
