@@ -48,7 +48,8 @@ constexpr qint64 OUTPUT_FORMAT_PROBE_INTERVAL_MS = 5000;
 // 观测值超过一个探测周期加余量后不再可信：期间可能已经 seek、暂停或重建过输出。
 constexpr qint64 OUTPUT_FORMAT_OBSERVATION_MAX_AGE_MS = 15000;
 
-#ifdef Q_OS_WIN
+// 流级可恢复判定与平台无关：只用传输诊断字典（HttpAudioStream / AudioCacheSession 都有）。
+// 之前它被 #ifdef Q_OS_WIN 包住，非 Windows 平台一次流中断就再也恢复不了。
 bool retryableStreamFailure(const QJsonObject &transport) {
     if ((!transport["mediaTransferActive"].toBool() && transport["mediaReconnects"].toInt() == 0) ||
         transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError) {
@@ -57,6 +58,8 @@ bool retryableStreamFailure(const QJsonObject &transport) {
     const int status = transport["mediaHttpStatus"].toInt();
     return status == 0 || status == 200 || status == 206 || status >= 500;
 }
+
+#ifdef Q_OS_WIN
 
 QString windowsOutputDeviceBusyMessage(const QJsonObject &diagnostics) {
     if (diagnostics["outputWasapiError"].toInt() == AUDCLNT_E_DEVICE_IN_USE) {
@@ -514,11 +517,9 @@ void AudioPlayer::checkPlaybackHealth() {
         return;
     }
     failureRecoverable = lastPosition > 0 && !invalid;
-#ifdef Q_OS_WIN
     const auto transport =
         stream ? stream->diagnosticState() : (cacheSession ? cacheSession->diagnosticState() : QJsonObject{});
     failureRecoverable = failureRecoverable || retryableStreamFailure(transport);
-#endif
     pendingFailure = false;
     error = QStringLiteral("音频读取失败，请重试或打开来源页面");
     playbackWatchdog.stop();
@@ -535,13 +536,13 @@ void AudioPlayer::handleStreamFailure() {
     pendingFailure = true;
     if (player->source().isEmpty()) {
         error = QStringLiteral("音频连接失败，请重试或打开来源页面");
-#ifdef Q_OS_WIN
         const auto transport = stream ? stream->diagnosticState()
                                       : (cacheSession ? cacheSession->diagnosticState() : QJsonObject{});
+        // 可重试的传输失败交给控制层重连（503/502、连接超时、流中断）；不可重试才真正停下。
         failureRecoverable = retryableStreamFailure(transport);
-#else
-        playbackRequested = false;
-#endif
+        if (!failureRecoverable) {
+            playbackRequested = false;
+        }
         pendingSource.clear();
         playbackWatchdog.stop();
     }
