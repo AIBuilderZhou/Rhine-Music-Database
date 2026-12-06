@@ -335,6 +335,24 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         return QJsonArray{std::floor((value.x + 1) * m_width / 2 + 0.5),
                           std::floor((1 - value.y) * m_height / 2 + 0.5)};
     };
+    // 每张可见卡片的屏幕中心与半宽（#103 诊断）：拾取改成 2D 命中前，先确认
+    // 这些投影出来的栅格和画出来的一致——行距是否均匀、列宽是否合理都看这里。
+    QJsonArray pickRects;
+    for (qsizetype index = 0; index < m_drawnCells.size(); ++index) {
+        const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
+        const auto at = [&](double lx) {
+            const auto value = projection.point({lx, 2.1, 0});
+            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
+        };
+        const auto centre = at(0.);
+        const auto left = at(-2.6);
+        const auto right = at(2.6);
+        pickRects.append(QJsonObject{{"lane", m_drawnCells.at(index).lane},
+                                     {"row", m_drawnCells.at(index).row},
+                                     {"x", centre.x()},
+                                     {"y", centre.y()},
+                                     {"halfWidth", std::abs(right.x() - left.x()) / 2}});
+    }
     frame["stats"] =
         QJsonObject{{"loaded", true},
                     {"fieldOfView", m_fov},
@@ -352,6 +370,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                     {"returningFiles", m_returning.size()},
                     {"pulses", pulses},
                     {"clearance", m_clearance},
+                    {"pickRects", pickRects},
                     {"coordinateOrigin", cell(m_origin)},
                     {"holdingArchive", m_holding}};
     static const bool traceCameraTail = qEnvironmentVariableIntValue("RHINE_CAMERA_TAIL_TRACE") == 1;

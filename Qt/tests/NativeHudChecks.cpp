@@ -1819,6 +1819,73 @@ SceneMath::Matrix matrixFromJson(const QJsonArray &values) {
     return matrix;
 }
 
+bool checkArchivePickRectLattice(const QString &root) {
+    NativeScene scene(root);
+    scene.resize(1920, 1080);
+    if (!scene.review("archive")) {
+        qCritical() << "Archive scene fixture failed to load";
+        return false;
+    }
+    scene.setMode("archive");
+    scene.reduced(true);
+    QJsonArray songs;
+    for (int index = 0; index < 8; ++index) {
+        songs.append(song(index + 1));
+    }
+    const QJsonArray columns{QJsonObject{{"position", 0},
+                                         {"key", "archive:lattice:0"},
+                                         {"title", "栅格列"},
+                                         {"songs", songs},
+                                         {"selected", 3}}};
+    scene.setArchiveColumns(columns, 0, 3);
+    const auto rects = scene.sample(1.6).value("stats").toObject().value("pickRects").toArray();
+    if (rects.isEmpty()) {
+        qCritical() << "Archive scene reported no pick rects";
+        return false;
+    }
+    // 同一条列内：按行号排好，相邻行的屏幕中心间距必须均匀，否则拾取面与画面对不上。
+    QHash<int, QMap<int, double>> lanes;
+    for (const auto &entry : rects) {
+        const auto rect = entry.toObject();
+        lanes[rect.value("lane").toInt()][rect.value("row").toInt()] = rect.value("y").toDouble();
+    }
+    int checked = 0;
+    for (auto it = lanes.cbegin(); it != lanes.cend(); ++it) {
+        const auto rows = it.value();
+        QVector<QPair<int, double>> ordered;
+        for (auto row = rows.cbegin(); row != rows.cend(); ++row) {
+            ordered.append({row.key(), row.value()});
+        }
+        QVector<double> gaps;
+        for (int index = 1; index < ordered.size(); ++index) {
+            if (ordered.at(index).first - ordered.at(index - 1).first != 1) {
+                continue;
+            }
+            gaps.append(std::abs(ordered.at(index).second - ordered.at(index - 1).second));
+        }
+        if (gaps.size() < 3) {
+            continue;
+        }
+        double mean = 0.;
+        for (const double gap : gaps) {
+            mean += gap;
+        }
+        mean /= gaps.size();
+        // 屏幕行距按透视变化（实测 7.5~20px），只要求每段都为正、且不出现量级跳变。
+        for (const double gap : gaps) {
+            if (gap <= 1. || gap > mean * 4.) {
+                qCritical() << "Archive pick lattice has an unusable row gap" << mean << gap << gaps;
+                return false;
+            }
+        }
+        checked += int(gaps.size());
+    }
+    if (checked < 3) {
+        qCritical() << "Archive pick lattice had too few adjacent rows" << checked;
+        return false;
+    }
+    return true;
+}
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -6752,6 +6819,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
+    ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {
