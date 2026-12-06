@@ -1,5 +1,7 @@
 # RHINE MUSIC DATABASE
 
+[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
