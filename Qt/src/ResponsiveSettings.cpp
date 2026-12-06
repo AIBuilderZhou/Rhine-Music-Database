@@ -209,7 +209,7 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
             const QRectF target{x, control.top(), touchSize, touchSize};
             const QRectF button{x + (touchSize - 28.) / 2., cy - 14., 28., 28.};
             const auto action = descriptor.binding.actionPrefix + value;
-            c.border(button, focus == action ? c.amber : c.line);
+            c.border(button, c.line);
             c.centered(sign, target.center().x(), cy, 17., "regular",
                        row.enabled && !value.isEmpty() ? c.ink : c.muted);
             if (row.enabled && !value.isEmpty()) {
@@ -218,6 +218,11 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         };
         step(control.right() - 2 * touchSize, "−", row.decrementValue, "减小");
         step(control.right() - touchSize, "+", row.incrementValue, "增大");
+        // 数值控件只要获得焦点，就框住整块控制区；不再只高亮单个加减按钮。
+        const auto prefix = descriptor.binding.actionPrefix;
+        if (row.enabled && !prefix.isEmpty() && focus.startsWith(prefix)) {
+            c.border(control, c.amber);
+        }
         return;
     }
     const bool choice = isChoice(kind);
