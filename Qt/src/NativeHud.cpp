@@ -596,7 +596,10 @@ QJsonObject NativeHud::sourceState() const {
          desktopSettingsOpen() ? rect(desktopSettingsSearchRect()) : QJsonValue(QJsonValue::Null)},
         {"settingsSearchText", m_settingsSearch},
         {"settingsSearchFocus",
-         categorizedSettingsOpen() && !closing && m_settingsFocus == "settings:search"},
+         categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
+             m_settingsFocus == "settings:search"},
+        {"shortcutSettingsVisible", shortcutSettingsVisible()},
+        {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
         {"archiveTrackList", trackListMode && m_music->desktopArchiveViewing() && supportsTrackList()},
@@ -883,6 +886,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_lyricDisplay.sync(m_music->player.lyrics.document(), m_music->player.current);
     }
     motion.sample(time);
+    m_shortcutSettingsMotion.sample(time);
     if (closing && motion.finished()) {
         modal.clear();
         closing = false;
@@ -961,6 +965,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         playerBar(0, 984, width);
         drawMobile(time, scope, actualStageWidth);
+        if (shortcutSettingsVisible()) {
+            paintShortcutSettings(actualStageWidth);
+        }
         drawQueueFeedback(actualStageWidth);
         return;
     }

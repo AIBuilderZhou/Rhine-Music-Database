@@ -519,14 +519,22 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
     c.paragraph(m.title, 150, y + 29, 20, 145, {}, "demibold", 2, 1.2);
     const bool showPlayAll = !m.playAll.action.isEmpty();
     if (showPlayAll) {
-        c.icon("play", 310, y + 30, 14);
-        c.text("播放全部", 328, y + 32, 9, 45);
-        c.hit({302, y + 19, 71, 44}, m.playAll.action, "播放全部");
+        const auto color = m.playAll.enabled ? c.ink : c.muted;
+        const auto label = m.playAll.enabled ? QStringLiteral("播放全部") : m.playAll.label;
+        c.icon("play", 310, y + 30, 14, color);
+        c.text(label, 328, y + 32, 9, 45, "regular", color);
+        if (m.playAll.enabled) {
+            c.hit({302, y + 19, 71, 44}, m.playAll.action, label);
+        }
     }
     c.text(m.artist, 150, y + 92, 11, 223, "regular", c.muted);
     y += 141;
     if (showPlayAll) {
-        c.button({20, y, 172, 44}, m.playAll.label, m.playAll.action, true);
+        if (m.playAll.enabled) {
+            c.button({20, y, 172, 44}, m.playAll.label, m.playAll.action, true);
+        } else {
+            c.actionButton({20, y, 172, 44}, "play", m.playAll.label, m.playAll.action, true, false, false);
+        }
     }
     double secondaryX = showPlayAll ? 201. : 20.;
     if (!m.returnToPlayback.action.isEmpty()) {
@@ -600,7 +608,7 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
         const auto row = m.rowAt ? m.rowAt(index) : m.rows[index];
         const auto image = m.image ? m.image(row.image) : row.image;
         c.row(y + index * 68., row.title, row.artist, row.stamp, row.action, row.number, row.current, {}, {},
-              image, !row.image.isEmpty());
+              image, !row.image.isEmpty(), row.titleNote);
     }
     y += count * 68.;
     if (count == 0) {

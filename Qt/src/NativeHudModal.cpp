@@ -12,7 +12,6 @@ QString modalTitle(const QString &modal, const MusicLibrary &music) {
     static const QHash<QString, QString> titles{{"settings", "SYSTEM SETTINGS"},
                                                 {"desktop-lyrics", "DESKTOP LYRICS"},
                                                 {"menu-bar-lyrics", "MENU BAR LYRICS"},
-                                                {"shortcuts", "GLOBAL SHORTCUTS"},
                                                 {"quality", "AUDIO QUALITY"},
                                                 {"disc-rotation-warning", "DISC ROTATION"},
                                                 {"saved", "MY MUSIC"},
@@ -37,7 +36,6 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
     static const QHash<QString, QString> subtitles{{"settings", "终端偏好设置"},
                                                    {"desktop-lyrics", "桌面歌词 / 样式与同步"},
                                                    {"menu-bar-lyrics", "菜单栏歌词 / 显示与布局"},
-                                                   {"shortcuts", "全局快捷键 / 后台播放控制"},
                                                    {"quality", "声音档案 / 播放音质"},
                                                    {"disc-rotation-warning", "开启前请确认资源与功耗风险"},
                                                    {"player", "播放队列 / QUEUE"},
@@ -115,6 +113,9 @@ void NativeHud::paintModal(double width, bool glass) {
     if (desktopSettingsOpen()) {
         hits = {};
         desktopSettingsPanel(glass);
+        if (shortcutSettingsVisible()) {
+            paintShortcutSettings(width);
+        }
         restore();
         return;
     }
@@ -402,8 +403,6 @@ void NativeHud::paintModal(double width, bool glass) {
         category = "DESKTOP LYRICS";
     } else if (modal == "menu-bar-lyrics") {
         category = "MENU BAR LYRICS";
-    } else if (modal == "shortcuts") {
-        category = m_archiveShortcutSettings ? "ARCHIVE SHORTCUTS" : "GLOBAL SHORTCUTS";
     } else if (modal == "player") {
         category = "AUDIO TERMINAL";
     } else if (modal == "quality") {
@@ -417,15 +416,13 @@ void NativeHud::paintModal(double width, bool glass) {
     button("← 返回", x + usable - 220, y + 18, 167, 54,
            modal == "desktop-lyrics"    ? "desktop-lyrics:back"
            : modal == "menu-bar-lyrics" ? "menu-bar-lyrics:back"
-           : modal == "shortcuts"       ? "shortcuts:back"
                                         : "close-modal",
            20, "demibold");
     const auto extra = textScale() - 1;
     const double titleSize = pluginPage ? 44. : 38.;
     const double subtitleSize = pluginPage ? 17. : (modal == "settings" ? 18. : 15.);
-    const bool archiveShortcuts = modal == "shortcuts" && m_archiveShortcutSettings;
-    const auto title = archiveShortcuts ? QStringLiteral("资料库快捷键") : modalTitle(modal, music);
-    const auto subtitle = archiveShortcuts ? QStringLiteral("仅在歌曲资料库中响应") : modalSubtitle(modal, music);
+    const auto title = modalTitle(modal, music);
+    const auto subtitle = modalSubtitle(modal, music);
     if (extra > 0) {
         limited(title, x + 53, y + 91 - titleSize * extra, titleSize, usable - 106,
                 "demibold");
@@ -510,8 +507,6 @@ void NativeHud::modalBody(double x, double y, double usable) {
     } else if (modal == "menu-bar-lyrics") {
         menuBarLyricsPanel(x, y, usable);
 #endif
-    } else if (modal == "shortcuts") {
-        shortcutsPanel(x, y, usable);
     } else if (modal == "login") {
         loginPanel(x, y, usable);
     } else {

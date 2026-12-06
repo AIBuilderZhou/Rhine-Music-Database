@@ -58,7 +58,7 @@ class ResponsiveHudCanvas {
     void section(double y, QString title, QString subtitle = {});
     void row(double y, QString title, QString artist, QString stamp, QString action, QString number = {},
              bool current = false, QString remove = {}, QString playAction = {}, QString image = {},
-             bool hasImage = false);
+             bool hasImage = false, const QString &titleNote = {});
     void indexRow(double y, QString title, QString subtitle, QString action, QString iconName);
     void beginContent(double top = 158);
     void endContent();
@@ -68,7 +68,9 @@ class ResponsiveHudCanvas {
     void finish();
 
   private:
+    QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
+    const bool m_dark;
     double m_clipTop = 0;
     bool m_content = false;
 };

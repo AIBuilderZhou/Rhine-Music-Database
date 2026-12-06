@@ -117,10 +117,12 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        canvas.fill(x, y, width, height, ink);
-        canvas.hit(x, y, width, height, choice.action, choice.label);
+        canvas.fill(x, y, width, height, choice.enabled ? ink : soft);
+        if (choice.enabled) {
+            canvas.hit(x, y, width, height, choice.action, choice.label);
+        }
         canvas.text(canvas.fit(choice.label, 16, width - 44, "demibold"), x + 22, y + 12, 16, "demibold", 0,
-                    inverse);
+                    choice.enabled ? inverse : muted);
     }
 
     void sheet() {
@@ -227,7 +229,19 @@ class Painter {
             } else {
                 label(row.number, model.x + 13, yy + 18, 11, row.current ? ink : muted);
             }
-            fitted(row.title, titleX, yy + 13, 18, artistX - titleX - 30, ink, "demibold");
+            const auto titleWidth = artistX - titleX - 30;
+            if (row.titleNote.isEmpty()) {
+                fitted(row.title, titleX, yy + 13, 18, titleWidth, ink, "demibold");
+            } else {
+                constexpr double noteSize = 13.;
+                constexpr double gap = 6.;
+                const auto noteWidth = canvas.measure(row.titleNote, noteSize, "regular");
+                const auto title = canvas.fit(row.title, 18, titleWidth - noteWidth - gap, "demibold");
+                label(title, titleX, yy + 13, 18, ink, "demibold");
+                const auto noteX = titleX + canvas.measure(title, 18, "demibold") + gap;
+                label(row.titleNote, noteX, yy + 17, noteSize,
+                      model.dark ? amber : QJsonArray{.455, .333, .098, 1});
+            }
             fitted(row.artist, artistX, yy + 17, 13, timeEdge - artistX - 30, muted);
             rightLabel(row.stamp, timeEdge, yy + 18, 12, muted);
             rightLabel("▷", contentRight, yy + 13, 18, row.current ? amber : muted);

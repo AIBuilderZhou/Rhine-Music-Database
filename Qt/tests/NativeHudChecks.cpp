@@ -946,6 +946,68 @@ bool checkCollectionCard(const QString &root, Glyphs &glyphs, const QJsonObject 
     return true;
 }
 
+bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    music.setDesktopArchiveEnabled(true);
+    auto playing = song(51);
+    playing["provider"] = music.provider;
+    playing["title"] = "播放曲目";
+    auto previous = song(52);
+    previous["provider"] = music.provider;
+    previous["title"] = "上次选中的曲目";
+    if (!music.openArchiveSnapshot("播放来源", {playing, previous}, playing, true) ||
+        !music.archiveSelectionIsPlaybackSource()) {
+        qCritical() << "Could not set the active collection for the detail card";
+        return false;
+    }
+    music.directory->index = 1;
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 51.);
+    const auto renderedText = [&](const QString &text) -> QJsonArray {
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) == "text" && command.at(1) == text) {
+                return command;
+            }
+        }
+        return {};
+    };
+    const auto rowTitle = renderedText(previous["title"].toString());
+    const auto note = renderedText(QStringLiteral("（上次选择）"));
+    const auto disabledPlay = renderedText(QStringLiteral("正在播放"));
+    const auto trackLayout = hud.containerLayout(1280.);
+    const auto highlight = [&](double top) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+            const auto command = value.toArray();
+            return command.at(0) == "fill" && command.at(2).toDouble() == trackLayout.x - 8 &&
+                   command.at(3).toDouble() == top && command.at(4).toDouble() == 3;
+        });
+    };
+    if (rowTitle.isEmpty() || note.isEmpty() || note.at(2).toDouble() <= rowTitle.at(2).toDouble() ||
+        note.at(4).toDouble() >= rowTitle.at(4).toDouble() || !highlight(trackLayout.rowsY) ||
+        highlight(trackLayout.rowsY + trackLayout.rowHeight) || disabledPlay.at(3).toDouble() != 351. ||
+        hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Collection details did not distinguish the previous selection and current playback";
+        return false;
+    }
+    hud.draw(frame, 440., 52.);
+    if (renderedText(QStringLiteral("正在播放")).isEmpty() ||
+        renderedText(QStringLiteral("（上次选择）")).isEmpty() || hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Compact collection details lost the disabled playback control or selection note";
+        return false;
+    }
+    if (!music.openArchiveSnapshot("另一张歌单", {playing, previous}, previous, false, true)) {
+        return false;
+    }
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 53.);
+    return hasAction(hud.hits, "music:play-loaded");
+}
+
 /** 歌曲详情里的同专辑曲目测试 */
 bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -3221,14 +3283,69 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         return false;
     }
 
-    hud.action("shortcuts:archive");
+    hud.reduced = false;
+    hud.openModal("settings");
+    hud.action("settings:category:interface");
     hud.draw(archive, 1920, 12.);
-    if (hud.modal != "shortcuts" || !hasAction(hud.hits, "shortcuts:record:archive-play") ||
+    hud.key("ArrowDown", false);
+    hud.draw(archive, 1920, 12.1);
+    const double settingsScroll = hud.settingsScroll;
+    hud.action("shortcuts:archive");
+    hud.draw(archive, 1920, 12.16);
+    const auto hasFade = [&] {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "alpha" && command.at(1).toDouble() > 0. &&
+                   command.at(1).toDouble() < 1.;
+        });
+    };
+    if (!hasFade() || hud.modal != "settings" || !textY("设置") || !textY("资料库快捷键") ||
+        hasAction(hud.hits, "settings:category:interface")) {
+        qCritical() << "Shortcut editor did not fade over the settings page and block background controls";
+        return false;
+    }
+    hud.draw(archive, 1920, 12.4);
+    if (!hasAction(hud.hits, "shortcuts:close") || !textY("关闭") ||
+        !hasAction(hud.hits, "shortcuts:record:archive-play") ||
         !hasAction(hud.hits, "shortcuts:record:archive-append") ||
         !hasAction(hud.hits, "shortcuts:record:archive-next") ||
         hasAction(hud.hits, "shortcuts:enabled") || hasAction(hud.hits, "shortcuts:record:toggle")) {
         qCritical() << "Archive shortcut settings should expose only local playback bindings";
         return false;
+    }
+    hud.key("ArrowDown", false);
+    hud.action("shortcuts:record:archive-play");
+    hud.action("shortcuts:close");
+    hud.draw(archive, 1920, 12.49);
+    if (!hasFade() || !textY("关闭") || !shortcuts.recording().isEmpty() ||
+        hasAction(hud.hits, "settings:category:interface") ||
+        hasAction(hud.hits, "shortcuts:record:archive-play")) {
+        qCritical() << "Closing shortcuts did not cancel recording and fade out before restoring settings input";
+        return false;
+    }
+    hud.draw(archive, 1920, 12.6);
+    if (hud.modal != "settings" || hud.settingsScroll != settingsScroll || textY("关闭") ||
+        !hasAction(hud.hits, "settings:category:interface")) {
+        qCritical() << "The settings page did not retain its scroll position after closing shortcuts";
+        return false;
+    }
+    if constexpr (PlatformFeatures::GlobalShortcuts) {
+        hud.draw(archive, 1000, 13.);
+        hud.action("settings:category:interface");
+        hud.action("shortcuts:open");
+        hud.draw(archive, 1000, 13.3);
+        if (hud.modal != "settings" || !hasAction(hud.hits, "shortcuts:record:toggle") ||
+            !hasAction(hud.hits, "shortcuts:record:window") ||
+            hasAction(hud.hits, "shortcuts:record:archive-play")) {
+            qCritical() << "Global shortcut editor did not retain its controls in compact settings";
+            return false;
+        }
+        hud.key("Escape", false);
+        hud.draw(archive, 1000, 13.6);
+        if (hud.modal != "settings" || hud.state()["shortcutSettingsVisible"].toBool()) {
+            qCritical() << "Escape did not close only the shortcut editor";
+            return false;
+        }
     }
     shortcuts.restoreDefaults(true);
     return true;
@@ -5410,8 +5527,13 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     const int started = playRequests;
     const auto nextTrackKey = RHINE_MOBILE ? "ArrowDown" : "ArrowRight";
     const auto previousTrackKey = RHINE_MOBILE ? "ArrowUp" : "ArrowLeft";
-    const auto nextCollectionKey = RHINE_MOBILE ? "ArrowLeft" : "ArrowUp";
-    const auto previousCollectionKey = RHINE_MOBILE ? "ArrowRight" : "ArrowDown";
+    const auto nextCollectionKey = RHINE_MOBILE ? "ArrowLeft" : "ArrowDown";
+    const auto previousCollectionKey = RHINE_MOBILE ? "ArrowRight" : "ArrowUp";
+    if (ArchiveKeyboard::collectionStep(u"ArrowUp", true, true) != 1 ||
+        ArchiveKeyboard::collectionStep(u"ArrowDown", true, true) != -1) {
+        qCritical() << "Gamepad collection navigation changed with the keyboard mapping";
+        return false;
+    }
     hud.key(nextTrackKey, false);
     if (music.archiveTrackIndex() != 1 || playRequests != started) {
         qCritical() << "Keyboard browsing started playback with the direct-play preference off";
@@ -6800,6 +6922,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("reverse collection sorting", checkReverseCollectionSort(host, glyphs, content));
     ok &= record("archive playback shortcut guide", checkArchiveShortcutGuide(host, glyphs, content));
     ok &= record("desktop archive playback actions", checkDesktopArchivePlaybackActions(host, glyphs, content));
+    ok &= record("collection playback and previous selection", checkCollectionPlaybackStatus(root, glyphs, content));
     ok &= record("desktop archive song list direct play", checkArchiveTrackListPlayback(host, glyphs, content));
     ok &= record("cover controls", checkCoverControls(host, glyphs, content));
     ok &= record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));

@@ -796,8 +796,9 @@ Item {
         readonly property real designUnit: overlay.compactLayout
             ? (rhine.state.compactUnit || 1) * overlay.stageScale : overlay.stageScale
         visible: !!region
-        opacity: overlay.compactLayout ? 1 : (rhine.state.modalOpacity ?? 0)
-        enabled: !rhine.state.closing
+        opacity: (overlay.compactLayout ? 1 : (rhine.state.modalOpacity ?? 0))
+            * (1 - (rhine.state.shortcutSettingsOpacity ?? 0))
+        enabled: !rhine.state.closing && !rhine.state.shortcutSettingsVisible
         x: region ? region.x * overlay.stageScale : 0
         y: region ? region.y * overlay.stageScale : 0
         width: region ? region.width * overlay.stageScale : 0

@@ -1,9 +1,10 @@
 #include "ResponsiveHudCanvas.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark)
-    : height(h), unit(scale), m_glyphs(glyphs) {
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark) {
     ink = dark ? QJsonArray{.925, .933, .886, 1} : QJsonArray{.082, .110, .090, 1};
     muted = dark ? QJsonArray{.63, .68, .60, 1} : QJsonArray{.404, .431, .388, 1};
     line = dark ? QJsonArray{.23, .28, .24, 1} : QJsonArray{.741, .753, .702, 1};
@@ -75,12 +76,7 @@ void ResponsiveHudCanvas::translate(double x, double y) {
 void ResponsiveHudCanvas::clip(QRectF rect) {
     commands.append(QJsonArray{"clip", rect.x(), rect.y(), rect.width(), rect.height()});
 }
-void ResponsiveHudCanvas::text(QString v, double x, double y, double size, double width, QString weight,
-                               QJsonArray c) {
-    if ((m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
-        return;
-    }
-
+QString ResponsiveHudCanvas::fitText(QString v, double size, double width, const QString &weight) {
     if (m_glyphs.width(v, size, weight) > width) {
         const auto original = v;
         while (!v.isEmpty() && m_glyphs.width(v + "…", size, weight) > width) {
@@ -94,7 +90,15 @@ void ResponsiveHudCanvas::text(QString v, double x, double y, double size, doubl
             v += "…";
         }
     }
-    commands.append(QJsonArray{"text", v, x, y, size, weight, 0, c.isEmpty() ? ink : c});
+    return v;
+}
+void ResponsiveHudCanvas::text(QString v, double x, double y, double size, double width, QString weight,
+                               QJsonArray c) {
+    if ((m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
+        return;
+    }
+    commands.append(QJsonArray{"text", fitText(std::move(v), size, width, weight), x, y, size, weight, 0,
+                               c.isEmpty() ? ink : c});
 }
 void ResponsiveHudCanvas::blurText(QString v, double x, double y, double size, double width, QString weight,
                                    QJsonArray c, double radius) {
@@ -274,7 +278,7 @@ void ResponsiveHudCanvas::section(double y, QString title, QString subtitle) {
 }
 void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString stamp, QString action,
                               QString number, bool current, QString remove, QString playAction, QString image,
-                              bool hasImage) {
+                              bool hasImage, const QString &titleNote) {
     if (current) {
         fill({20, y, 353, 68}, raised);
         fill({20, y, 2, 68}, amber);
@@ -295,7 +299,18 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     }
     const double titleRight = playAction.isEmpty() && remove.isEmpty() ? 333 : 300;
     const double titleWidth = titleRight - left - 8;
-    text(title, left, y + 12, 14, titleWidth, "demibold", current ? QJsonArray{.455, .333, .098, 1} : ink);
+    if (titleNote.isEmpty()) {
+        text(title, left, y + 12, 14, titleWidth, "demibold", current ? QJsonArray{.455, .333, .098, 1} : ink);
+    } else {
+        constexpr double noteSize = 11.;
+        constexpr double gap = 4.;
+        const auto noteWidth = measure(titleNote, noteSize);
+        const auto available = titleWidth - noteWidth - gap;
+        const auto fittedTitle = fitText(title, 14, available, "demibold");
+        text(fittedTitle, left, y + 12, 14, available, "demibold");
+        text(titleNote, left + measure(fittedTitle, 14, "demibold") + gap, y + 15, noteSize, noteWidth,
+             "regular", m_dark ? amber : QJsonArray{.455, .333, .098, 1});
+    }
     text(artist, left, y + 36, 11, titleRight - left, "regular", muted);
     if (remove.isEmpty()) {
         if (playAction.isEmpty()) {
@@ -306,7 +321,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
         hit({329, y + 12, 44, 44}, remove, "移除 " + title);
     }
     fill({20, y + 67, 353, .6}, line);
-    hit({20, y, remove.isEmpty() ? 353. : 305., 67}, action, title);
+    hit({20, y, remove.isEmpty() ? 353. : 305., 67}, action, title + titleNote);
     if (!playAction.isEmpty()) {
         text("▶ 全部", 309, y + 24, 10, 64);
         hit({302, y + 12, 71, 44}, playAction, "播放全部 " + title);
