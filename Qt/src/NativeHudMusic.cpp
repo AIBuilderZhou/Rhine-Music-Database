@@ -353,7 +353,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "artist-more") {
         music.loadArtistAlbums();
     } else if (name == "collection") {
-        if (last < 0 || last >= 5) {
+        if (last < 0 || last >= 5 || !music.laneVisible(last)) {
             return;
         }
         activeGroup.clear();

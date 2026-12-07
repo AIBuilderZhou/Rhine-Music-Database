@@ -7241,6 +7241,71 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
 }
 #endif
 
+static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto check = [&](const QString &provider, const QString &nativeMarker) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = provider;
+        music.uid = provider == "siren" ? QString{} : QStringLiteral("test-user");
+        music.hasMore.fill(false);
+        const auto track = MusicData::item("song", "1", "喜欢的歌曲", {}, provider);
+        auto playlist = MusicData::item("playlist", "favorite-playlist", "我喜欢的音乐", {}, provider);
+        if (!nativeMarker.isEmpty()) {
+            playlist[nativeMarker] = true;
+        }
+        QTemporaryDir sirenStorage;
+        if (music.isSiren()) {
+            if (!sirenStorage.isValid()) {
+                return false;
+            }
+            music.collections = std::make_unique<LocalCollections>(provider, sirenStorage.path());
+            music.like(track);
+            if (!music.collections->isLiked("1") || music.lists[1] != QJsonArray{track}) {
+                return false;
+            }
+        } else {
+            music.lists[1] = {track};
+        }
+        music.lists[2] = {playlist};
+        const QJsonObject frame{{"mode", "archive"}};
+        music.frame = frame;
+        music.selectedLane = 1;
+        music.changed();
+        const bool showGenerated = nativeMarker.isEmpty();
+        if (music.selectedLane != (showGenerated ? 1 : 2)) {
+            qCritical() << "The library remained on a hidden favorites source" << provider << nativeMarker;
+            return false;
+        }
+        music.setDesktopArchiveEnabled(true);
+        const auto columns = music.archiveColumns();
+        const auto hasColumn = [&](const QString &key) {
+            return std::any_of(columns.cbegin(), columns.cend(), [&](const auto &column) {
+                return column.key == key;
+            });
+        };
+        if (hasColumn("archive:source:1") != showGenerated ||
+            !hasColumn(provider + ":playlist:favorite-playlist")) {
+            qCritical() << "Unexpected favorites columns" << provider << nativeMarker;
+            return false;
+        }
+        for (const auto width : {1920., 393. * 1080 / 852}) {
+            NativeHud hud(&host, &glyphs, &music, {});
+            hud.reduced = true;
+            hud.draw(frame, width, 1.);
+            hud.action("saved");
+            hud.draw(frame, width, 2.);
+            if (hasAction(hud.hits, "music:collection:1") != showGenerated ||
+                !hasAction(hud.hits, "music:collection:2")) {
+                qCritical() << "Unexpected favorites navigation" << provider << nativeMarker << width;
+                return false;
+            }
+        }
+        return true;
+    };
+    return check("netease", "special") && check("kugou", "isFavorite") &&
+           check("netease", {}) && check("siren", {});
+}
+
 static bool checkLibraryCovers(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     QTemporaryDir directory;
     if (!directory.isValid()) {
@@ -8703,6 +8768,10 @@ int main(int argc, char **argv) {
     }
     if (application.arguments().contains("--netease-playlist-state")) {
         return checkNeteasePlaylistLoadingAndRetry(root, glyphs) ? 0 : 1;
+    }
+    if (application.arguments().contains("--personal-liked-collection")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }
