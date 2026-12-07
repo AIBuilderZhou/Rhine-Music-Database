@@ -90,6 +90,10 @@ bool WindowsTransitionPlayer::isStreamingCacheActive() const {
     return audio && audio->isStreamingCacheActive();
 }
 
+QJsonObject WindowsTransitionPlayer::streamTransportState() const {
+    return audio->streamTransportState();
+}
+
 WindowsTransitionPlayer::Status WindowsTransitionPlayer::status() const {
     const auto state = audio->state();
     if (!state["error"].toString().isEmpty() || audio->player->mediaStatus() == QMediaPlayer::InvalidMedia) {

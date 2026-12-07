@@ -2,19 +2,172 @@
 #include "MusicPlayer.h"
 #include "AppStorage.h"
 #include "MusicApi.h"
+#ifdef Q_OS_WIN
+#include "WindowsTransitionPlayer.h"
+#endif
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
+
+class AudioPlayerRegression {
+  public:
+    static bool startFixtureStream(Host &host, const QUrl &url, bool cached = false) {
+        host.ensureAudioPlayer();
+        auto &audio = *host.audio;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+        audio.useApplePlayback = false;
+#endif
+        audio.outputUnavailable = false;
+        audio.playbackRequested = true;
+        if (!cached) {
+            audio.startMediaSource(url);
+            return bool(audio.stream);
+        }
+        AudioCacheSession::Options options;
+        options.sourceUrl = url;
+        options.persistToCache = false;
+        options.allowsUrl = [url](const QUrl &candidate) { return candidate == url; };
+        audio.cacheSession = std::make_shared<AudioCacheSession>(std::move(options));
+        QObject::connect(audio.cacheSession.get(), &AudioCacheSession::failed, &host,
+                         [&audio] { audio.handleStreamFailure(); });
+        return audio.cacheSession->start();
+    }
+
+#ifdef Q_OS_WIN
+    static bool startWindowsFixtureStream(Host &host, const QUrl &url) {
+        auto &audio = *host.audio;
+        audio.applePlayer.reset(new WindowsTransitionPlayer);
+        audio.useApplePlayback = true;
+        audio.appleSource = url;
+        audio.playbackRequested = true;
+        auto &inner = *audio.applePlayer->audio;
+        inner.outputUnavailable = false;
+        inner.startMediaSource(url);
+        return bool(inner.stream);
+    }
+
+    static void pollWindowsFixture(Host &host) {
+        host.audio->checkApplePlayback();
+    }
+#endif
+};
 
 /** 播放队列核心行为及离线异步补全回归。 */
 namespace {
 QJsonObject song(const QString &id) {
     return QJsonObject{{"kind", "song"}, {"provider", "alpha"}, {"id", id}, {"title", "测试 " + id}};
+}
+
+bool waitFor(const auto &ready, int timeoutMs = 1500) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!ready() && clock.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    return ready();
+}
+
+void checkPlaybackRecovery(const QString &path, const auto &check) {
+    Host host(path, true);
+    MusicApi api(&host);
+    api.provider = "alpha";
+    host.offline = false;
+    MusicPlayer player(&host, &api);
+    int requests = 0;
+    bool requestedOnRetry = true;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        if (!route.endsWith("/playback")) {
+            return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+        }
+        if (++requests == 1) {
+            return QJsonObject{{"body", QJsonObject{{"code", 502}, {"retryable", true}, {"retryAfterMs", 600}}}};
+        }
+        requestedOnRetry = player.sessionState()["requested"].toBool();
+        return QJsonObject{{"body", QJsonObject{{"code", 502}, {"retryable", false}}}};
+    };
+
+    player.play(song("provider-recovery"));
+    check(waitFor([&] { return player.status.startsWith(QStringLiteral("正在恢复播放")); }),
+          "a retryable provider failure schedules recovery");
+    player.setPaused(true);
+    check(waitFor([&] { return player.failed; }, 3000) && requests == 2 && !requestedOnRetry,
+          "pausing during provider backoff leaves the retry paused");
+    player.stop();
+
+    QByteArray response;
+    QTcpServer server;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                socket->readAll();
+                socket->write(response);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    const bool listening = server.listen(QHostAddress::LocalHost);
+    check(listening, "local media error fixture starts");
+    if (!listening) {
+        return;
+    }
+    const QUrl url(QStringLiteral("http://127.0.0.1:%1/track.wav").arg(server.serverPort()));
+    const auto hasError = [&] { return !host.mediaState()["error"].toString().isEmpty(); };
+    response = "HTTP/1.1 502 Bad Gateway\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    player.current = song("stream-recovery");
+    check(AudioPlayerRegression::startFixtureStream(host, url) && waitFor(hasError),
+          "the first uncached media request can fail before playback starts");
+    const auto error = host.mediaState();
+    check(error["recoverable"].toBool() && error["requested"].toBool() && error["retryAfterMs"].toInt() == 1000,
+          "a first-response 502 preserves play intent and exports Retry-After");
+    const int previousRequests = requests;
+    QElapsedTimer retryClock;
+    retryClock.start();
+    player.tick(0, true);
+    check(player.loading && !player.failed && requests == previousRequests,
+          "a media failure schedules the shared recovery timer");
+    check(waitFor([&] { return player.failed; }, 3500) && requests == previousRequests + 1 &&
+              retryClock.elapsed() >= 1000 && requestedOnRetry,
+          "stream recovery respects Retry-After and resumes the requested track");
+    player.stop();
+
+#ifdef Q_OS_WIN
+    check(AudioPlayerRegression::startWindowsFixtureStream(host, url) && waitFor([&] {
+              AudioPlayerRegression::pollWindowsFixture(host);
+              return hasError();
+          }),
+          "the Windows transition player exposes the failed stream");
+    const auto nativeError = host.mediaState();
+    check(nativeError["recoverable"].toBool() && nativeError["requested"].toBool() &&
+              nativeError["retryAfterMs"].toInt() == 1000,
+          "the Windows transition player forwards the underlying Retry-After");
+    player.stop();
+#endif
+
+    const auto retryAt = QDateTime::currentDateTimeUtc().addSecs(10).toString(Qt::RFC2822Date).chopped(5);
+    response = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: " + retryAt.toLatin1() +
+               "GMT\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    check(AudioPlayerRegression::startFixtureStream(host, url, true) && waitFor(hasError),
+          "a cached stream leaves 503 with Retry-After to the player");
+    const auto cachedError = host.mediaState();
+    check(cachedError["recoverable"].toBool() && cachedError["retryAfterMs"].toInt() > 0,
+          "a cached stream exports a Retry-After date as a delay");
+    player.stop();
+
+    response = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    check(AudioPlayerRegression::startFixtureStream(host, url) && waitFor(hasError) &&
+              !host.mediaState()["recoverable"].toBool() && !host.mediaState()["requested"].toBool() &&
+              host.mediaState()["retryAfterMs"].toInt() == 0,
+          "a permanent HTTP error clears play intent and the previous Retry-After");
 }
 } // namespace
 
@@ -210,15 +363,6 @@ int main(int argc, char **argv) {
         }
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", result}}}};
     };
-    const auto waitFor = [](const auto &ready) {
-        QElapsedTimer clock;
-        clock.start();
-        while (!ready() && clock.elapsed() < 1500) {
-            QCoreApplication::processEvents();
-            QThread::msleep(1);
-        }
-        return ready();
-    };
     QJsonArray ids;
     for (int index = 1; index <= 205; ++index) {
         ids.append(QString::number(index));
@@ -268,6 +412,8 @@ int main(int argc, char **argv) {
     hydrated.selectCollectionTrack("failing-collection", {"1", "2", "207"}, known, song("2"), true);
     check(hydrated.isLoading(), "explicit play all can restart incomplete collection hydration");
     (void)waitFor([&] { return !hydrated.isLoading(); });
+
+    checkPlaybackRecovery(directory.path(), check);
 
     qInfo() << "Playback queue core tests:" << testCount << (passed ? "passed" : "FAILED");
     return passed ? 0 : 1;

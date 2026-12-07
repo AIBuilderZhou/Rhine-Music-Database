@@ -23,7 +23,6 @@
 #include <mutex>
 #include <thread>
 #include <utility>
-// retryableStreamFailure() 在所有平台都要用 QNetworkReply::NetworkError，不能再留在 Windows 分支里。
 #include <QNetworkReply>
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 #include "AppleAudioPlayer.h"
@@ -49,15 +48,19 @@ constexpr qint64 OUTPUT_FORMAT_PROBE_INTERVAL_MS = 5000;
 // 观测值超过一个探测周期加余量后不再可信：期间可能已经 seek、暂停或重建过输出。
 constexpr qint64 OUTPUT_FORMAT_OBSERVATION_MAX_AGE_MS = 15000;
 
-// 流级可恢复判定与平台无关：只用传输诊断字典（HttpAudioStream / AudioCacheSession 都有）。
-// 之前它被 #ifdef Q_OS_WIN 包住，非 Windows 平台一次流中断就再也恢复不了。
-bool retryableStreamFailure(const QJsonObject &transport) {
-    if ((!transport["mediaTransferActive"].toBool() && transport["mediaReconnects"].toInt() == 0) ||
-        transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError) {
+bool retryableStreamFailure(const QJsonObject &transport, bool fallbackRecoverable = false) {
+    const int status = transport["mediaHttpStatus"].toInt();
+    if (transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError ||
+        (status >= 400 && status < 500)) {
         return false;
     }
-    const int status = transport["mediaHttpStatus"].toInt();
-    return status == 0 || status == 200 || status == 206 || status >= 500;
+    // 首次请求收到 5xx 时，传输可能已结束且还没重连过。
+    if (status >= 500 && status < 600) {
+        return true;
+    }
+    return fallbackRecoverable || ((status == 0 || status == 200 || status == 206) &&
+                                   (transport["mediaTransferActive"].toBool() ||
+                                    transport["mediaReconnects"].toInt() > 0));
 }
 
 #ifdef Q_OS_WIN
@@ -517,10 +520,7 @@ void AudioPlayer::checkPlaybackHealth() {
     if (!invalid && progressClock.elapsed() < timeoutMs) {
         return;
     }
-    failureRecoverable = lastPosition > 0 && !invalid;
-    const auto transport =
-        stream ? stream->diagnosticState() : (cacheSession ? cacheSession->diagnosticState() : QJsonObject{});
-    failureRecoverable = failureRecoverable || retryableStreamFailure(transport);
+    failureRecoverable = retryableStreamFailure(streamTransportState(), lastPosition > 0 && !invalid);
     pendingFailure = false;
     error = QStringLiteral("音频读取失败，请重试或打开来源页面");
     playbackWatchdog.stop();
@@ -537,10 +537,7 @@ void AudioPlayer::handleStreamFailure() {
     pendingFailure = true;
     if (player->source().isEmpty()) {
         error = QStringLiteral("音频连接失败，请重试或打开来源页面");
-        const auto transport = stream ? stream->diagnosticState()
-                                      : (cacheSession ? cacheSession->diagnosticState() : QJsonObject{});
-        // 可重试的传输失败交给控制层重连（503/502、连接超时、流中断）；不可重试才真正停下。
-        failureRecoverable = retryableStreamFailure(transport);
+        failureRecoverable = retryableStreamFailure(streamTransportState());
         if (!failureRecoverable) {
             playbackRequested = false;
         }
@@ -1091,8 +1088,22 @@ void AudioPlayer::control(QString action, double value) {
         output.setVolume(float(std::clamp(value, 0., 1.)));
     }
 }
+
+QJsonObject AudioPlayer::streamTransportState() const {
+#ifdef Q_OS_WIN
+    if (applePlayer && !applePlayer->isBorrowed()) {
+        return applePlayer->streamTransportState();
+    }
+#endif
+    if (stream) {
+        return stream->diagnosticState();
+    }
+    return cacheSession ? cacheSession->diagnosticState() : QJsonObject{};
+}
+
 QVariantMap AudioPlayer::state() const {
     const auto position = recoveryPosition >= 0 ? recoveryPosition : playbackPosition();
+    const int retryAfterMs = failureRecoverable ? streamTransportState()["mediaRetryAfterMs"].toInt() : 0;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     if (hasNativePlayback()) {
         const auto status = applePlayer->status();
@@ -1118,6 +1129,7 @@ QVariantMap AudioPlayer::state() const {
                 {"ended", ended},
                 {"error", error},
                 {"recoverable", failureRecoverable},
+                {"retryAfterMs", retryAfterMs},
                 {"errorCode", errorCode},
                 {"backendFailureCategory", backendFailureCategory},
                 {"reportedHttpStatus", reportedHttpStatus},
@@ -1136,6 +1148,7 @@ QVariantMap AudioPlayer::state() const {
             {"ended", ended},
             {"error", error},
             {"recoverable", failureRecoverable},
+            {"retryAfterMs", retryAfterMs},
             {"errorCode", errorCode},
             {"backendFailureCategory", backendFailureCategory},
             {"reportedHttpStatus", reportedHttpStatus},
@@ -2349,7 +2362,7 @@ void AudioPlayer::checkApplePlayback() {
 /** 锁存原生播放失败；远端音源交给现有有界恢复流程重新取地址。 */
 void AudioPlayer::failApplePlayback() {
     applePlayer->setPaused(true);
-    failureRecoverable = !appleSource.isLocalFile();
+    failureRecoverable = !appleSource.isLocalFile() && retryableStreamFailure(streamTransportState(), true);
 #ifdef Q_OS_WIN
     error = windowsOutputDeviceBusyMessage(applePlayer->diagnosticState());
     if (error.isEmpty()) {

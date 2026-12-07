@@ -1065,7 +1065,8 @@ void Host::send(QString key) {
         return;
     }
     auto work = flights[key];
-    if (offline) {
+    // 夹具也可覆盖在线策略测试，避免启动真实插件进程。
+    if (offline || fixture) {
         QTimer::singleShot(0, this, [=, this] {
             if (fixture) {
                 finish(key, fixture(work.route, work.params));
