@@ -702,6 +702,18 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
                 std::make_shared<AudioCacheStore>(cacheRoot + QStringLiteral("/audio"), limitMiB);
             m_audioCacheStore->open();
             m_audioCacheProxy = std::make_unique<LocalAudioCacheProxy>(this);
+#ifdef Q_OS_IOS
+            if (qGuiApp) {
+                connect(qGuiApp, &QGuiApplication::applicationStateChanged, m_audioCacheProxy.get(),
+                        [proxy = m_audioCacheProxy.get()](Qt::ApplicationState state) {
+                            if (state == Qt::ApplicationSuspended) {
+                                proxy->markListenerStale();
+                            } else if (state == Qt::ApplicationActive && proxy->needsListenerRefresh()) {
+                                proxy->restartListener();
+                            }
+                        });
+            }
+#endif
         }
     }
     if (!offline && !remote) {

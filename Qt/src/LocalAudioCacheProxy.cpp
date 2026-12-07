@@ -275,10 +275,30 @@ LocalAudioCacheProxy::~LocalAudioCacheProxy() {
 }
 
 bool LocalAudioCacheProxy::ensureStarted() {
+    if (m_needsListenerRefresh) {
+        return restartListener();
+    }
     if (m_server.isListening()) {
         return true;
     }
     return m_server.listen(QHostAddress::LocalHost, 0);
+}
+
+void LocalAudioCacheProxy::markListenerStale() {
+    if (m_server.isListening()) {
+        m_needsListenerRefresh = true;
+    }
+}
+
+bool LocalAudioCacheProxy::needsListenerRefresh() const {
+    return m_needsListenerRefresh;
+}
+
+bool LocalAudioCacheProxy::restartListener() {
+    m_server.close();
+    const bool started = m_server.listen(QHostAddress::LocalHost, 0);
+    m_needsListenerRefresh = !started;
+    return started;
 }
 
 quint16 LocalAudioCacheProxy::port() const {

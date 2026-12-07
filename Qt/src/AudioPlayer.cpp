@@ -1921,6 +1921,13 @@ void AudioPlayer::advanceAppleTransition() {
     }
     if (transition.incoming && transition.incoming->status() == Status::Failed &&
         transition.phase != Phase::Recovering) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        if (audioCacheProxy && !transition.incomingCacheProxyToken.isEmpty() &&
+            transition.incoming->diagnosticState()["nativeErrorCode"].toInt() == -1004) {
+            // iOS 挂起可能静默回收本地回环监听 socket，重建监听避免后续所有在线曲目都连接失败。
+            audioCacheProxy->restartListener();
+        }
+#endif
         diagnose("transition-incoming-failed");
         if (!mixing && transition.analysis->preparedAudio && !transition.rejectedPreparedAudio) {
             transition.rejectedPreparedAudio = true;
@@ -2372,6 +2379,13 @@ void AudioPlayer::checkApplePlayback() {
 /** 锁存原生播放失败；远端音源交给现有有界恢复流程重新取地址。 */
 void AudioPlayer::failApplePlayback() {
     applePlayer->setPaused(true);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    if (audioCacheProxy && !cacheProxyToken.isEmpty() &&
+        applePlayer->diagnosticState()["nativeErrorCode"].toInt() == -1004) {
+        // iOS 挂起可能静默回收本地回环监听 socket，重建监听以便下一次恢复连到有效端口。
+        audioCacheProxy->restartListener();
+    }
+#endif
     const auto transport = streamTransportState();
     const bool allowExpiredUrlRecovery =
         lastPosition > 0 || transport["mediaTransferBytes"].toDouble() > 0;
