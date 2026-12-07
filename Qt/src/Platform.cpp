@@ -293,12 +293,24 @@ class MprisObject : public QDBusVirtualObject {
         } else if (member == QLatin1String("Previous")) {
             sendAction(QStringLiteral("prev"));
         } else if (member == QLatin1String("Seek")) {
-            seekTo(currentPositionMs(m_state) + message.arguments().value(0).toLongLong() / 1000);
+            // 相对跳转：回退越过开头按 0，越过结尾按规范等价于 Next。
+            if (canSeek()) {
+                const qint64 target = currentPositionMs(m_state) +
+                                      message.arguments().value(0).toLongLong() / 1000;
+                if (m_state.durationMs > 0 && target > m_state.durationMs) {
+                    sendAction(QStringLiteral("next"));
+                } else {
+                    seekTo(qMax<qint64>(0, target));
+                }
+            }
         } else if (member == QLatin1String("SetPosition")) {
             // 延迟到达的跳转请求可能属于上一首；对象路径与当前曲目不一致时忽略。
             const auto requested = message.arguments().value(0).value<QDBusObjectPath>().path();
-            if (!m_state.title.isEmpty() && requested == trackObjectPath(m_state)) {
-                seekTo(message.arguments().value(1).toLongLong() / 1000);
+            const qint64 position = message.arguments().value(1).toLongLong() / 1000;
+            // 规范：trackid 不匹配、负位置、超过曲长、不可 seek 时一律什么都不做。
+            if (canSeek() && !m_state.title.isEmpty() && requested == trackObjectPath(m_state) &&
+                position >= 0 && (m_state.durationMs <= 0 || position <= m_state.durationMs)) {
+                seekTo(position);
             }
         } else if (member == QLatin1String("OpenUri")) {
             // 播放地址由应用自己的队列管理，不接受外部 URI。
@@ -474,6 +486,10 @@ class MprisObject : public QDBusVirtualObject {
             }
         }
         return values;
+    }
+
+    bool canSeek() const {
+        return !m_state.title.isEmpty() && m_state.seekable;
     }
 
     void seekTo(qint64 positionMs) {
