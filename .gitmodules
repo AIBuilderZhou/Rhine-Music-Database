@@ -57,3 +57,11 @@
 	url = https://github.com/FFmpeg/FFmpeg.git
 	branch = n9.0.1
 	pinned-commit = bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa
+# Khronos Vulkan 头文件：没有 Vulkan SDK 的机器也要能把 Vulkan 后端编进来
+# （见 CMakeLists.txt 的 include 回退）。只提供头文件，运行期是否有可用设备仍由
+# vulkanDeviceAvailable() 探测决定。
+[submodule "third_party/vulkan-headers"]
+	path = third_party/vulkan-headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+	branch = vulkan-sdk-1.4.341.0
+	pinned-commit = b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2
