@@ -1920,17 +1920,28 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     hud.reduced = true;
 
     // 4. 歌曲详情与歌词页采用白色可变粗细进度条、三枚圆角实心播控键与精简元信息。
+    music.provider = "siren";
+    music.current["provider"] = music.provider;
+    music.current["key"] = "siren:song:802";
+    music.player.current = music.current;
+    music.replaceLikedIDs(QJsonArray{"802"});
     const QJsonObject songDetail{{"mode", "detail"}, {"detail", 1.}, {"glassCase", true}};
     hud.draw(songDetail, 500, 14.);
     const auto artistAt20pt = [](const QJsonValue &value) {
         const auto command = value.toArray();
         return command.at(0) == "text" && command.at(1) == "测试歌手" && command.at(4).toDouble() == 20.;
     };
+    const auto redHeart = [](const QJsonValue &value) {
+        const auto command = value.toArray();
+        return command.at(0) == "fill-path" && command.at(2).toArray() == QJsonArray{1., .27, .34, 1.};
+    };
     if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() ||
         hud.state()["seek"].isNull() || hasHudText(hud, "PLAYBACK POSITION") ||
         hasHudText(hud, "STEREO") || hasHudText(hud, "已暂停") || !hasHudText(hud, "0:15") ||
         !hasHudText(hud, QStringLiteral("−2:45")) ||
+        std::none_of(hud.commands.cbegin(), hud.commands.cend(), redHeart) ||
         std::none_of(hud.commands.cbegin(), hud.commands.cend(), artistAt20pt)) {
+        qCritical() << "Portrait glass song detail appearance check failed";
         return false;
     }
     const auto thinCommands = hud.commands;
@@ -1947,7 +1958,9 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     hud.lyricsMode = true;
     hud.draw(songDetail, 500, 15.);
     if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() ||
-        !hasHudText(hud, "0:15") || !hasHudText(hud, QStringLiteral("−2:45"))) {
+        !hasHudText(hud, "0:15") || !hasHudText(hud, QStringLiteral("−2:45")) ||
+        std::none_of(hud.commands.cbegin(), hud.commands.cend(), redHeart)) {
+        qCritical() << "Portrait glass lyrics appearance check failed";
         return false;
     }
     hud.lyricsMode = false;

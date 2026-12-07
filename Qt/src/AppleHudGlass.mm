@@ -136,7 +136,10 @@ API_AVAILABLE(ios(26.0))
     _next.tintColor = UIColor.labelColor;
 
     _artwork = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
-    _artwork.contentMode = UIViewContentModeScaleAspectFill;
+    _artwork.contentMode = UIViewContentModeCenter;
+    _artwork.preferredSymbolConfiguration =
+        [UIImageSymbolConfiguration configurationWithPointSize:16. weight:UIImageSymbolWeightMedium];
+    _artwork.backgroundColor = UIColor.tertiarySystemFillColor;
     _artwork.clipsToBounds = YES;
     _artwork.layer.cornerRadius = 6.;
     _artwork.tintColor = UIColor.secondaryLabelColor;
@@ -199,9 +202,13 @@ API_AVAILABLE(ios(26.0))
         _coverKey = artwork.cacheKey();
         if (CGImageRef pixels = artwork.toCGImage()) {
             _artwork.image = [UIImage imageWithCGImage:pixels];
+            _artwork.contentMode = UIViewContentModeScaleAspectFill;
+            _artwork.backgroundColor = UIColor.clearColor;
             CGImageRelease(pixels);
         } else {
             _artwork.image = [UIImage systemImageNamed:@"music.note"];
+            _artwork.contentMode = UIViewContentModeCenter;
+            _artwork.backgroundColor = UIColor.tertiarySystemFillColor;
         }
     }
 }

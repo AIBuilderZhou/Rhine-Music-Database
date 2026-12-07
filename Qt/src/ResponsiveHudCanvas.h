@@ -17,6 +17,9 @@ class ResponsiveHudCanvas {
     bool appleGlass() const {
         return m_appleGlass;
     }
+    QJsonArray likedColor() const {
+        return glass() ? QJsonArray{1., .27, .34, 1.} : amber;
+    }
     void setForeground(const QJsonObject &colors);
     QJsonArray commands;
     QJsonArray hits;

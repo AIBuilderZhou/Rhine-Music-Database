@@ -448,7 +448,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         }
         const double cy = dockTop + 86.;
         c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
-               m_player.liked ? c.amber : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+               m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
         c.roundedSkipIcon({125., cy}, 18.5, 1.45, 15.8, -1., {.97, .98, 1., .96});
         c.roundedPlayButton({196.5, cy}, 29., m_player.playing, m_player.loading, {.97, .98, 1., 1.});
         c.roundedSkipIcon({268., cy}, 18.5, 1.45, 15.8, 1., {.97, .98, 1., .96});
@@ -587,7 +587,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             if (index == 2) {
                 PlayerBar::appendPlayButton(c.commands, m_player, {x + 22, top + 90}, 52, c.ink, c.paper);
             } else {
-                c.icon(icons[index], x + 10, top + 79, 23, c.ink);
+                const auto color = index == 0 && m_player.liked && c.glass() ? c.likedColor() : c.ink;
+                c.icon(icons[index], x + 10, top + 79, 23, color);
             }
             if (index != 0 || m_player.canLike) {
                 c.hit({x, top + 65, 44, 52}, routes[index],

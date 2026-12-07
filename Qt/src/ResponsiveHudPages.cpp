@@ -366,7 +366,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         const double blockCenterY = (titleY + artistY + artistSize) * .5;
         const double likeTop = blockCenterY - likeSize * .5;
         c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
-               liked.toBool() ? c.amber : c.ink);
+               liked.toBool() ? c.likedColor() : c.ink);
         if (infoOut > .05) {
             for (const auto &action : model.primaryActions) {
                 if (action.route == "music:like") {
@@ -435,7 +435,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.text(playbackFailed ? m_player.status : model.artist, 80, layout.infoTop + 28., 11, 252,
                "regular", c.muted);
         c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
-               liked.toBool() ? c.amber : c.ink);
+               liked.toBool() ? c.likedColor() : c.ink);
         if (infoIn > .5) {
             for (const auto &action : model.primaryActions) {
                 if (action.route == "music:like") {
