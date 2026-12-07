@@ -118,7 +118,7 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
         if (++requests == 1) {
             return QJsonObject{{"body", QJsonObject{{"code", 502}, {"retryable", true}, {"retryAfterMs", 600}}}};
         }
-        requestedOnRetry = player.sessionState()["requested"].toBool();
+        requestedOnRetry = player.playbackSnapshot()["preparingPlayback"].toBool();
         return QJsonObject{{"body", QJsonObject{{"code", 502}, {"retryable", false}}}};
     };
 

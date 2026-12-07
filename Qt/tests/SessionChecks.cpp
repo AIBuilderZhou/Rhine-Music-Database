@@ -429,7 +429,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     }
     ok &= check(checkLargeLocalAlbum(root, content), "partial local album restores all tracks from index");
 
-    // 核对暂停会话的定位、队列和独立浏览状态。
+    // 核对播放会话不持久化进度与播放状态，恢复时始终从开头暂停载入并保持独立浏览状态。
     Host playbackHost(root, true);
     playbackHost.setProvider("local");
     MusicApi playbackApi(&playbackHost);
@@ -442,7 +442,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     nextTrack["url"] = audioURL;
     QJsonObject playback{{"current", track}, {"queue", QJsonArray{track, nextTrack}},
                          {"index", 99},      {"mode", "shuffle"},
-                         {"position", 2500}, {"requested", false}};
+                         {"position", 2500}, {"requested", true}};
     QJsonObject pausedLoading;
     const auto observePaused = QObject::connect(&player, &MusicPlayer::loadingChanged, &playbackHost, [&] {
         if (player.loading) {
@@ -453,7 +453,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     QObject::disconnect(observePaused);
     ok &= check(pausedLoading["loading"].toBool() && pausedLoading["preparingPlayback"].isBool() &&
                     !pausedLoading["preparingPlayback"].toBool(),
-                "loading a paused session does not imply playback intent");
+                "restoring a session always loads paused without playback intent");
     // 设备可用性不能只采样一次：macOS runner 上 CoreAudio 会在恢复播放的瞬间短暂报
     // "无默认输出"，随后又回来。判定时重新采样，避免把设备抖动误报成播放回归。
     const auto audioOutputPresent = [] {
@@ -465,31 +465,25 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
                         return !player.loading;
                     }
                     return !player.loading && playbackHost.mediaState()["seekable"].toBool() &&
-                           playbackHost.mediaState()["position"].toLongLong() >= 2400;
+                           playbackHost.mediaState()["position"].toLongLong() == 0;
                 }),
-                "paused audio loads and seeks");
+                "restored audio loads paused at position zero");
     ok &= check(!playbackHost.mediaState()["requested"].toBool() &&
                     !playbackHost.mediaState()["playing"].toBool() && !player.failed &&
                     player.queue.index() == 0 && player.queue.size() == 2 && player.mode == "shuffle" &&
                     restored.music.current == music.current,
                 "paused intent, queue and browsing independent of playing song");
-    // 在播放请求交给后端前检查恢复状态，输出设备与时钟由音频回归单独覆盖。
-    playback["requested"] = true;
-    QJsonObject pendingResume;
-    bool preparingPlayback = false;
-    const auto observeResume = QObject::connect(&player, &MusicPlayer::changed, &playbackHost, [&] {
-        if (player.loading && pendingResume.isEmpty()) {
-            pendingResume = player.sessionState();
-            preparingPlayback = player.playbackSnapshot()["preparingPlayback"].toBool();
-        }
-    });
-    player.restoreSessionState(playback);
-    QObject::disconnect(observeResume);
-    ok &= check(preparingPlayback && pendingResume["requested"].toBool() &&
-                    pendingResume["position"].toInteger() == playback["position"].toInteger(),
-                "playing session retains saved position and playback intent");
+    const auto savedPlayerState = player.sessionState();
+    ok &= check(!savedPlayerState.contains("position") && !savedPlayerState.contains("requested") &&
+                    savedPlayerState["current"].toObject()["id"] == "resume" &&
+                    savedPlayerState["mode"] == "shuffle" &&
+                    savedPlayerState["queue"].toArray().size() == 2,
+                "session state omits playback position and playback status");
+    player.restoreSessionState(savedPlayerState);
+    ok &= check(player.queue.index() == 0 && player.queue.size() == 2 && player.mode == "shuffle",
+                "new session format without position and requested restores cleanly");
     if (!audioOutputPresent()) {
-        std::fprintf(stderr, "SKIP: no audio output; retained session position and intent were verified\n");
+        std::fprintf(stderr, "SKIP: no audio output; session state and paused restore intent were verified\n");
     }
     player.stop();
     std::fprintf(stderr, "Session regression: %s\n", ok ? "passed" : "FAILED");

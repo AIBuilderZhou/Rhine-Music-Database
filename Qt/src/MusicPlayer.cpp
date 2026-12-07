@@ -1014,9 +1014,9 @@ void MusicPlayer::toggle() {
         return;
     }
     if (failed && !current.isEmpty()) {
-        auto resume = m_resumePosition ? std::optional<QJsonObject>(sessionState()) : std::nullopt;
-        if (resume) {
-            (*resume)["requested"] = true;
+        std::optional<QJsonObject> resume;
+        if (m_resumePosition) {
+            resume = QJsonObject{{"position", *m_resumePosition}, {"requested", true}};
         }
         play(current, std::nullopt, queue.index(), previewRequested, resume);
         return;
@@ -1358,20 +1358,16 @@ void MusicPlayer::applyPlaybackSnapshot() {
 
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
 QJsonObject MusicPlayer::sessionState() const {
-    const auto live = m_host->mediaState();
-    const auto position =
-        m_resumePosition.value_or(live.value("position", state["position"].toVariant()).toDouble());
-    const bool requested = m_resumePosition
-                               ? !m_resumePaused
-                               : loading || live.value("requested", state["playing"].toVariant()).toBool();
-    return {{"current", current},   {"queue", queue.toJson()}, {"index", queue.index()}, {"mode", mode},
-            {"position", position}, {"requested", requested},  {"preview", previewRequested},
+    return {{"current", current},
+            {"queue", queue.toJson()},
+            {"index", queue.index()},
+            {"mode", mode},
+            {"preview", previewRequested},
             {"collectionKey", queue.collectionKey()}};
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
-    const auto position = saved["position"].toDouble(-1);
-    if (!std::isfinite(position) || position < 0 || position > 1e12) {
+    if (saved.isEmpty()) {
         return;
     }
     const auto savedMode = saved["mode"].toString();
@@ -1390,5 +1386,7 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
     queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
-    play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), saved);
+    // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
+    const QJsonObject resume{{"position", 0.0}, {"requested", false}};
+    play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
 }

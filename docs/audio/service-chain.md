@@ -421,9 +421,9 @@ reset() → push() 首个缓冲 → open() → QAudioSink::start()
 
 ### 10.3 会话
 
-- 服务每 5000 ms 提交一次会话快照；`SessionWriter` 在后台线程序列化并用 `QSaveFile` 写 `playback-session.json`（≤64 MiB，离线跳过），只保留最新快照，不阻塞音频泵。
-- 只保存元数据、队列、索引、模式、位置、音量等；不保存在线 URL。
-- 恢复时重新走 `play`/`prepare` 解析音源，并用保存的位置与暂停意图恢复。
+- 服务仅在切歌（`trackSelected`）与退出（`shutdown`）时提交会话快照；`SessionWriter` 在后台线程序列化、跳过与上次落盘字节一致的快照，并用 `QSaveFile` 写 `playback-session.json`（≤64 MiB，离线跳过），只保留最新快照，不阻塞音频泵。
+- 只保存当前曲目元数据、队列、索引、模式、试听标记与集合标识；不保存播放进度、播放状态和在线 URL。
+- 恢复时重新走 `play`/`prepare` 解析音源，并统一从开头以暂停状态载入。
 
 ## 11. 偏好与设置
 
