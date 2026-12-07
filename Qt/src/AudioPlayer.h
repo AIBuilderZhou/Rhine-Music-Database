@@ -158,6 +158,7 @@ class AudioPlayer {
     bool sourceEnded = false;
     void handleStreamFailure();
     void checkPlaybackHealth();
+    QJsonObject streamTransportState() const;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool useApplePlayback = true; // Qt 输出回归使用独立的测试路径。
     bool hasNativePlayback() const;

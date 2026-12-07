@@ -1,4 +1,5 @@
 #include "AudioCacheSession.h"
+#include "HttpRetryAfter.h"
 
 #include <QDir>
 #include <QFile>
@@ -50,6 +51,7 @@ struct AudioCacheSession::State {
     bool committed = false;
     bool contentTypeFromMagic = false;
     int httpStatus = 0;
+    int retryAfterMs = 0;
     int networkError = 0;
     int reconnects = 0;
     QString contentType;
@@ -544,15 +546,18 @@ class AudioCacheSession::Worker : public QObject {
             return;
         }
         const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const int retryAfterMs = status >= 500 ? httpRetryAfterMs(*m_reply) : 0;
         {
             QMutexLocker lock(&m_shared.mutex);
             m_shared.httpStatus = status;
+            m_shared.retryAfterMs = retryAfterMs;
         }
         if (status >= 300 && status < 400) {
             return;
         }
         if (status != 200 && status != 206) {
-            if (status >= 400 && status < 500) {
+            // 需要退避时交给播放控制层，避免缓存传输先自行重发。
+            if ((status >= 400 && status < 500) || retryAfterMs > 0) {
                 fail();
             }
             return;
@@ -1000,7 +1005,7 @@ QJsonObject AudioCacheSession::diagnosticState() const {
         {"mediaHttpStatus", m_state->httpStatus},          {"mediaNetworkError", m_state->networkError},
         {"mediaTransferBytes", double(m_state->received)}, {"mediaExpectedBytes", double(m_state->total)},
         {"mediaReconnects", m_state->reconnects},          {"mediaTransferActive", m_state->transferring},
-        {"mediaTransferFailed", m_state->broken},
+        {"mediaTransferFailed", m_state->broken},          {"mediaRetryAfterMs", m_state->retryAfterMs},
     };
 }
 

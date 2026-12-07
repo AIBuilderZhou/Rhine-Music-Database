@@ -7,18 +7,22 @@
 #include <QUrl>
 #include <QJsonDocument>
 #include <QPointer>
-#ifdef Q_OS_WIN
+#include <QRandomGenerator>
 #include <QTimer>
-#endif
+#include <QDateTime>
 #include <QUuid>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 
 namespace {
-#ifdef Q_OS_WIN
+// 重连上限与退避/风控预算：跨平台（之前整块被 #ifdef Q_OS_WIN 包着，
+// 非 Windows 平台既没有上限也没有重连，一次网络抖动就永久停播）。
 constexpr int MaxPlaybackRecoveryAttempts = 6;
-#endif
+constexpr int MaxRecoveryDelayMs = 4000;
+// 风控预算：60 秒窗口内最多 8 次重连（连续失败一整张歌单也只会花掉这个上限）。
+constexpr qint64 RecoveryWindowMs = 60000;
+constexpr int MaxRecoveryPerWindow = 8;
 
 /** 试听信息判断 */
 bool isTrialPlayback(const QJsonObject &audio) {
@@ -546,12 +550,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 auto failure = makePlaybackFailure(RhineSentry::PlaybackFailureStage::ProviderRequest,
                                                    providerFailureCode(result.failure));
                 failure.recoverable = result.failure.value(QStringLiteral("retryable")).toBool();
-#ifdef Q_OS_WIN
-                if (failure.recoverable && !result.failure["authExpired"].toBool() &&
-                    tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused)) {
+                if (shouldRecoverProviderFailure(failure.recoverable,
+                                                 result.failure["authExpired"].toBool(),
+                                                 m_host->offline, current, m_recoveryAttempts) &&
+                    tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused,
+                                       result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
                     return;
                 }
-#endif
                 failure.details = result.failure;
                 fail(result.error, failure);
                 return;
@@ -665,11 +670,7 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 #else
     Q_UNUSED(failure)
 #endif
-    bool keepResumePosition = m_restoringSession;
-#ifdef Q_OS_WIN
-    keepResumePosition = keepResumePosition || m_recoveryAttempts > 0;
-#endif
-    if (!keepResumePosition) {
+    if (!m_restoringSession && m_recoveryAttempts == 0) {
         m_resumePosition.reset();
     }
     failed = true;
@@ -682,50 +683,71 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     emit changed();
 }
 
-#ifdef Q_OS_WIN
-bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
-    if (!requested || m_host->offline || current["provider"] == "local" ||
-        m_recoveryAttempts >= MaxPlaybackRecoveryAttempts) {
+bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+                                               const QJsonObject &track, int attempts) {
+    return recoverable && !authExpired && !offline && track["provider"].toString() != "local" &&
+           attempts < MaxPlaybackRecoveryAttempts;
+}
+
+int MusicPlayer::recoveryDelayMs(int attempts, int retryAfterMs) {
+    const int shift = std::clamp(attempts, 0, 4);
+    const int backoff = std::min(MaxRecoveryDelayMs, 250 << shift);
+    // 服务端明确说了 retryAfterMs 就听它的（上限 60s），否则用我们自己的退避。
+    const int floorMs = std::max(backoff, std::clamp(retryAfterMs, 0, 60000));
+    // 只向上抖动，避免早于服务端要求。
+    const int jitter = QRandomGenerator::global()->bounded(floorMs / 5 + 1);
+    return floorMs + jitter;
+}
+
+bool MusicPlayer::recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now) {
+    int recent = 0;
+    for (const qint64 stamp : stamps) {
+        if (now - stamp <= RecoveryWindowMs) {
+            ++recent;
+        }
+    }
+    return recent < MaxRecoveryPerWindow;
+}
+
+bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryAfterMs) {
+    if (!requested ||
+        !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
         return false;
     }
-    recoverPlayback(position, false);
-    return true;
-}
-#endif
-
-/** 重新获取当前歌曲的地址并恢复位置。 */
-void MusicPlayer::recoverPlayback(double position, bool paused) {
+    // 风控预算：60 秒内最多 8 次。整张歌单都 502 时，超出预算就停下来等用户手动重试，
+    // 而不是继续对服务端刷请求（那正是容易被风控的行为）。
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    m_recoveryStamps.removeIf([now](qint64 stamp) { return now - stamp > RecoveryWindowMs; });
+    if (!recoveryBudgetAllows(m_recoveryStamps, now)) {
+        return false;
+    }
+    const int delay = recoveryDelayMs(m_recoveryAttempts, retryAfterMs);
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition(true);
 #endif
     ++m_recoveryAttempts;
     const auto generation = ++m_generation;
     m_resumePosition = position;
-    m_resumePaused = paused;
+    m_resumePaused = false;
     setLoading(true);
     failed = false;
     actualQuality.clear();
-#ifdef Q_OS_WIN
-    status = QStringLiteral("正在重连播放（%1/%2）…").arg(m_recoveryAttempts).arg(MaxPlaybackRecoveryAttempts);
-#else
-    status = QStringLiteral("正在恢复播放（%1/2）…").arg(m_recoveryAttempts);
-#endif
+    status = QStringLiteral("正在恢复播放（%1/%2）…")
+                 .arg(m_recoveryAttempts)
+                 .arg(MaxPlaybackRecoveryAttempts);
 #ifdef Q_OS_IOS
     m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
 #endif
     m_host->mediaControl("stop");
     emit changed();
-#ifdef Q_OS_WIN
-    // 网络恢复可能晚于首次重试，逐步拉长间隔。
-    const int delayMs = std::min(30000, 1000 << (m_recoveryAttempts - 1));
-    QTimer::singleShot(delayMs, this, [this, generation, canRetry = valid(generation)] {
+    // 换歌和停止会作废代数；暂停或跳转更新当前的恢复意图。
+    QTimer::singleShot(delay, Qt::PreciseTimer, this, [this, generation, canRetry = valid(generation)] {
         if (canRetry()) {
+            m_recoveryStamps.append(QDateTime::currentMSecsSinceEpoch());
             prepare(current, generation, true);
         }
     });
-#else
-    prepare(current, generation, true);
-#endif
+    return true;
 }
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
@@ -959,19 +981,11 @@ void MusicPlayer::tick(double time, bool force) {
     const auto playbackError = state["error"].toString();
     if (!loading && !current.isEmpty() && !playbackError.isEmpty() &&
         (!failed || !actualQuality.isEmpty() || status != playbackError)) {
-#ifdef Q_OS_WIN
         if (!failed && state["recoverable"].toBool() &&
-            tryRecoverPlayback(state["position"].toDouble(), state["requested"].toBool())) {
+            tryRecoverPlayback(state["position"].toDouble(), state["requested"].toBool(),
+                               state["retryAfterMs"].toInt())) {
             return;
         }
-#else
-        constexpr int maxRecoveryAttempts = 2;
-        if (!failed && state["recoverable"].toBool() && m_recoveryAttempts < maxRecoveryAttempts &&
-            current["provider"] != "local") {
-            recoverPlayback(state["position"].toDouble(), !state["requested"].toBool());
-            return;
-        }
-#endif
         const auto backendFailureCategory = state.value(QStringLiteral("backendFailureCategory")).toInt();
         auto failure =
             makePlaybackFailure(RhineSentry::playbackFailureStageForBackendCategory(backendFailureCategory),
@@ -1001,11 +1015,9 @@ void MusicPlayer::toggle() {
     }
     if (failed && !current.isEmpty()) {
         auto resume = m_resumePosition ? std::optional<QJsonObject>(sessionState()) : std::nullopt;
-#ifdef Q_OS_WIN
         if (resume) {
             (*resume)["requested"] = true;
         }
-#endif
         play(current, std::nullopt, queue.index(), previewRequested, resume);
         return;
     }
@@ -1028,11 +1040,9 @@ void MusicPlayer::setPaused(bool paused) {
                                            : RhineSentry::PlaybackAction::Resume);
     }
 #endif
-#ifdef Q_OS_WIN
     if (paused && loading && !m_resumePosition) {
         m_resumePosition = 0.;
     }
-#endif
     if (m_resumePosition) {
         m_resumePaused = paused;
     }
