@@ -30,7 +30,7 @@ class MusicPlayer : public QObject {
     void setPaused(bool paused);
     void seek(double fraction);
     void volume(double value);
-    void next(int direction = 1, bool ended = false);
+    void next(int direction = 1, bool ended = false, bool paused = false);
     /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。
     static int recoveryDelayMs(int attempts, int retryAfterMs = 0);
     /// 60 秒滑动窗口内的重连预算（防触发服务端风控）：窗口内最多 8 次。

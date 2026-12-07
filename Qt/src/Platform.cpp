@@ -239,6 +239,12 @@ class MprisObject : public QDBusVirtualObject {
                         emitChanged({QStringLiteral("LoopStatus"), QStringLiteral("Shuffle")});
                     }
                 } else if (name == QLatin1String("Rate")) {
+                    // 非 double 会被 toDouble() 静默读成 0.0，从而误触发暂停。
+                    if (value.typeId() != QMetaType::Double) {
+                        connection.send(message.createErrorReply(
+                            QDBusError::InvalidArgs, QStringLiteral("播放速率必须是 double")));
+                        return true;
+                    }
                     const double rate = value.toDouble();
                     if (!std::isfinite(rate) || rate < 0.0) {
                         connection.send(message.createErrorReply(
@@ -251,12 +257,12 @@ class MprisObject : public QDBusVirtualObject {
                         sendAction(QStringLiteral("pause"));
                     }
                 } else if (name == QLatin1String("Shuffle")) {
-                    const bool enabled = value.toBool();
-                    if (enabled != shuffleFromMode(m_state.mode)) {
-                        m_state.mode = enabled ? QStringLiteral("shuffle") : QStringLiteral("all");
-                        sendAction(enabled ? QStringLiteral("mode:shuffle")
-                                           : QStringLiteral("mode:shuffle:off"));
-                        emitChanged({QStringLiteral("LoopStatus"), QStringLiteral("Shuffle")});
+                    // 只转达意图：具体落成哪个模式由播放服务决定，下一次上报会
+                    // 连同 LoopStatus 一起公告。这里若改本地快照并立刻公告，单曲
+                    // 循环下关闭随机就会先报一次错误的 Playlist。
+                    if (value.toBool() != shuffleFromMode(m_state.mode)) {
+                        sendAction(value.toBool() ? QStringLiteral("mode:shuffle")
+                                                  : QStringLiteral("mode:shuffle:off"));
                     }
                 }
                 connection.send(message.createReply());
@@ -297,6 +303,7 @@ class MprisObject : public QDBusVirtualObject {
             if (canSeek()) {
                 const qint64 target = currentPositionMs(m_state) +
                                       message.arguments().value(0).toLongLong() / 1000;
+                // 时长未知（dur == 0）时无法判断“越过结尾”，交给音频层夹取。
                 if (m_state.durationMs > 0 && target > m_state.durationMs) {
                     sendAction(QStringLiteral("next"));
                 } else {

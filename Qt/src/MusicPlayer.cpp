@@ -1077,8 +1077,8 @@ void MusicPlayer::volume(double value) {
     m_host->setPreference("volume", QString::number(volume));
 }
 
-void MusicPlayer::next(int direction, bool ended) {
-    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}})) {
+void MusicPlayer::next(int direction, bool ended, bool paused) {
+    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}, {"paused", paused}})) {
         return;
     }
     if (queue.isEmpty()) {
@@ -1101,7 +1101,14 @@ void MusicPlayer::next(int direction, bool ended) {
                                                   : RhineSentry::PlaybackAction::Next);
     }
 #endif
-    play(queue.at(selected), std::nullopt, selected);
+    if (paused) {
+        // 暂停/停止状态下切歌：直接以暂停姿态装载，避免先出声再压住的时序问题。
+        play(queue.at(selected), std::nullopt, selected, false,
+             QJsonObject{{QStringLiteral("position"), 0.0},
+                         {QStringLiteral("requested"), false}});
+    } else {
+        play(queue.at(selected), std::nullopt, selected);
+    }
 }
 
 void MusicPlayer::remove(int selected) {
