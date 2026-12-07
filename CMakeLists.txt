@@ -458,12 +458,6 @@ if(RHINE_FFX_DX12_AVAILABLE)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_FSR3_DX12=1)
     target_compile_definitions(RhineCore PRIVATE RHINE_FSR3_DX12=1)
 endif()
-# 没有 Vulkan SDK 的开发机也要把 Vulkan 后端编进来，否则 main.cpp 的 __has_include
-# 判负、vulkanUsable() 恒假，程序会静默回退到平台默认后端。头文件随仓库分发，
-# 运行期是否有可用设备仍由 vulkanDeviceAvailable() 探测决定。
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
-    target_include_directories(RhineMusicDatabase PRIVATE third_party/vulkan-headers/include)
-endif()
 set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase PROPERTIES QT_RESOURCE_ALIAS
                                                                                            Main.qml)
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
