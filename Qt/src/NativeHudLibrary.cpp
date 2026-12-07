@@ -119,15 +119,16 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
         libraryOutlineButton(refresh, QStringLiteral("刷新个人库"), "music:refresh-personal", 12);
     }
 
-    const QStringList filters = m_music->columns.mid(1);
-    const auto selected = musicCollection - 1;
     double cursor = left;
-    for (int index = 0; index < filters.size(); ++index) {
-        const auto label = filters.at(index);
+    for (int lane = 1; lane < m_music->columns.size(); ++lane) {
+        if (!m_music->laneVisible(lane)) {
+            continue;
+        }
+        const auto label = m_music->columns.at(lane);
         const auto labelWidth = m_glyphs->width(label, 13, "regular");
-        const bool active = index == selected;
+        const bool active = lane == musicCollection;
         hit(cursor - 4, y + LibraryTabTop, labelWidth + 8, LibraryTabHeight,
-            "music:collection:" + QString::number(index + 1), label);
+            "music:collection:" + QString::number(lane), label);
         text(label, cursor, y + LibraryTabTop + 10, 13, active ? "demibold" : "regular", 0,
              active ? ink() : muted);
         if (active) {

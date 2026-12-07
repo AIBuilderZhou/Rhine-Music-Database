@@ -1204,6 +1204,12 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
     double y = (s["modal"] == "search" ? 130 : 158) - m_scroll;
     const bool search = s["modal"] == "search";
     const auto columns = s["collectionLabels"].toArray();
+    QVector<int> collections;
+    for (int lane = 1; lane < columns.size(); ++lane) {
+        if (columns.at(lane).isString()) {
+            collections.append(lane);
+        }
+    }
     if (!search && m_savedOverview) {
         c.fill({20, y, 353, 102}, c.surface);
         c.border({20, y, 353, 102}, c.line);
@@ -1214,7 +1220,7 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         y += 126;
         c.section(y, "收藏与档案", "PERSONAL INDEX");
         y += 36;
-        for (int lane = 1; lane < columns.size(); ++lane) {
+        for (const int lane : collections) {
             c.indexRow(y, columns[lane].toString(), lane == 1 ? "PERSONAL TRACKS" : "COLLECTION ARCHIVE",
                        "music:collection:" + QString::number(lane), lane == 1 ? "heart" : "folder");
             y += 68;
@@ -1266,9 +1272,14 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     const bool gallery = s["resultGallery"].toBool();
     if (gallery) {
-        for (int index = 2; index < columns.size(); ++index) {
-            c.chip({20 + (index - 2) * 120., y, 113, 36}, columns[index].toString(),
-                   "music:collection:" + QString::number(index), s["musicCollection"].toInt() == index);
+        double x = 20;
+        for (const int lane : collections) {
+            if (lane == 1) {
+                continue;
+            }
+            c.chip({x, y, 113, 36}, columns[lane].toString(),
+                   "music:collection:" + QString::number(lane), s["musicCollection"].toInt() == lane);
+            x += 120;
         }
         y += 53;
         for (int index = 0; index < entries.size(); ++index) {
@@ -1309,23 +1320,20 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         c.rightText(scopeState, 360, y + 12, 8, "regular", c.muted);
         y += 53;
     }
-    const QStringList labels = search ? QStringList{"歌曲", "歌手", "专辑", "歌单"}
-                                      : QStringList{columns[1].toString(), columns[2].toString(),
-                                                    columns[3].toString(), columns[4].toString()};
-    const QVector<int> order = search ? QVector<int>{0, 3, 1, 2} : QVector<int>{1, 2, 3, 4};
+    const QStringList searchLabels{"歌曲", "歌手", "专辑", "歌单"};
+    const QStringList searchKinds{"song", "artist", "album", "playlist"};
+    const QVector<int> order = search ? QVector<int>{0, 3, 1, 2} : collections;
     int selectedType = 0;
     if (!scopedPlaylistSearch) {
-        for (int i = 0; i < 4; ++i) {
-            if (search && s["searchKind"] == QStringList{"song", "artist", "album", "playlist"}[i]) {
-                selectedType = i;
-            } else if (!search && s["musicCollection"].toInt() == order[i]) {
+        for (int i = 0; i < order.size(); ++i) {
+            const int lane = order.at(i);
+            const bool selected = search ? s["searchKind"] == searchKinds.at(i)
+                                         : s["musicCollection"].toInt() == lane;
+            if (selected) {
                 selectedType = i;
             }
-            indexTab(c, {20 + i * 90., y, 83, 44}, labels[i],
-                     search ? "music:kind:" + QString::number(order[i])
-                            : "music:collection:" + QString::number(order[i]),
-                     search ? s["searchKind"] == QStringList{"song", "artist", "album", "playlist"}[i]
-                            : s["musicCollection"].toInt() == order[i]);
+            indexTab(c, {20 + i * 90., y, 83, 44}, search ? searchLabels.at(i) : columns[lane].toString(),
+                     (search ? "music:kind:" : "music:collection:") + QString::number(lane), selected);
         }
         c.fill({tabIndicator(search ? "search" : "collections", 20 + selectedType * 90.), y + 39, 76, 2},
                c.amber);

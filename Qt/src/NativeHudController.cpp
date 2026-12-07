@@ -480,7 +480,7 @@ void NativeHud::setQuery(QString value, bool submit) {
 bool NativeHud::isLikedArchive() const {
     const bool supportsLikedSongs =
         ProviderRegistry::instance().capability(m_music->provider, "likedSongs", false);
-    return modal.isEmpty() && !closing && supportsLikedSongs && !m_music->directory &&
+    return modal.isEmpty() && !closing && supportsLikedSongs && m_music->laneVisible(1) && !m_music->directory &&
            m_music->selectedLane == 1 && m_music->groupLane != 1 && frame["mode"] == "archive";
 }
 
