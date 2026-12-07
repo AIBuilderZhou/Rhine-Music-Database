@@ -58,7 +58,7 @@ void NativeHud::searchToolbar(double x, double y, double width) {
     // 检索条背景
     const auto inset = glassInsetFill();
     fill(left, y + SearchBarTop, usable, SearchBarHeight, inset.isEmpty() ? searchBarFill(dark) : inset);
-    fill(left, y + SearchBarTop, 3, SearchBarHeight, gold);
+    fill(left, y + SearchBarTop, 3, SearchBarHeight, glassAccent(gold));
     text("QUERY / 检索词", left + 18, y + SearchBarTop + 10, 9, "regular", 0.08, muted);
 
     const QStringList kinds{"song", "album", "playlist", "artist"};
@@ -241,7 +241,7 @@ void NativeHud::searchTitle(const QString &title, const QString &query, double x
     const auto prefixWidth = m_glyphs->width(shown.left(index), size, "demibold");
     const auto matchWidth = m_glyphs->width(shown.mid(index, query.size()), size, "demibold");
     if (matchWidth > 0) {
-        fill(x + prefixWidth, y + size + 1, matchWidth, 2, accent());
+        fill(x + prefixWidth, y + size + 1, matchWidth, 2, glassAccent(accent()));
     }
 }
 
@@ -251,7 +251,7 @@ void NativeHud::searchFooter(double x, double y, double width) {
         return;
     }
     const auto muted = mutedInk(ink());
-    fill(x + SearchInset, y + SearchFooterY + 3, 5, 5, accent());
+    fill(x + SearchInset, y + SearchFooterY + 3, 5, 5, glassAccent(accent()));
     text(fit(m_music->sourceMessage(0), 10, width - 320, "regular"), x + SearchInset + 13, y + SearchFooterY, 10,
          "regular", 0, muted);
 

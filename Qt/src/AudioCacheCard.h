@@ -24,6 +24,7 @@ struct Model {
     bool loading = false;
     bool available = true;
     bool dark = false;
+    bool glass = false;
     QString status;
     std::function<QString(QString)> image;
     std::function<QString(QString, QString)> qualityLabel;

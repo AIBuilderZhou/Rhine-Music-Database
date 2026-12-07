@@ -355,8 +355,8 @@ void NativeHud::albumTrackList(double x, double width) {
                                    : QJsonArray{0.92, 0.91, 0.87, 1};
     const QJsonArray selectedBg = dark ? QJsonArray{0.15, 0.162, 0.167, 1}
                                       : QJsonArray{0.88, 0.875, 0.825, 1};
-    const QJsonArray accent = dark ? QJsonArray{0.949, 0.675, 0.161, 1}
-                                  : QJsonArray{0.769, 0.357, 0., 1};
+    const QJsonArray accent =
+        glassAccent(dark ? QJsonArray{0.949, 0.675, 0.161, 1} : QJsonArray{0.769, 0.357, 0., 1});
     const double titleX = x + 62;
     const double durationRight = x + width - 43;
     const double titleWidth = durationRight - titleX - 68;
@@ -680,6 +680,7 @@ void NativeHud::container(double width, double opacity) {
     // 控制器只整理真实数据与可用动作，独立卡片组件负责内部排版与绘制。
     CollectionDetailCard::Model card;
     card.bounds = detailBounds(width);
+    card.glass = frame["glassCase"].toBool();
     card.searchFill = glassInsetFill();
     card.left = layout.left;
     card.sidebar = layout.sidebar;

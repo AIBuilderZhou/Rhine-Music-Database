@@ -16,7 +16,8 @@ Window {
     minimumHeight: ios ? 0 : 540
     visible: true
     property bool windowsFrameless: Qt.platform.os === "windows"
-    flags: (windowsFrameless ? Qt.FramelessWindowHint : 0) | Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint | Qt.WindowFullscreenButtonHint
+    readonly property bool macosImmersive: Qt.platform.os === "osx"
+    flags: (windowsFrameless ? Qt.FramelessWindowHint : 0) | (macosImmersive ? (Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : 0) | Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint | Qt.WindowFullscreenButtonHint
     title: "RHINE MUSIC DATABASE"
     color: "#e7e7e1"
     // Tray-close events are intercepted before QML. On an accepted primary-window close,

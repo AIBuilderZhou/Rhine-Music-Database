@@ -279,12 +279,9 @@ MusicApi &LyricsController::api(const QString &provider) {
     if (hit != m_apis.end()) {
         return *hit->second;
     }
-    static std::unique_ptr<MusicApi> fallback;
-    if (!fallback) {
-        fallback = std::make_unique<MusicApi>(m_host);
-    }
-    fallback->provider = provider;
-    return *fallback;
+    auto api = std::make_unique<MusicApi>(m_host);
+    api->provider = provider;
+    return *m_apis.emplace(provider, std::move(api)).first->second;
 }
 
 MusicApi::Valid LyricsController::valid(const Pending &pending) {

@@ -41,6 +41,7 @@ struct Model {
     double rowHeight = 54;
     int rowCount = 9;
     bool dark = false;
+    bool glass = false;
     QString kind;
     QString provider;
     QString title;

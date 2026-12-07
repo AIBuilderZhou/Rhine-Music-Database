@@ -409,6 +409,33 @@ void testLocalProxyRangeAndToken() {
     expect(bodyPos > 0 && fullResp.mid(bodyPos + 4) == payload.mid(1024, 1024),
            "proxy ranged body matches source slice");
     expect(waitUntil([&] { return committed.has_value(); }), "proxy download completes and commits");
+
+    // 4. 模拟 iOS 挂起回收监听器：标记失效后下次注册会话自动重建监听并正常响应。
+    proxy.unregisterSession(token);
+    proxy.markListenerStale();
+    expect(proxy.needsListenerRefresh(), "markListenerStale flags active proxy for listener refresh");
+    QString refreshedToken;
+    const auto refreshedUrl = proxy.registerSession(session, QStringLiteral("flac"), &refreshedToken);
+    expect(!proxy.needsListenerRefresh() && refreshedUrl.isValid() && proxy.isAuthorizedUrl(refreshedUrl),
+           "registerSession refreshes stale listener and issues authorized URL");
+    const auto refreshedProbe =
+        httpExchange(proxy.port(), "GET " + refreshedUrl.path().toLatin1() +
+                                       " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-1\r\n\r\n");
+    expect(refreshedProbe.startsWith("HTTP/1.1 206 Partial Content") &&
+               refreshedProbe.endsWith("\r\n\r\nfL"),
+           "refreshed proxy listener serves range requests");
+
+    // 5. 显式重建监听器（对应 AVPlayer -1004 或回到前台恢复）后仍可正常服务新会话。
+    expect(proxy.restartListener() && !proxy.needsListenerRefresh(),
+           "explicit restartListener rebinds loopback socket");
+    QString restartedToken;
+    const auto restartedUrl = proxy.registerSession(session, QStringLiteral("flac"), &restartedToken);
+    const auto restartedProbe =
+        httpExchange(proxy.port(), "GET " + restartedUrl.path().toLatin1() +
+                                       " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-1\r\n\r\n");
+    expect(restartedProbe.startsWith("HTTP/1.1 206 Partial Content") &&
+               restartedProbe.endsWith("\r\n\r\nfL"),
+           "explicitly restarted proxy listener serves range requests");
 }
 
 /** 校验缓存会话按插件声明发送 User-Agent，避免回落到 Qt 默认值。 */

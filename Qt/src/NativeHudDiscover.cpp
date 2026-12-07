@@ -16,6 +16,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
     model.textScale = textScale();
     model.bounds = {x, y, width, 836};
     model.dark = dark;
+    model.glass = frame["glassCase"].toBool();
     model.tab = discover.tab;
     model.status = discover.status;
     model.loading = discover.loading;

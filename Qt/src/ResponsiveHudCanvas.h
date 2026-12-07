@@ -1,20 +1,36 @@
 #pragma once
 #include "Glyphs.h"
+#include "HudGlassSurface.h"
 #include <QJsonObject>
 #include <QRectF>
+#include <QVector>
 
 // 393 pt 设计坐标；可视区域、命中区域与输入区域由同一次排版产生。
 class ResponsiveHudCanvas {
   public:
-    ResponsiveHudCanvas(Glyphs &glyphs, double unit, double height, bool dark);
-    static QJsonArray paperColor(bool dark);
+    ResponsiveHudCanvas(Glyphs &glyphs, double unit, double height, bool dark, bool glass = false,
+                        bool appleGlass = false);
+    static QJsonArray paperColor(bool dark, bool glass = false);
+    bool glass() const {
+        return m_glass;
+    }
+    bool appleGlass() const {
+        return m_appleGlass;
+    }
     void setForeground(const QJsonObject &colors);
     QJsonArray commands;
     QJsonArray hits;
     QJsonObject fields;
+    QVector<HudGlassSurface> glassSurfaces;
     double height;
     double unit;
     double contentBottom = 693;
+    void setInteractionBottom(double value) {
+        m_interactionBottom = value;
+    }
+    double interactionBottom() const {
+        return m_interactionBottom.value_or(contentBottom);
+    }
     QJsonArray ink;
     QJsonArray muted;
     QJsonArray line;
@@ -26,8 +42,11 @@ class ResponsiveHudCanvas {
     QJsonArray terminalText;
     QPair<int, int> visibleRows(double top, double stride, int count) const;
     void fill(QRectF rect, QJsonArray color);
+    void roundedFill(QRectF rect, double radius, QJsonArray color);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
     void border(QRectF rect, QJsonArray color);
+    void beginGlassSurface(QRectF rect, double radius);
+    void endGlassSurface();
     static void checkedCorner(QJsonArray &commands, double right, double top,
                               const QJsonArray &fill, const QJsonArray &check);
     void save();
@@ -47,6 +66,9 @@ class ResponsiveHudCanvas {
     void centered(QString value, double cx, double cy, double size, QString weight = "regular",
                   QJsonArray color = {});
     void icon(QString name, double x, double y, double size = 20, QJsonArray color = {});
+    void roundedSkipIcon(QPointF center, double height, double radius, double step, double direction,
+                         QJsonArray color = {});
+    void roundedPlayButton(QPointF center, double height, bool playing, bool loading, QJsonArray color = {});
     void image(QString key, QRectF rect);
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
@@ -71,6 +93,13 @@ class ResponsiveHudCanvas {
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
     const bool m_dark;
+    const bool m_glass;
+    const bool m_appleGlass;
+    QJsonArray m_outerCommands;
+    QRectF m_glassRect;
+    double m_glassRadius = 0;
+    bool m_inGlassSurface = false;
     double m_clipTop = 0;
+    std::optional<double> m_interactionBottom;
     bool m_content = false;
 };

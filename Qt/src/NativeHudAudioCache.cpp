@@ -62,6 +62,7 @@ void NativeHud::audioCachePanel(double x, double y, double width) {
     model.loading = audioCacheLoading;
     model.available = audioCacheAvailable;
     model.dark = dark;
+    model.glass = frame["glassCase"].toBool();
     model.status = audioCacheMessage;
     model.image = [this](QString url) {
         return m_audioCacheArtwork ? m_audioCacheArtwork->image(url) : QString();

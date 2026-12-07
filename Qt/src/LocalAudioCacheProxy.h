@@ -30,6 +30,14 @@ class LocalAudioCacheProxy : public QObject {
     /** 校验 URL 是否由本代理实例签发且 Token 当前有效。 */
     bool isAuthorizedUrl(const QUrl &url) const;
 
+    /** 标记当前监听端口可能已被系统挂起回收，下次起播或回到前台时重建监听。 */
+    void markListenerStale();
+
+    bool needsListenerRefresh() const;
+
+    /** 关闭旧监听 socket 并在回环地址上重新监听，修复 iOS 挂起静默回收监听器后的连接拒绝。 */
+    bool restartListener();
+
   private:
     class ClientConnection;
     bool ensureStarted();
@@ -37,4 +45,5 @@ class LocalAudioCacheProxy : public QObject {
 
     QTcpServer m_server;
     QHash<QString, std::shared_ptr<AudioCacheSession>> m_sessions;
+    bool m_needsListenerRefresh = false;
 };
