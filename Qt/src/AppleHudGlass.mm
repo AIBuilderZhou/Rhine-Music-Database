@@ -437,9 +437,14 @@ void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduce
     }
 
     panel.container.hidden = NO;
+    const bool departing = surface.departing || opacity < previousOpacity;
+    if (panel.effectAnimator && panel.effectDeparting != departing) {
+        [panel.effectAnimator stopAnimation:YES];
+        panel.effectAnimator = nil;
+    }
     if (!panel.effectAnimator) {
         // 系统在 effect 与 nil 之间渲染材质过渡，和 Qt 前景使用同一进度。
-        panel.effectDeparting = surface.departing || opacity < previousOpacity;
+        panel.effectDeparting = departing;
         auto *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
         glass.effect = panel.effectDeparting ? effect : nil;
         UIVisualEffect *destination = panel.effectDeparting ? nil : effect;
@@ -595,13 +600,18 @@ IOSBottomBar createBottomBar(UIViewController *parent, RhineHudTabDelegate *dele
         [content.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
     ]];
     [controller didMoveToParentViewController:parent];
-    [controller setTabBarHidden:YES animated:NO];
+    // 一次性挂载底栏与迷你播放栏，后续显隐完全跟随 Qt 转场进度（bar.host.alpha / hidden），
+    // 避免 UIKit 自带异步退场/入场动画与列表淡入淡出脱节。
+    [controller setTabBarHidden:NO animated:NO];
+    [controller setBottomAccessory:accessory animated:NO];
+    host.alpha = 0.;
+    host.hidden = YES;
     return {host, controller, miniPlayer, accessory};
 }
 
 API_AVAILABLE(ios(26.0))
 void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *delegate,
-                     const HudGlassSurface *surface, bool dark, bool reduced, Host &host) {
+                     const HudGlassSurface *surface, bool dark, double scale, Host &host) {
     UIViewController *parent = target.window.rootViewController;
     if (!parent) {
         return;
@@ -609,10 +619,12 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
     if (bar.controller && bar.controller.parentViewController != parent) {
         removeBottomBar(bar);
     }
-    const bool presented = surface && surface->tabBar->presented && surface->opacity > 0. && !surface->departing;
+    const double opacity =
+        surface && surface->tabBar->presented ? std::clamp(surface->opacity, 0., 1.) : 0.;
+    const bool visible = opacity > .001;
     const bool firstPresentation = !bar.controller;
     if (firstPresentation) {
-        if (!presented) {
+        if (!visible) {
             return;
         }
         bar = createBottomBar(parent, delegate);
@@ -621,7 +633,9 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
     if (!parentView) {
         return;
     }
-    const auto frame = [target convertRect:target.bounds toView:parentView];
+    const auto baseFrame = [target convertRect:target.bounds toView:parentView];
+    const double offsetY = surface ? surface->offsetY * scale : 0.;
+    const auto frame = CGRectOffset(baseFrame, 0., offsetY);
     const bool resized = !CGRectEqualToRect(bar.host.frame, frame);
     if (resized) {
         bar.host.frame = frame;
@@ -645,24 +659,19 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
             bar.coverKey = cover.cacheKey();
         }
     }
-    bar.host.userInteractionEnabled = presented && surface->acceptsInput;
+    bar.host.userInteractionEnabled = visible && surface->acceptsInput && opacity >= .99;
     bar.host.accessibilityElementsHidden = !bar.host.userInteractionEnabled;
-    // UIKit 在旧列表开始淡出时收起两层。宿主留在视图层级，系统可以完成退场动画。
-    const bool visibilityChanged = bar.controller.tabBarHidden == presented;
-    if (visibilityChanged) {
-        const bool animated = !firstPresentation && !reduced && !UIAccessibilityIsReduceMotionEnabled();
-        if (presented) {
-            [bar.controller setTabBarHidden:NO animated:animated];
-            [bar.controller setBottomAccessory:bar.accessory animated:animated];
-        } else {
-            [bar.controller setBottomAccessory:nil animated:animated];
-            [bar.controller setTabBarHidden:YES animated:animated];
-        }
-    }
-    if (presented && (resized || visibilityChanged)) {
+    const bool visibilityChanged = bar.host.hidden == visible;
+    if (visible && (resized || firstPresentation)) {
         [bar.host layoutIfNeeded];
     }
-    if (presented && bar.miniPlayer.window && !CGRectIsEmpty(bar.miniPlayer.bounds)) {
+    if (bar.host.alpha != opacity) {
+        bar.host.alpha = opacity;
+    }
+    if (visibilityChanged) {
+        bar.host.hidden = !visible;
+    }
+    if (visible && offsetY == 0. && bar.miniPlayer.window && !CGRectIsEmpty(bar.miniPlayer.bounds)) {
         const CGRect accessory = [bar.miniPlayer convertRect:bar.miniPlayer.bounds toView:target];
         const CGRect layout = [bar.controller.view convertRect:bar.controller.contentLayoutGuide.layoutFrame
                                                         toView:target];
@@ -813,7 +822,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
 #ifdef Q_OS_IOS
     if (@available(iOS 26.0, *)) {
         if (state["compactLayout"].toBool()) {
-            updateBottomBar(m_state->bottomBar, target, m_state->tabDelegate, navigation, dark, reduced, host);
+            updateBottomBar(m_state->bottomBar, target, m_state->tabDelegate, navigation, dark, scale, host);
         } else if (m_state->bottomBar.controller) {
             removeBottomBar(m_state->bottomBar);
         }
