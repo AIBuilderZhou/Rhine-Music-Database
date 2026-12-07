@@ -324,8 +324,6 @@ class Engine : public QObject {
     void submitArchiveSwipePlayback();
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
-    /// 歌单滚动条拖动：只改选中，不播放（#120）。
-    void scrollArchiveTo(double y, const QRectF &rail);
     void selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
@@ -397,7 +395,6 @@ class Engine : public QObject {
     int m_archiveWheelTrack = -1;
     int m_archiveWheelColumn = -1;
     double m_archiveWheelDistance = 0;
-    bool m_archiveScrollDrag = false;
     bool compactLayout() const;
     bool compactSceneObscured() const;
     bool compactScenePaused() const;

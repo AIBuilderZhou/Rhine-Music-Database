@@ -415,6 +415,14 @@ void NativeHud::scrollBodyRailTo(double y) {
     bodyOffset = std::clamp(int(std::lround(fraction * m_bodyScrollReach)), 0, m_bodyScrollReach);
 }
 
+void NativeHud::scrollCardRailTo(double y) {
+    if (m_cardScrollRail.isEmpty() || m_cardScrollReach <= 0) {
+        return;
+    }
+    const double fraction = std::clamp((y - m_cardScrollRail.top()) / m_cardScrollRail.height(), 0., 1.);
+    trackOffset = std::clamp(int(std::lround(fraction * m_cardScrollReach)), 0, m_cardScrollReach);
+}
+
 void NativeHud::scrollAlbumRailTo(double y) {
     const auto rail = m_albumScrollRail;
     if (rail.isEmpty() || m_albumScrollMax <= 0) {
@@ -857,6 +865,12 @@ void NativeHud::container(double width, double opacity) {
     if (resultCount > layout.rowCount) {
         card.scrollFraction = double(trackOffset) / std::max(1, resultCount - layout.rowCount);
         card.scrollThumb = double(layout.rowCount) / resultCount;
+        m_cardScrollReach = std::max(0, resultCount - layout.rowCount);
+        m_cardScrollRail = QRectF(card.bounds.right() - 8, card.rowsY, 2,
+                                  layout.rowCount * layout.rowHeight - 2);
+    } else {
+        m_cardScrollReach = 0;
+        m_cardScrollRail = QRectF();
     }
     const CollectionDetailCard::Canvas canvas{
         [this](double x, double y, double width, double height, QJsonArray color) {

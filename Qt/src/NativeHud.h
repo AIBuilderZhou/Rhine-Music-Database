@@ -109,10 +109,6 @@ class NativeHud : public QObject {
     bool marqueeActive() const {
         return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
     }
-    /// 歌单滚动条轨道矩形（屏幕坐标）；为空表示当前没有可滚内容，拖动由 Engine 处理。
-    QRectF archiveScrollRail() const {
-        return m_archiveScrollRail;
-    }
     /// 播放队列 / 评论列表的滚动条轨道，命中与拖动在 NativeApplication::pointer 里处理。
     QRectF queueScrollRail() const {
         return m_queueScrollRail;
@@ -120,6 +116,11 @@ class NativeHud : public QObject {
     QRectF commentsScrollRail() const {
         return m_commentsScrollRail;
     }
+    /// 歌单/专辑详情曲目表的滚动条（CollectionDetailCard 绘制，轨道由宿主登记）。
+    QRectF cardScrollRail() const {
+        return m_cardScrollRail;
+    }
+    void scrollCardRailTo(double y);
     QRectF albumScrollRail() const {
         return m_albumScrollRail;
     }
@@ -377,9 +378,10 @@ class NativeHud : public QObject {
     double m_archiveAlbumChanged = 0, m_playerAlbumChanged = 0;
     bool m_archiveMarqueeActive = false, m_playerAlbumMarqueeActive = false;
     std::optional<QPointF> m_archiveHover;
-    QRectF m_archiveScrollRail;
     QRectF m_queueScrollRail;
     QRectF m_commentsScrollRail;
+    QRectF m_cardScrollRail;
+    int m_cardScrollReach = 0;
     QRectF m_albumScrollRail;
     QRectF m_bodyScrollRail;
     int m_bodyScrollReach = 0;

@@ -429,6 +429,8 @@ void NativeApplication::applyRailDrag(double y) {
         hud.scrollAlbumRailTo(y);
     } else if (m_railDrag == 4) {
         hud.scrollBodyRailTo(y);
+    } else if (m_railDrag == 5) {
+        hud.scrollCardRailTo(y);
     }
 }
 
@@ -539,6 +541,8 @@ void NativeApplication::pointer(QString type, double x, double y) {
                 m_railDrag = 3;
             } else if (grabRail(hud.bodyScrollRail())) {
                 m_railDrag = 4;
+            } else if (grabRail(hud.cardScrollRail())) {
+                m_railDrag = 5;
             }
             if (m_railDrag != 0) {
                 applyRailDrag(y);

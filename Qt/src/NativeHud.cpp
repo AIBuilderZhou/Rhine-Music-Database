@@ -790,9 +790,9 @@ void NativeHud::drawLandscapePage(double width) {
 void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
-    m_archiveScrollRail = QRectF();
     m_queueScrollRail = QRectF();
     m_commentsScrollRail = QRectF();
+    m_cardScrollRail = QRectF();
     m_albumScrollRail = QRectF();
     m_bodyScrollRail = QRectF();
     if (stageWidth != m_settingsStageWidth) {
@@ -2006,25 +2006,6 @@ void NativeHud::archiveTrackList(double x, double width) {
         }
     }
     archiveTrackRuler(rulerX, centerY, rows);
-    // 歌单滚动条：右侧一条独立轨道，只表示整张歌单里的位置（刻度尺只覆盖当前行附近）。
-    const int trackCount = int(values.size());
-    m_archiveScrollRail = QRectF();
-    if (trackCount > 1) {
-        constexpr double railWidth = 2;
-        constexpr double railHeight = 544;
-        const double railTop = centerY - 272;
-        const double railX = width - 40;
-        const double thumb = std::clamp(railHeight * 7. / double(trackCount), 28., 40.);
-        const double fraction =
-            std::clamp(position / std::max(1.0, double(trackCount - 1)), 0.0, 1.0);
-        auto trackColor = ink();
-        trackColor[3] = 0.14;
-        auto thumbColor = ink();
-        thumbColor[3] = 0.45;
-        fill(railX, railTop, railWidth, railHeight, trackColor);
-        fill(railX, railTop + fraction * (railHeight - thumb), railWidth, thumb, thumbColor);
-        m_archiveScrollRail = QRectF(railX, railTop, railWidth, railHeight);
-    }
     restore();
 }
 

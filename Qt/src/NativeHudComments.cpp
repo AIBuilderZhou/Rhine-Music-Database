@@ -257,11 +257,12 @@ void NativeHud::commentsPanel(double x, double width) {
     // 否则越往下滚可滚范围越小，滚轮会被反复夹回造成抽搐。
     commentsContentBottom = y + commentsScroll;
     // 评论可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
-    const double listBottom = ListBottom;
-    const double listHeight = listBottom - ListTop;
-    if (commentsContentBottom > listHeight) {
-        const double thumb = std::clamp(listHeight * listHeight / commentsContentBottom, 28., 40.);
-        const double travel = std::clamp(commentsScroll / (commentsContentBottom - listHeight), 0., 1.);
+    // commentsContentBottom 含 ListTop 偏移，比例要先换成内容高度，否则滑块到不了轨道底。
+    const double listHeight = ListBottom - ListTop;
+    const double contentHeight = commentsContentBottom - ListTop;
+    if (contentHeight > listHeight) {
+        const double thumb = std::clamp(listHeight * listHeight / contentHeight, 28., 40.);
+        const double travel = std::clamp(commentsScroll / (contentHeight - listHeight), 0., 1.);
         auto railTrack = foreground;
         railTrack[3] = 0.14;
         auto railThumb = foreground;
@@ -275,8 +276,7 @@ void NativeHud::commentsPanel(double x, double width) {
 }
 
 void NativeHud::scrollCommentsRailTo(double y) {
-    const double height = ListBottom - ListTop;
-    const double maximum = std::max(0., commentsContentBottom - height);
+    const double maximum = std::max(0., commentsContentBottom - ListBottom);
     if (m_commentsScrollRail.isEmpty() || maximum <= 0) {
         return;
     }

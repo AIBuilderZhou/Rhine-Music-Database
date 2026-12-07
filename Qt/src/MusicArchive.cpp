@@ -1279,6 +1279,12 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
     directoryInfo = false;
     directory->index = target;
     directory->page = target / 40 * 40;
+    // 距已加载尾部不足一页时就补下一页：等越界才请求会表现为翻页停顿。
+    const bool moreTracks = directory->artistSongsPaged ? directory->artistSongsMore
+                                                        : directory->cursor < directory->ids.size();
+    if (moreTracks && target + ArchivePlaylistPageLookahead >= int(songs.size())) {
+        loadDirectoryPage();
+    }
     const auto item = songs.at(target).toObject();
     if (explicitSelection) {
         directory->lastSelectedTrack = PlaybackQueue::identity(item);

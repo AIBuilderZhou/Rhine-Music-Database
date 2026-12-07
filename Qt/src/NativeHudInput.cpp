@@ -324,7 +324,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (frame["mode"] == "archive") {
-        if (step != 0 && (!music.desktopArchiveViewing() || m_responsive.compact())) {
+        if (step != 0) {
             if (music.desktopArchiveViewing()) {
                 music.archiveMoveTrack(step, false);
             } else {
