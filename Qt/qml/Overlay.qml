@@ -27,9 +27,11 @@ Item {
     // 受控呈现使用原生 QWindow；默认路径由 Main.qml 注入 QML Window。
     readonly property bool controlledHost: typeof rhineHostWindow !== "undefined" && rhineHostWindow !== null
     readonly property bool windows: Qt.platform.os === "windows"
-    readonly property bool controlledMetalHost: Qt.platform.os === "osx" && controlledHost
+    readonly property bool macos: Qt.platform.os === "osx"
+    readonly property bool controlledMetalHost: macos && controlledHost
     property Window hostWindow: null
     readonly property var chromeHostWindow: windows && controlledHost ? rhineHostWindow : hostWindow
+    readonly property var macHostWindow: controlledMetalHost ? rhineHostWindow : hostWindow
     property bool frameless: controlledHost && Qt.platform.os === "windows"
     readonly property bool ios: Qt.platform.os === "ios"
     readonly property bool compactLayout: rhine.state.compactLayout === true
@@ -959,6 +961,41 @@ Item {
         }
     }
 
+    // macOS 沉浸式透明顶栏
+    Item {
+        id: macTitleBarDragArea
+        objectName: "macTitleBarDragArea"
+        x: 78
+        y: 0
+        width: Math.max(0, parent.width - 78)
+        height: 28
+        z: 999
+        visible: overlay.macos && overlay.macHostWindow !== null && overlay.macHostWindow.visibility !== Window.FullScreen
+        enabled: visible
+
+        TapHandler {
+            acceptedButtons: Qt.LeftButton
+            onDoubleTapped: {
+                if (!overlay.macHostWindow) {
+                    return;
+                }
+                if (overlay.macHostWindow.visibility === Window.Maximized) {
+                    overlay.macHostWindow.showNormal();
+                } else {
+                    overlay.macHostWindow.showMaximized();
+                }
+            }
+        }
+        DragHandler {
+            target: null
+            acceptedButtons: Qt.LeftButton
+            onActiveChanged: {
+                if (active && overlay.macHostWindow) {
+                    overlay.macHostWindow.startSystemMove();
+                }
+            }
+        }
+    }
     // 两条呈现路径共用真实宿主的窗口按钮、拖动与边缘缩放。
     Loader {
         id: chromeLoader

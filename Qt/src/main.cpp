@@ -1186,6 +1186,14 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
+#ifdef Q_OS_MACOS
+            configureMacImmersiveWindow(shell->window());
+            updateMacWindowAppearance(shell->window(), backend->state()["dark"].toBool());
+            QObject::connect(backend.get(), &Engine::stateChanged, shell->window(),
+                             [window = shell->window(), raw = backend.get()] {
+                                 updateMacWindowAppearance(window, raw->state()["dark"].toBool());
+                             });
+#endif
 #ifdef Q_OS_WIN
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
@@ -1266,6 +1274,13 @@ int main(int argc, char **argv) {
     applyWindowsRoundedCorners(window);
 #endif
     backend->setWindow(window);
+#ifdef Q_OS_MACOS
+    configureMacImmersiveWindow(window);
+    updateMacWindowAppearance(window, backend->state()["dark"].toBool());
+    QObject::connect(backend.get(), &Engine::stateChanged, window, [window, raw = backend.get()] {
+        updateMacWindowAppearance(window, raw->state()["dark"].toBool());
+    });
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     std::unique_ptr<DesktopTray> tray;
     tray = std::make_unique<DesktopTray>(window, backend.get(), &application);
