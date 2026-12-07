@@ -20,7 +20,8 @@ class MusicPlayer : public QObject {
     void play(QJsonObject track, std::optional<QJsonArray> source = std::nullopt,
               std::optional<int> queueIndex = std::nullopt, bool preview = false,
               std::optional<QJsonObject> resume = std::nullopt,
-              std::optional<CollectionSource> collection = std::nullopt);
+              std::optional<CollectionSource> collection = std::nullopt,
+              bool loadPaused = false);
     /// 按完整 ID 顺序补全队列；直接调用时同步补全，独立播放服务运行时交给服务。
     void loadQueue(const QJsonArray &ids, const QJsonArray &known);
     QJsonObject sessionState() const;

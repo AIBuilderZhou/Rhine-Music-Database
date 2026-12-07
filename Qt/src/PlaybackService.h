@@ -65,6 +65,7 @@ class PlaybackService : public QObject {
     QString m_lastPushedStatus;
     /// MPRIS 的 Stopped 是播放核心没有的状态：本地闩锁表达，直到真正重新播放。
     bool m_mediaStopped = false;
+    qint64 m_lastEndSerial = 0;
     /// 不可 seek 的源停止后只能重新加载曲目，从 0 开始播放。
     bool m_restartOnPlay = false;
     QElapsedTimer m_stopClock;

@@ -296,17 +296,23 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             m_lastNonShuffleMode = m_player.mode;
         }
         // 自然播到末尾时也进入停止态，让面板显示 Stopped 且再次播放从头开始。
-        // loading 期间也会短暂读到上一首的 ended，等新曲目装载完成再判断。
-        if (!m_mediaStopped && !m_player.current.isEmpty() && !m_player.loading &&
-            m_player.state.value("ended").toBool()) {
-            m_mediaStopped = true;
-            m_stopClock.restart();
-            m_restartOnPlay = !m_player.state.value("seekable").toBool();
+        // ended 是自增序号（AudioPlayer 每次自然播完 +1），不是布尔值；
+        // 序号变化时若新曲目已在加载或已经出声，说明是自动接续，不进入停止态。
+        const auto live = m_host.mediaState();
+        const auto endSerial = live.value("ended").toLongLong();
+        if (endSerial > 0 && endSerial != m_lastEndSerial) {
+            m_lastEndSerial = endSerial;
+            if (!m_mediaStopped && !m_player.current.isEmpty() && !m_player.loading &&
+                !live.value("playing").toBool()) {
+                m_mediaStopped = true;
+                m_stopClock.restart();
+                m_restartOnPlay = !live.value("seekable").toBool();
+            }
         }
         // 启发式：停止后用户从界面直接点了播放，播放核心重新出声，闩锁自动解除。
         // MPRIS 的 Play 会走 resumeMedia 显式清闩锁；这里只兜底界面自己发起的播放。
         if (m_mediaStopped && m_stopClock.isValid() && m_stopClock.elapsed() > 1500 &&
-            m_player.state.value("playing").toBool()) {
+            live.value("playing").toBool()) {
             m_mediaStopped = false;
         }
         // 模式/状态变化立即推送，避免系统面板拿到最长 1 秒的旧快照。
@@ -350,15 +356,12 @@ QString PlaybackService::mediaStatus() const {
     if (m_player.current.isEmpty()) {
         return QStringLiteral("Stopped");
     }
-    // 自然播到队列末尾同样算停止，而不是停在最后一帧的“暂停”。
-    if (m_player.state.value("ended").toBool()) {
-        return QStringLiteral("Stopped");
-    }
     if (m_mediaStopped) {
         return QStringLiteral("Stopped");
     }
-    return m_player.state.value("playing").toBool() ? QStringLiteral("Playing")
-                                                     : QStringLiteral("Paused");
+    // 播放/暂停以音频核心的实时快照为准，MusicPlayer::state 在服务里可能滞后。
+    const auto state = m_host.mediaState();
+    return state.value("playing").toBool() ? QStringLiteral("Playing") : QStringLiteral("Paused");
 }
 
 void PlaybackService::pushMediaStatus() {
@@ -392,14 +395,17 @@ void PlaybackService::resumeMedia() {
     m_mediaStopped = false;
     if (m_restartOnPlay && !m_player.current.isEmpty()) {
         m_restartOnPlay = false;
-        // 不可 seek 的源无法把解码器拨回开头，只能重新加载；requested=true 立即播放。
-        m_player.play(m_player.current, std::nullopt, m_player.queue.index(), false,
-                      QJsonObject{{QStringLiteral("position"), 0.0},
-                                  {QStringLiteral("requested"), true}});
+        // 不可 seek 的源无法把解码器拨回开头，只能重新加载；走正常播放路径。
+        m_player.play(m_player.current, std::nullopt, m_player.queue.index(), false);
         pushMediaStatus();
         return;
     }
     m_restartOnPlay = false;
+    // 自然播完时位置停在曲尾，直接取消暂停会立刻再次结束，先回到开头。
+    const auto duration = m_player.state.value("duration").toDouble();
+    if (duration > 0 && m_player.state.value("position").toDouble() >= duration - 0.5) {
+        m_player.seek(0.0);
+    }
     m_player.setPaused(false);
     pushMediaStatus();
 }
