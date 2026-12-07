@@ -63,6 +63,8 @@ struct MprisState {
     qint64 durationMs = 0;
     double volume = 1.0;
     qint64 updatedAtMs = 0;
+    /// 播放模式（off/all/one/shuffle），由播放服务随快照下发。
+    QString mode = QStringLiteral("all");
 };
 
 QString playbackStatus(const MprisState &state) {
@@ -82,6 +84,21 @@ qint64 currentPositionMs(const MprisState &state) {
         position = qMin(position, state.durationMs);
     }
     return qMax<qint64>(0, position);
+}
+
+/** 引擎的循环与随机是互斥单选模式，这里映射到 MPRIS 的 LoopStatus 与 Shuffle 两个属性。 */
+QString loopStatusFromMode(const QString &mode) {
+    if (mode == QLatin1String("one")) {
+        return QStringLiteral("Track");
+    }
+    if (mode == QLatin1String("off")) {
+        return QStringLiteral("None");
+    }
+    return QStringLiteral("Playlist"); // all 与 shuffle 都循环整个队列
+}
+
+bool shuffleFromMode(const QString &mode) {
+    return mode == QLatin1String("shuffle");
 }
 
 QString metadataKey(const MprisState &state) {
@@ -143,6 +160,8 @@ class MprisObject : public QDBusVirtualObject {
     <property name="PlaybackStatus" type="s" access="read"/>
     <property name="Rate" type="d" access="read"/>
     <property name="Metadata" type="a{sv}" access="read"/>
+    <property name="LoopStatus" type="s" access="readwrite"/>
+    <property name="Shuffle" type="b" access="readwrite"/>
     <property name="Volume" type="d" access="readwrite"/>
     <property name="Position" type="x" access="read"/>
     <property name="MinimumRate" type="d" access="read"/>
@@ -181,13 +200,46 @@ class MprisObject : public QDBusVirtualObject {
             }
             if (member == QLatin1String("Set")) {
                 const auto arguments = message.arguments();
+                if (arguments.value(0).toString() != QLatin1String(MprisPlayerInterface)) {
+                    connection.send(message.createReply());
+                    return true;
+                }
+                const auto name = arguments.value(1).toString();
                 const auto value = arguments.value(2).value<QDBusVariant>().variant();
-                if (arguments.value(0).toString() == QLatin1String(MprisPlayerInterface) &&
-                    arguments.value(1).toString() == QLatin1String("Volume")) {
+                if (name == QLatin1String("Volume")) {
                     const double volume = qBound(0., value.toDouble(), 1.);
                     m_state.volume = volume;
                     sendAction(QStringLiteral("volume:") + QString::number(volume));
                     emitChanged({QStringLiteral("Volume")});
+                } else if (name == QLatin1String("LoopStatus")) {
+                    const auto requested = value.toString();
+                    QString mode;
+                    if (requested == QLatin1String("Track")) {
+                        mode = QStringLiteral("one");
+                    } else if (requested == QLatin1String("Playlist")) {
+                        mode = QStringLiteral("all");
+                    } else if (requested == QLatin1String("None")) {
+                        mode = QStringLiteral("off");
+                    } else {
+                        connection.send(message.createErrorReply(
+                            QDBusError::InvalidArgs, QStringLiteral("未知的循环模式")));
+                        return true;
+                    }
+                    // 随机播放本身即循环整个队列，此时写 Playlist 视为已满足。
+                    if (!(shuffleFromMode(m_state.mode) &&
+                          requested == QLatin1String("Playlist"))) {
+                        m_state.mode = mode;
+                        sendAction(QStringLiteral("mode:") + mode);
+                        emitChanged({QStringLiteral("LoopStatus"), QStringLiteral("Shuffle")});
+                    }
+                } else if (name == QLatin1String("Shuffle")) {
+                    const bool enabled = value.toBool();
+                    if (enabled != shuffleFromMode(m_state.mode)) {
+                        m_state.mode = enabled ? QStringLiteral("shuffle") : QStringLiteral("all");
+                        sendAction(enabled ? QStringLiteral("mode:shuffle")
+                                           : QStringLiteral("mode:shuffle:off"));
+                        emitChanged({QStringLiteral("LoopStatus"), QStringLiteral("Shuffle")});
+                    }
                 }
                 connection.send(message.createReply());
                 return true;
@@ -244,6 +296,8 @@ class MprisObject : public QDBusVirtualObject {
         const auto previousStatus = playbackStatus(m_state);
         const auto previousMetadata = metadataKey(m_state);
         const double previousVolume = m_state.volume;
+        const auto previousLoopStatus = loopStatusFromMode(m_state.mode);
+        const bool previousShuffle = shuffleFromMode(m_state.mode);
         const bool previousCanPlay = !m_state.title.isEmpty();
         const bool previousCanSeek = previousCanPlay && m_state.seekable;
 
@@ -256,6 +310,10 @@ class MprisObject : public QDBusVirtualObject {
         m_state.positionMs = state.value("position").toLongLong();
         m_state.durationMs = state.value("duration").toLongLong();
         m_state.volume = qBound(0., state.value("volume", 1.0).toDouble(), 1.);
+        const auto mode = state.value("mode").toString();
+        if (!mode.isEmpty()) {
+            m_state.mode = mode;
+        }
         m_state.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
 
         QStringList changed;
@@ -278,6 +336,12 @@ class MprisObject : public QDBusVirtualObject {
         }
         if (canSeek != previousCanSeek) {
             changed.append(QStringLiteral("CanSeek"));
+        }
+        if (loopStatusFromMode(m_state.mode) != previousLoopStatus) {
+            changed.append(QStringLiteral("LoopStatus"));
+        }
+        if (shuffleFromMode(m_state.mode) != previousShuffle) {
+            changed.append(QStringLiteral("Shuffle"));
         }
         emitChanged(changed);
     }
@@ -341,6 +405,12 @@ class MprisObject : public QDBusVirtualObject {
         if (name == QLatin1String("Metadata")) {
             return metadata();
         }
+        if (name == QLatin1String("LoopStatus")) {
+            return loopStatusFromMode(m_state.mode);
+        }
+        if (name == QLatin1String("Shuffle")) {
+            return shuffleFromMode(m_state.mode);
+        }
         if (name == QLatin1String("Position")) {
             return qlonglong(currentPositionMs(m_state) * 1000);
         }
@@ -373,9 +443,10 @@ class MprisObject : public QDBusVirtualObject {
                               property(interface, QString::fromLatin1(name)));
             }
         } else if (interface == QLatin1String(MprisPlayerInterface)) {
-            for (const auto *name : {"PlaybackStatus", "Rate", "Metadata", "Volume", "Position",
-                                     "MinimumRate", "MaximumRate", "CanGoNext", "CanGoPrevious",
-                                     "CanPlay", "CanPause", "CanSeek", "CanControl"}) {
+            for (const auto *name : {"PlaybackStatus", "Rate", "Metadata", "LoopStatus", "Shuffle",
+                                     "Volume", "Position", "MinimumRate", "MaximumRate",
+                                     "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause",
+                                     "CanSeek", "CanControl"}) {
                 values.insert(QString::fromLatin1(name),
                               property(interface, QString::fromLatin1(name)));
             }

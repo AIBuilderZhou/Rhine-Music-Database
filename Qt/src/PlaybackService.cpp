@@ -216,6 +216,18 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             m_player.volume(action.mid(7).toDouble());
         } else if (action.startsWith("seek:")) {
             m_host.mediaControl("seek", action.mid(5).toDouble());
+        } else if (action.startsWith("mode:")) {
+            // 系统媒体控件写循环/随机；shuffle:off 恢复进入随机前的模式。
+            const auto mode = action.mid(5);
+            if (mode == QLatin1String("shuffle:off")) {
+                m_player.setMode(m_lastNonShuffleMode);
+            } else {
+                if (mode == QLatin1String("shuffle") &&
+                    m_player.mode != QLatin1String("shuffle")) {
+                    m_lastNonShuffleMode = m_player.mode;
+                }
+                m_player.setMode(mode);
+            }
         }
         publish();
     });
@@ -269,7 +281,11 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
     connect(&m_poll, &QTimer::timeout, this, [this] {
         m_player.tick(m_clock.elapsed() / 1000.0, true);
 #ifdef Q_OS_LINUX
-        // MPRIS 的曲目、进度与播放状态由服务持有；Host 内部按 1 秒节流后上报。
+        // MPRIS 的曲目、进度、播放状态与循环模式由服务持有；Host 内部按 1 秒节流后上报。
+        if (m_player.mode != QLatin1String("shuffle")) {
+            m_lastNonShuffleMode = m_player.mode;
+        }
+        m_host.setMediaMode(m_player.mode);
         m_host.mediaState();
 #endif
         publish();

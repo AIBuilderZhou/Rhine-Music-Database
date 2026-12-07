@@ -2107,6 +2107,10 @@ bool Host::isMusicPlaybackRequested() const {
     return audio && audio->isPlaybackRequested();
 }
 
+void Host::setMediaMode(const QString &value) {
+    mediaMode = value;
+}
+
 QVariantMap Host::mediaState() const {
     if (remote) {
         return remote->snapshot()["state"].toObject().toVariantMap();
@@ -2115,7 +2119,12 @@ QVariantMap Host::mediaState() const {
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
-        platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, state, mediaCoverPath);
+        // 系统媒体控件还需要播放模式；只附加在报告副本上，界面与播放器拿到的状态不变。
+        auto report = state;
+        if (!mediaMode.isEmpty()) {
+            report.insert(QStringLiteral("mode"), mediaMode);
+        }
+        platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, report, mediaCoverPath);
     }
     return state;
 }

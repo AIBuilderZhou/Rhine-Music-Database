@@ -53,6 +53,8 @@ class PlaybackService : public QObject {
     QElapsedTimer m_clock;
     int m_selectionSerial = 0;
     QJsonObject m_selectedTrack;
+    /// 进入随机前的循环模式，供系统媒体控件关闭 Shuffle 时恢复。
+    QString m_lastNonShuffleMode = QStringLiteral("all");
     bool m_stopping = false;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);
