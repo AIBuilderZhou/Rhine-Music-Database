@@ -678,6 +678,10 @@ QVector<int> NativeScene::archiveOverviewLanes(int racksPerSide, std::optional<i
     return lanes;
 }
 
+QJsonObject NativeScene::archiveSongAt(int lane, int row) const {
+    return archiveSong(Cell{lane, row});
+}
+
 int NativeScene::archiveTrackIndex(Cell cell) const {
     if (m_archiveLaneOrder.isEmpty()) { return -1; }
     const auto column = m_archiveColumns.constFind(displayArchiveLane(cell.lane));

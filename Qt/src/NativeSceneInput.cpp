@@ -37,6 +37,59 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
     if (decorativeArchive()) {
         return std::nullopt;
     }
+    // 资料库（只做资料库，和主题无关）：用真实几何算每张卡露出的可见面 —— 前表面
+    // （z=0.206 的矩形）∪ 左侧盒脊（x=−2.501 的窄面，z 0.017..0.206）；覆盖光标的多张卡里
+    // 取离眼睛最近的那一张（= 画在最上面的）。选中/归位中的卡片单独绘制，也必须参与。
+    if (archiveLayout() && m_mode == "archive") {
+        const auto project = [&](const Matrix &cardMatrix, double lx, double ly, double lz) {
+            const auto value = (m_projection * m_view * cardMatrix).point({lx, ly, lz});
+            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
+        };
+        const auto inQuad = [](const QPointF &a, const QPointF &b, const QPointF &c, const QPointF &d, double px,
+                               double py) {
+            const QPointF points[4]{a, b, c, d};
+            double previous = 0.;
+            for (int index = 0; index < 4; ++index) {
+                const QPointF &from = points[index];
+                const QPointF &to = points[(index + 1) % 4];
+                const double side = (to.x() - from.x()) * (py - from.y()) - (to.y() - from.y()) * (px - from.x());
+                if (index == 0) {
+                    previous = side;
+                } else if (side * previous < 0) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto covers = [&](const Matrix &cardMatrix) {
+            if (inQuad(project(cardMatrix, -2.5, 4.1, 0.206), project(cardMatrix, 2.5, 4.1, 0.206),
+                       project(cardMatrix, 2.5, -0.3, 0.206), project(cardMatrix, -2.5, -0.3, 0.206), x, y)) {
+                return true;
+            }
+            return inQuad(project(cardMatrix, -2.501, 4.1, 0.206), project(cardMatrix, -2.501, 4.1, 0.017),
+                          project(cardMatrix, -2.501, -0.3, 0.017), project(cardMatrix, -2.501, -0.3, 0.206), x, y);
+        };
+        double nearestHit = 1e100;
+        std::optional<Cell> hitCell;
+        const auto consider = [&](const Matrix &cardMatrix, const Cell &cell) {
+            if (!covers(cardMatrix)) {
+                return;
+            }
+            const double distance = (cardMatrix.point({0., 1.85, 0.}) - m_eye).length();
+            if (distance < nearestHit) {
+                nearestHit = distance;
+                hitCell = cell;
+            }
+        };
+        for (qsizetype index = 0; index < m_drawnCells.size(); ++index) {
+            consider(m_drawnMatrices.at(index), m_drawnCells.at(index));
+        }
+        consider(Matrix::compose(m_actor.position, m_actor.rotation), m_actor.cell);
+        for (const auto &actor : m_returning) {
+            consider(Matrix::compose(actor.position, actor.rotation), actor.cell);
+        }
+        return hitCell;
+    }
     const auto inverse = (m_projection * m_view).inverse();
     const auto direction =
         (inverse.point({x / m_width * 2 - 1, -y / m_height * 2 + 1, 0.5}) - m_eye).normalized();
