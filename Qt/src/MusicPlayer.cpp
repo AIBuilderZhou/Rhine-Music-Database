@@ -1304,8 +1304,7 @@ void MusicPlayer::applyPlaybackSnapshot() {
     const auto snapshot = connection->snapshot();
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
-                       snapshot["collectionKey"].toString());
-    queue.setCollectionTemporary(snapshot["collectionTemporary"].toBool());
+                       snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();
@@ -1360,7 +1359,7 @@ QJsonObject MusicPlayer::sessionState() const {
                                : loading || live.value("requested", state["playing"].toVariant()).toBool();
     return {{"current", current},   {"queue", queue.toJson()}, {"index", queue.index()}, {"mode", mode},
             {"position", position}, {"requested", requested},  {"preview", previewRequested},
-            {"collectionKey", queue.collectionKey()}};
+            {"collectionKey", queue.collectionKey()}, {"collectionTemporary", queue.collectionTemporary()}};
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
@@ -1376,8 +1375,8 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     const auto collectionKey = saved["collectionKey"].toString();
     const bool collectionTemporary = saved["collectionTemporary"].toBool();
     if (track.isEmpty()) {
-        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
-        queue.setCollectionTemporary(collectionTemporary);
+        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
+                      collectionTemporary);
         emit changed();
         return;
     }
@@ -1385,7 +1384,7 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
         return;
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
-    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
-    queue.setCollectionTemporary(collectionTemporary);
+    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
+                  collectionTemporary);
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), saved);
 }

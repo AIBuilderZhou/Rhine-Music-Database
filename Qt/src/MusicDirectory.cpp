@@ -57,6 +57,10 @@ void MusicLibrary::setDirectorySort(QString field, bool descending) {
 }
 
 QString MusicLibrary::collectionPlaybackKey(const QJsonObject &item) const {
+    const auto id = item["id"].toString();
+    if (item["virtual"].toBool() && id.startsWith("archive:source:")) {
+        return id;
+    }
     auto key = archiveItemKey(item);
     if (!key.isEmpty() && item["virtual"].toBool()) {
         key += ":" + item["title"].toString();
@@ -77,9 +81,10 @@ bool MusicLibrary::directoryIsPlaybackSource() const {
 
 void MusicLibrary::playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart) {
     rememberArchivePlaybackSource(directory);
+    const auto key = collectionPlaybackKey(directory->item);
+    const bool temporary = directory->item["virtual"].toBool() && !key.startsWith("archive:source:");
     player.play(song, source.items, std::nullopt, false, std::nullopt,
-                MusicPlayer::CollectionSource{collectionPlaybackKey(directory->item), source.ids, restart,
-                                      directory->item["virtual"].toBool()});
+                MusicPlayer::CollectionSource{key, source.ids, restart, temporary});
 }
 
 /** 从当前歌单显示顺序播放指定曲目，沿用“单曲播放”对队列的替换或保留规则。 */

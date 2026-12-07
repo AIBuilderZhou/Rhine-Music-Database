@@ -6894,45 +6894,164 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     return app.hud.compactLayout() && app.hud.state()["settingsScrollRect"].isObject();
 }
 
-/// 一首歌同时属于多个歌单时，会话恢复后必须把播放来源接回原歌单。
-/// 否则资料库只剩「第一个含它的列」这条兜底，重启后第一下切歌就会在两张唱片之间飞。
-bool checkArchivePlaybackSourceAfterRestore(Host &host, const QJsonObject &content) {
-    // 每次判定都用新实例：模拟"重启后 m_archivePlaybackFolder 还没建立"的初始状态。
-    const auto restore = [&](bool temporary, const QString &expected) {
+static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJsonObject &content) {
+    const auto track = [](int id, const QString &provider) {
+        return MusicData::item("song", QString::number(id), QStringLiteral("测试曲目"), {}, provider);
+    };
+    const auto waitFor = [](const auto &ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return ready();
+    };
+    const auto temporaryAndEdits = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.setDesktopArchiveEnabled(true);
+        const auto first = track(1, original.provider);
+        const auto second = track(2, original.provider);
+        const auto removed = track(3, original.provider);
+        const QJsonArray tracks{first, second, removed};
+        if (!original.openArchiveSnapshot("发现结果", tracks, first, true, true)) {
+            return false;
+        }
+        const auto saved = QJsonDocument::fromJson(QJsonDocument(original.player.sessionState()).toJson()).object();
         MusicLibrary music(&host, content);
         music.setDesktopArchiveEnabled(true);
-        auto shared = song(120);
-        auto other = song(121);
-        shared["provider"] = music.provider;
-        other["provider"] = music.provider;
-        // 两个列都含这首歌：搜索列排在列顺序最前，是「第一个含它的列」这条旧兜底最容易误选的。
-        if (!music.openArchiveSnapshot("发现结果", QJsonArray{shared, other}, shared, false, true) ||
-            !music.openArchiveSnapshot("搜索结果", QJsonArray{shared}, shared, false)) {
-            qCritical() << "Unable to open the snapshot columns for the restore check";
+        if (!music.openArchiveSnapshot("发现结果", tracks, first, false, true)) {
             return false;
         }
-        music.player.current = shared;
-        music.player.state["playing"] = true;
-        // 与 playDirectoryTrack 存进队列的口径一致：虚拟列会带上标题。
-        music.player.queue.syncSnapshot(
-            QJsonArray{shared, other}, 0,
-            music.provider + QStringLiteral(":playlist:archive:discover:发现结果"));
-        music.player.queue.setCollectionTemporary(temporary);
+        music.player.restoreSessionState(saved);
         music.restoreArchivePlaybackSelection();
-        if (music.archivePlaybackKey() != expected) {
-            qCritical() << "Source landed on" << music.archivePlaybackKey() << "expected" << expected
-                        << "temporary" << temporary;
+        if (!saved["collectionTemporary"].toBool() || !music.player.queue.collectionTemporary() ||
+            music.archivePlaybackKey() != "playback:queue" || music.current["id"] != first["id"]) {
             return false;
         }
-        return music.current["id"] == shared["id"];
+        music.player.remove(2);
+        if (!music.directory || music.directory->orderedSongs() != QJsonArray{first, second}) {
+            return false;
+        }
+        music.player.play(second, std::nullopt, 1);
+        music.followPlayback(second, true);
+        return music.archivePlaybackKey() == "playback:queue" && music.current["id"] == second["id"] &&
+               music.directory->orderedSongs() == QJsonArray{first, second};
     };
-    // 一次性视图（搜索/发现）当来源：重启后列已不存在，必须落到「播放队列」列，
-    // 不能再去扫「哪个列里有这首歌」——那会落到别的歌单里（评审复现的那个 bug）。
-    if (!restore(true, QStringLiteral("playback:queue"))) {
+
+    const auto realPlaylist = [&](bool stillContainsSong, bool switchWhileLoading = false) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.hasMore.fill(false);
+        const auto playlist = MusicData::item("playlist", "restored-playlist", "真实歌单", {}, provider);
+        const auto first = track(1, provider);
+        const auto playing = track(601, provider);
+        QJsonArray loaded;
+        QJsonArray ids;
+        for (int id = 1; id <= 600; ++id) {
+            loaded.append(track(id, provider));
+            ids.append(QString::number(id));
+        }
+        ids.append(stillContainsSong ? playing["id"] : QJsonValue("602"));
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playlist, loaded, ids}}}}};
+            }
+            if (route.endsWith("/songs")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playing}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {playing};
+        music.lists[2] = {playlist};
+        const QString key = "netease:playlist:restored-playlist";
+        music.player.queue.syncSnapshot({first, playing}, 1, key);
+        music.player.current = playing;
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        if (switchWhileLoading) {
+            music.player.current = first;
+            music.player.queue.select(0);
+        }
+        const auto expected = stillContainsSong ? key : QStringLiteral("playback:queue");
+        const auto expectedSong = switchWhileLoading ? first["id"] : playing["id"];
+        return waitFor([&] {
+            return music.archivePlaybackKey() == expected && music.current["id"] == expectedSong;
+        }) && (!stillContainsSong || music.archiveTrackIndex() == (switchWhileLoading ? 0 : 600));
+    };
+
+    const auto favorites = [&](const QString &nativeMarker, bool expired) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.accountExpired = expired;
+        music.hasMore.fill(false);
+        const auto first = track(1, provider);
+        const auto nativeFirst = track(2, provider);
+        auto playlist = MusicData::item("playlist", "native-liked", "原生喜欢歌单", {}, provider);
+        if (!nativeMarker.isEmpty()) {
+            playlist[nativeMarker] = true;
+            music.lists[2] = {playlist};
+        }
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200},
+                                             {"value", QJsonArray{playlist, QJsonArray{nativeFirst},
+                                                                   QJsonArray{nativeFirst["id"]}}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {first};
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        if (expired) {
+            return music.current.isEmpty() && music.player.current.isEmpty();
+        }
+        const auto expected = nativeMarker.isEmpty() ? first["id"] : nativeFirst["id"];
+        return waitFor([&] { return music.current["id"] == expected; }) && music.player.current.isEmpty() &&
+               music.directory && music.directory->item["id"] ==
+                   (nativeMarker.isEmpty() ? QJsonValue("archive:source:1") : playlist.value("id"));
+    };
+
+    const auto generatedSource = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.provider = original.api.provider = "siren";
+        const auto first = track(1, original.provider);
+        original.lists[1] = {first};
+        original.setDesktopArchiveEnabled(true);
+        if (!original.archiveSelectTrack(0, true) || original.player.queue.collectionTemporary() ||
+            original.player.queue.collectionKey() != "archive:source:1") {
+            return false;
+        }
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "siren";
+        music.lists[1] = {first};
+        music.player.queue.syncSnapshot({first}, 0, "siren:playlist:archive:source:1:喜欢的歌曲", true);
+        music.player.current = first;
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        return music.archivePlaybackKey() == "archive:source:1" && music.current["id"] == first["id"];
+    };
+
+    if (!temporaryAndEdits()) {
+        qCritical() << "Temporary playback source did not survive saving, or its queue column became stale";
         return false;
     }
-    // 真实歌单身份：能精确匹配到列，就回到那一列。
-    return restore(false, QStringLiteral("archive:discover"));
+    if (!realPlaylist(true) || !realPlaylist(false) || !realPlaylist(true, true)) {
+        qCritical() << "Restoring a real playlist did not load the target page or handle a removed song";
+        return false;
+    }
+    if (!favorites("special", false) || !favorites("isFavorite", false) || !favorites({}, false) ||
+        !favorites("special", true) || !generatedSource()) {
+        qCritical() << "Favorites did not restore by native or generated identity";
+        return false;
+    }
+    return true;
 }
 
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
@@ -7082,7 +7201,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
-    ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(host, content));
+    ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(root, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
@@ -8244,6 +8363,10 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--archive-playback-source")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;
     }

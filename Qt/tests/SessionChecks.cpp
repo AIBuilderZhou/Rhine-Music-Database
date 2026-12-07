@@ -215,7 +215,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
         const QJsonArray queue{first, playing};
         savedApp.music.current = first;
         savedApp.music.player.current = playing;
-        savedApp.music.player.queue.restore(queue, 1, false);
+        savedApp.music.player.queue.restore(queue, 1, false, "archive:source:1");
         for (const bool inLibrary : {true, false}) {
             // 同一首曲目先从已载入的歌单恢复，再覆盖仅在播放队列中的情况。
             savedApp.music.lists[1] = inLibrary ? queue : QJsonArray{first};
