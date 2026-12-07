@@ -1473,6 +1473,18 @@ bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content)
         seek->top() <= toggle["y"].toDouble() + toggle["height"].toDouble()) {
         return false;
     }
+    const auto center = panel.bounds.center();
+    const QJsonArray color = hud.dark ? QJsonArray{1., 1., 1., 1.} : QJsonArray{.141, .161, .145, 1.};
+    QJsonArray transport;
+    GlassPlayerBar::appendSkipIcon(transport, center + QPointF(-67., 0.), GlassPlayerBar::SkipHeight * .8,
+                                   -1., color);
+    GlassPlayerBar::appendPlayIcon(transport, center, GlassPlayerBar::PlayHeight * .8, {}, color);
+    GlassPlayerBar::appendSkipIcon(transport, center + QPointF(67., 0.), GlassPlayerBar::SkipHeight * .8,
+                                   1., color);
+    if (std::search(panel.commands.cbegin(), panel.commands.cend(), transport.cbegin(), transport.cend()) ==
+        panel.commands.cend()) {
+        return false;
+    }
     const auto raster = [&]() {
         const auto &panel = hud.glassPlayerSurface;
         QImage pixels(panel.bounds.size().toSize(), QImage::Format_ARGB32_Premultiplied);
@@ -1552,6 +1564,53 @@ bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content)
 
     hud.draw(glass, 500, 23.);
     return hud.glassPlayerSurface.commands.isEmpty() && !hud.state()["glassPlayer"].toBool();
+}
+
+bool checkGlassPlayMotion(Glyphs &glyphs) {
+    GlassPlayerBar::PlayMotion motion;
+    const GlassPlayPose play;
+    const GlassPlayPose pause{1.};
+    const auto initial = motion.update(false, 0., false);
+    const auto start = motion.update(true, 1., false);
+    const auto small = motion.update(true, 1.105, false);
+    const auto rebound = motion.update(true, 1.315, false);
+    const auto end = motion.update(true, 1.6, false);
+    if (initial != play || start != play || small.scale >= .35 || small.opacity >= .5 ||
+        std::abs(small.pauseMix - .5) > .01 || rebound.pauseMix != 1. || rebound.scale <= 1.07 ||
+        end != pause || motion.active(1.6)) {
+        return false;
+    }
+    const auto reverse = motion.update(false, 2., false);
+    const auto beforeInterrupt = motion.update(false, 2.16, false);
+    const auto afterInterrupt = motion.update(true, 2.16, false);
+    if (reverse != pause || beforeInterrupt != afterInterrupt || !motion.active(2.16) ||
+        motion.update(false, 2.2, true) != play || motion.active(2.2)) {
+        return false;
+    }
+
+    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    if (!captureRoot.isEmpty()) {
+        QDir().mkpath(captureRoot);
+        QImage strip(8 * 100, 200, QImage::Format_ARGB32_Premultiplied);
+        strip.fill(QColor("#35293d"));
+        QPainter painter(&strip);
+        for (int direction = 0; direction < 2; ++direction) {
+            GlassPlayerBar::PlayMotion preview;
+            preview.update(direction != 0, 0., true);
+            preview.update(direction == 0, 1., false);
+            for (int frame = 0; frame < 8; ++frame) {
+                PlayerBar::State state;
+                state.glassPlayPose = preview.update(direction == 0, 1. + frame * .07, false);
+                QJsonArray commands;
+                GlassPlayerBar::appendPlayIcon(commands, {50. + frame * 100., 50. + direction * 100.}, 60.,
+                                               state, {1., 1., 1., 1.});
+                glyphs.commands(painter, commands, {});
+            }
+        }
+        painter.end();
+        strip.save(captureRoot + "/glass-play-keyframes.png");
+    }
+    return true;
 }
 
 bool checkQueueFeedbackMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -1870,11 +1929,15 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     }
     hud.closeModal();
 
-    // 2. 播放队列与封面查看页各自使用单枚悬浮液态玻璃控制坞。
+    // 2. 播放队列不留控件热区，封面查看页仍使用独立控制坞。
     hud.openModal("player");
     hud.draw(archive, 500, 12.);
-    if (hud.glassSurfaces.size() != 1 || !hud.state()["glassPlayer"].toBool() ||
-        hud.state()["seek"].isNull()) {
+    const auto queueState = hud.state();
+    const auto queueScroll = queueState["compactScrollRect"].toObject();
+    const double queueBottom = 1080. - ResponsiveHudLayout::BottomGestureInset * 500. / 393.;
+    if (!hud.glassSurfaces.isEmpty() || queueState["glassPlayer"].toBool() || !queueState["seek"].isNull() ||
+        !queueState["playerBounds"].isNull() || hasAction(hud.hits, "player:toggle") ||
+        std::abs(queueScroll["y"].toDouble() + queueScroll["height"].toDouble() - queueBottom) > .01) {
         return false;
     }
     hud.closeModal();
@@ -1898,11 +1961,13 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
         !hud.glassSurfaces.front().tabBar->playing) {
         return false;
     }
-    const auto playingControls = *hud.glassSurfaces.front().tabBar;
     hud.draw(archive, 500, 13.55);
-    if (hud.glassSurfaces.size() != 1 || hud.glassSurfaces.front().tabBar != playingControls) {
+    if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar ||
+        !hud.glassSurfaces.front().tabBar->playPose ||
+        hud.glassSurfaces.front().tabBar->playPose->scale >= 1. || !hud.animating(13.55)) {
         return false;
     }
+    const auto playingControls = *hud.glassSurfaces.front().tabBar;
     const QJsonObject songOpening{{"mode", "detail"}, {"detail", .4}, {"glassCase", true}};
     hud.draw(songOpening, 500, 13.6);
     const double archiveOpacity = hudTextOpacity(hud.commands, "RHINE LAB");
@@ -1957,13 +2022,19 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
 
     hud.lyricsMode = true;
     hud.draw(songDetail, 500, 15.);
-    if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() ||
-        !hasHudText(hud, "0:15") || !hasHudText(hud, QStringLiteral("−2:45")) ||
-        std::none_of(hud.commands.cbegin(), hud.commands.cend(), redHeart)) {
+    const auto lyricsBack = getHit(hud.hits, "player:lyrics-close");
+    if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() || !hasHudText(hud, "0:15") ||
+        !hasHudText(hud, QStringLiteral("−2:45")) ||
+        std::none_of(hud.commands.cbegin(), hud.commands.cend(), redHeart) || lyricsBack.isEmpty() ||
+        hasAction(hud.hits, "back")) {
         qCritical() << "Portrait glass lyrics appearance check failed";
         return false;
     }
-    hud.lyricsMode = false;
+    hud.action(lyricsBack["action"].toString());
+    if (hud.lyricsMode || hud.frame["mode"] != "detail") {
+        qCritical() << "Portrait glass lyrics header did not return to the player";
+        return false;
+    }
 
     // 5. macOS（无 nativeBottomBarInset）使用与横屏一致的轻量双胶囊液态玻璃与 Qt 热区。
     hud.nativeBottomBarInset.reset();
@@ -2083,6 +2154,7 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
         return passed;
     };
     bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
+    ok &= record("glass play and pause keyframes and interruption", checkGlassPlayMotion(glyphs));
     ok &= record("queue feedback material and progress clearance",
                  checkQueueFeedbackMaterials(host, glyphs, content));
     ok &= record("glass page motion and solid fallback", checkGlassPageMotion(host, glyphs, content));
@@ -4857,8 +4929,10 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
                 !hasAction(hud.hits, "player:remove:1") || hasAction(hud.hits, "player:remove:0")) {
                 return false;
             }
-            const auto seek = hud.state()["seek"].toObject();
-            if (seek["width"].toDouble() <= 0) {
+            const auto queueState = hud.state();
+            if (!queueState["seek"].isNull() || !queueState["playerBounds"].isNull() ||
+                hasAction(hud.hits, "player:prev") || hasAction(hud.hits, "player:toggle") ||
+                hasAction(hud.hits, "player:next")) {
                 return false;
             }
             const auto before = hud.commands;
@@ -4966,7 +5040,8 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
             return false;
         }
     }
-    if (opaqueLyricsBackground || !hasAction(hud.hits, "back") ||
+    const auto lyricsBack = getHit(hud.hits, "player:lyrics-close");
+    if (opaqueLyricsBackground || lyricsBack.isEmpty() || hasAction(hud.hits, "back") ||
         !hasAction(hud.hits, "mobile:song-options") || hud.state()["playerBounds"].isNull() ||
         hud.state()["playerModeProgress"].toDouble() < .99 || !validHits()) {
         return false;
@@ -5056,9 +5131,9 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     if (!hasAction(hud.hits, "player:toggle") || !validHits()) {
         return false;
     }
-    hud.action("player:lyrics");
+    hud.action(lyricsBack["action"].toString());
     if (hud.lyricsMode || hud.frame.value("mode").toString() != "detail") {
-        qCritical() << "Second lyrics button press did not exit lyrics presentation";
+        qCritical() << "Lyrics header back did not return to the current player page";
         return false;
     }
     for (const QString &kind : {QString("album"), QString("playlist"), QString("artist")}) {

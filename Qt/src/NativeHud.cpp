@@ -988,8 +988,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         playerBar(0, 984, width);
         drawMobile(time, scope, actualStageWidth);
-        m_glassPlayerActive = dark && frame["glassCase"].toBool() &&
-                              (m_responsive.showsSongPage() || modal == "player" || lyricsMode);
+        m_glassPlayerActive = dark && frame["glassCase"].toBool() && modal.isEmpty() &&
+                              (m_responsive.showsSongPage() || lyricsMode);
         if (!m_glassPlayerActive && m_glassSeekExpanded) {
             m_glassSeekExpanded = false;
             m_glassSeekMotion = {};

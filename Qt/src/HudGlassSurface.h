@@ -5,6 +5,13 @@
 #include <QString>
 #include <optional>
 
+struct GlassPlayPose {
+    double pauseMix = 0.;
+    double scale = 1.;
+    double opacity = 1.;
+    bool operator==(const GlassPlayPose &) const = default;
+};
+
 struct HudGlassTabBar {
     int selectedIndex = -1;
     QString title;
@@ -13,6 +20,7 @@ struct HudGlassTabBar {
     bool hasTrack = false;
     bool playing = false;
     bool loading = false;
+    std::optional<GlassPlayPose> playPose;
     bool presented = true;
     QString displayTitle() const {
         return title.isEmpty() ? QStringLiteral("未在播放") : title;
@@ -21,7 +29,8 @@ struct HudGlassTabBar {
         if (loading) {
             return "ellipsis";
         }
-        return playing ? "pause.fill" : "play.fill";
+        const bool showPause = playPose ? playPose->pauseMix >= .5 : playing;
+        return showPause ? "pause.fill" : "play.fill";
     }
     const char *playLabel() const {
         if (loading) {

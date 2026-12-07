@@ -2,6 +2,7 @@
 #include "ArchiveKeyboard.h"
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
+#include "GlassPlayerBar.h"
 #include "GlobalShortcuts.h"
 #include "Glyphs.h"
 #include "HudScroll.h"
@@ -275,6 +276,7 @@ class NativeHud : public QObject {
     double m_playMorphStart = -1;
     bool m_playMorphTarget = false;
     bool m_playMorphReady = false;
+    GlassPlayerBar::PlayMotion m_glassPlayMotion;
     bool m_boxedPlayButton = false;
     double m_interfaceScale = 1.;
     double m_appliedInterfaceScale = 1.;

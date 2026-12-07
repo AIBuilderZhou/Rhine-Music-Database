@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include <algorithm>
 #include <cmath>
@@ -171,14 +172,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         m_lyricScroll = 0;
     }
     const bool songPage = m_song.has_value() && modal.isEmpty() && !comments;
-    const bool immersive = modal == "player" || lyric;
-    double bottomInset = MiniPlayerNavigationHeight;
-    if (immersive) {
-        bottomInset = 172;
-    }
-    const double glassDockHeight = immersive ? ImmersiveGlassFooterHeight : glassFooterHeight();
+    const bool queuePage = modal == "player";
+    const double bottomInset = lyric ? 172. : MiniPlayerNavigationHeight;
+    const double glassDockHeight = lyric ? ImmersiveGlassFooterHeight : glassFooterHeight();
     if (songPage) {
         c.contentBottom = m_height;
+    } else if (queuePage) {
+        c.contentBottom = m_height - BottomGestureInset;
     } else if (appleGlass) {
         if (home) {
             c.contentBottom = m_height - glassDockHeight;
@@ -238,7 +238,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         auto navigationMeta = c.ink;
         navigationMeta[3] = .82;
         c.icon("down", 18, TopSafeInset + 6, 26, c.ink);
-        c.hit({10, TopSafeInset, NavigationHitHeight, NavigationHitHeight}, "back", "收起播放页面");
+        c.hit({10, TopSafeInset, NavigationHitHeight, NavigationHitHeight},
+              lyric ? "player:lyrics-close" : "back", lyric ? "返回播放页面" : "收起播放页面");
         c.centered("TRACK RECORD / 唱片档案", 196.5, TopSafeInset + 20, 10, "demibold", navigationMeta);
         c.rightText(MusicData::pad(source["archiveIndex"].toInt() + 1) + " / " +
                         QString::number(source["archiveTotal"].toInt()),
@@ -317,7 +318,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                   : lyric      ? lyricsTop
                                                : 158;
         c.beginContent(contentTop);
-        if (modal == "player") {
+        if (queuePage) {
             end = queue(c, newScope, source);
         } else if (modal == "audio-cache") {
             end = audioCachePage(c);
@@ -374,7 +375,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
         }
-    } else {
+    } else if (!queuePage) {
         QString activeTab;
         if (home) {
             activeTab = QStringLiteral("home");
@@ -387,7 +388,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "settings") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, immersive, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
+        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -449,9 +450,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double cy = dockTop + 86.;
         c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
                m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
-        c.roundedSkipIcon({125., cy}, 18.5, 1.45, 15.8, -1., {.97, .98, 1., .96});
-        c.roundedPlayButton({196.5, cy}, 29., m_player.playing, m_player.loading, {.97, .98, 1., 1.});
-        c.roundedSkipIcon({268., cy}, 18.5, 1.45, 15.8, 1., {.97, .98, 1., .96});
+        GlassPlayerBar::appendSkipIcon(c.commands, {125., cy}, 18.5, -1., {.97, .98, 1., .96});
+        GlassPlayerBar::appendPlayIcon(c.commands, {196.5, cy}, 29., m_player, {.97, .98, 1., 1.});
+        GlassPlayerBar::appendSkipIcon(c.commands, {268., cy}, 18.5, 1., {.97, .98, 1., .96});
         c.icon("queue", 325., cy - 10., 20., c.amber);
         c.endGlassSurface();
 
@@ -480,15 +481,17 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double footer = glassFooterHeight();
         c.field("playerBounds", {0., m_height - footer, 393., footer});
         c.glassSurfaces.append(HudGlassSurface{
-            .tabBar = HudGlassTabBar{
-                .selectedIndex = activeIndex,
-                .title = m_player.title,
-                .subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist,
-                .cover = m_player.cover,
-                .hasTrack = m_player.hasTrack,
-                .playing = m_player.playing,
-                .loading = m_player.loading,
-            },
+            .tabBar =
+                HudGlassTabBar{
+                    .selectedIndex = activeIndex,
+                    .title = m_player.title,
+                    .subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist,
+                    .cover = m_player.cover,
+                    .hasTrack = m_player.hasTrack,
+                    .playing = m_player.playing,
+                    .loading = m_player.loading,
+                    .playPose = m_player.glassPlayPose,
+                },
         });
         return;
     }
@@ -519,10 +522,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
             c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
-        c.roundedPlayButton({303., miniTop + 26.}, 19., m_player.playing, m_player.loading,
-                            {.97, .98, 1., 1.});
+        GlassPlayerBar::appendPlayIcon(c.commands, {303., miniTop + 26.}, 19., m_player, {.97, .98, 1., 1.});
         const double nextAlpha = m_player.title.isEmpty() ? .42 : .94;
-        c.roundedSkipIcon({345., miniTop + 26.}, 14., 1.15, 11.8, 1., {.97, .98, 1., nextAlpha});
+        GlassPlayerBar::appendSkipIcon(c.commands, {345., miniTop + 26.}, 14., 1., {.97, .98, 1., nextAlpha});
         c.endGlassSurface();
 
         c.hit({marginX, miniTop, 262., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
