@@ -63,6 +63,12 @@ int main(int argc, char **argv) {
               "recovery backoff doubles from 250ms, jitters, and caps at 4s");
         check(MusicPlayer::recoveryDelayMs(0, 5000) >= 5000,
               "a server supplied retry-after wins over our own backoff");
+        // 服务端给的等待上限 60s（再加 ±20% 抖动），离谱的值不能把延迟拉爆。
+        check(MusicPlayer::recoveryDelayMs(0, 120000) <= 72000,
+              "an absurd retry-after is clamped to 60s before jitter");
+        // 退避状态不能盖过服务端要求的更长等待。
+        check(MusicPlayer::recoveryDelayMs(5, 30000) >= 30000,
+              "backoff state does not override a longer server supplied wait");
         // 风控预算：60 秒窗口内最多 8 次重连。
         const qint64 now = 1700000000000LL;
         check(MusicPlayer::recoveryBudgetAllows({}, now), "an empty recovery window is allowed");

@@ -553,7 +553,8 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 if (shouldRecoverProviderFailure(failure.recoverable,
                                                  result.failure["authExpired"].toBool(),
                                                  m_host->offline, current, m_recoveryAttempts) &&
-                    tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused)) {
+                    tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused,
+                                       result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
                     return;
                 }
                 failure.details = result.failure;
@@ -712,7 +713,7 @@ bool MusicPlayer::recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now
     return recent < MaxRecoveryPerWindow;
 }
 
-bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
+bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryAfterMs) {
     if (!requested ||
         !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
         return false;
@@ -725,25 +726,30 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested) {
     }
     m_recoveryStamps.append(now);
     // 指数退避：250ms、500ms、1s、2s、4s…，并尊重服务端给的 retryAfterMs。
-    const int delay = recoveryDelayMs(m_recoveryAttempts);
+    const int delay = recoveryDelayMs(m_recoveryAttempts, retryAfterMs);
     const auto generation = m_generation;
     setLoading(true);
     status = QStringLiteral("正在恢复播放…");
     emit changed();
+    // 后台播放服务里没有 PlaybackConnection，不能因此跳过取消判断：换歌、停止、暂停都会
+    // 推进 m_generation，迟到的重连必须直接丢弃，否则会把 A 的断点拉到 B 上。
+#ifdef Q_OS_WIN
+    // Windows 的 prepare 由 recoverPlayback 内部计时器驱动，这里只把延迟交进去，
+    // 避免"外层再等一次 + 内层按次数再退避"叠成两次退避。
+    recoverPlayback(position, false, delay);
+#else
     QTimer::singleShot(delay, this, [this, position, generation] {
-        // 期间用户可能已经换歌/停止，那就不要再恢复上一首。
-        if (m_generation != generation || m_host->playbackConnection() == nullptr) {
-            if (m_host->playbackConnection()) {
-                return;
-            }
+        if (m_generation != generation) {
+            return;
         }
         recoverPlayback(position, false);
     });
+#endif
     return true;
 }
 
 /** 重新获取当前歌曲的地址并恢复位置。 */
-void MusicPlayer::recoverPlayback(double position, bool paused) {
+void MusicPlayer::recoverPlayback(double position, bool paused, int delayMs) {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition(true);
 #endif
@@ -768,8 +774,8 @@ void MusicPlayer::recoverPlayback(double position, bool paused) {
     emit changed();
 #ifdef Q_OS_WIN
     // 网络恢复可能晚于首次重试，逐步拉长间隔。
-    const int delayMs = std::min(30000, 1000 << (m_recoveryAttempts - 1));
-    QTimer::singleShot(delayMs, this, [this, generation, canRetry = valid(generation)] {
+    const int waitMs = delayMs >= 0 ? delayMs : std::min(30000, 1000 << (m_recoveryAttempts - 1));
+    QTimer::singleShot(waitMs, this, [this, generation, canRetry = valid(generation)] {
         if (canRetry()) {
             prepare(current, generation, true);
         }
@@ -1004,7 +1010,8 @@ void MusicPlayer::tick(double time, bool force) {
         (!failed || !actualQuality.isEmpty() || status != playbackError)) {
 #ifdef Q_OS_WIN
         if (!failed && state["recoverable"].toBool() &&
-            tryRecoverPlayback(state["position"].toDouble(), state["requested"].toBool())) {
+            tryRecoverPlayback(state["position"].toDouble(), state["requested"].toBool(),
+                               state["retryAfterMs"].toInt())) {
             return;
         }
 #else
