@@ -1828,6 +1828,7 @@ bool checkArchivePickRectLattice(const QString &root) {
     }
     scene.setMode("archive");
     scene.reduced(true);
+    scene.diagnostics(true);
     QJsonArray songs;
     for (int index = 0; index < 8; ++index) {
         songs.append(song(index + 1));
@@ -1954,6 +1955,7 @@ bool checkArchivePickBoundary(const QString &root) {
     }
     scene.setMode("archive");
     scene.reduced(true);
+    scene.diagnostics(true);
     QJsonArray songs;
     for (int index = 0; index < 8; ++index) {
         songs.append(song(index + 1));

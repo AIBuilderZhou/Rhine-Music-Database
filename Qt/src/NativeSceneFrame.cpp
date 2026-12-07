@@ -337,8 +337,10 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     };
     // 每张可见卡片的屏幕中心与半宽（#103 诊断）：拾取改成 2D 命中前，先确认
     // 这些投影出来的栅格和画出来的一致——行距是否均匀、列宽是否合理都看这里。
+    // 诊断栅格：每张可见卡要额外投影 14 个点并组装 JSON，只有开诊断时才建（验收检查会开）。
+    const bool buildPickRects = m_diagnostics;
     QJsonArray pickRects;
-    for (qsizetype index = 0; index < m_drawnCells.size(); ++index) {
+    for (qsizetype index = 0; buildPickRects && index < m_drawnCells.size(); ++index) {
         const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
         // 投影**拾取带**那一层（y≈3.25、z≈0.1），不是卡片中心 y=2.1：
         // 两层不一致时，这张栅格图证明不了拾取对应关系。
