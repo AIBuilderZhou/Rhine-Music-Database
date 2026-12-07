@@ -6246,10 +6246,25 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
             return command.at(0) == "text" && command.at(1) == name;
         });
     };
-    if (!hasText("孤星模式") || !hasText("Tab") || hasAction(hud.hits, "archive:tab-mode") ||
+    const bool iPad = PlatformFeatures::isIPad();
+    if (!hasText("孤星模式") || !hasText(iPad ? "显示列表" : "Tab") ||
+        hasAction(hud.hits, "archive:tab-mode") != iPad ||
         hasAction(hud.hits, "column-next")) {
-        qCritical() << "Archive keycap must use Tab without a clickable button or legacy controls";
+        qCritical() << "Archive mode control does not match the platform";
         return false;
+    }
+    if (iPad) {
+        hud.action("archive:tab-mode");
+        hud.draw(archive, 1920, 55.);
+        if (!hud.trackListMode || !hasText("隐藏列表") || !hasAction(hud.hits, "archive:tab-mode")) {
+            qCritical() << "Archive mode control did not show the track list";
+            return false;
+        }
+        hud.action("archive:tab-mode");
+        if (hud.trackListMode) {
+            qCritical() << "Archive mode control did not restore the rack view";
+            return false;
+        }
     }
     const int started = playRequests;
     const auto nextTrackKey = RHINE_MOBILE ? "ArrowDown" : "ArrowRight";
