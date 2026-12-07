@@ -7,6 +7,7 @@
 #include <QPainter>
 #include <QWindow>
 #include <QtMath>
+#include <vector>
 #import <QuartzCore/QuartzCore.h>
 #if defined(Q_OS_MACOS)
 #import <AppKit/AppKit.h>
@@ -93,6 +94,7 @@ void createPanel(Panel &panel, NativeView *target) {
 }
 
 void layoutPanel(Panel &panel, const QRectF &bounds, double radius, bool dark, NativeView *target) {
+    const bool capsule = radius * 2. >= bounds.height() - .5;
 #ifdef Q_OS_MACOS
     if (@available(macOS 26.0, *)) {
         const auto y = target.isFlipped ? bounds.top() : NSHeight(target.bounds) - bounds.bottom();
@@ -110,10 +112,12 @@ void layoutPanel(Panel &panel, const QRectF &bounds, double radius, bool dark, N
         glass.frame = CGRectMake(bounds.x(), bounds.y(), bounds.width(), bounds.height());
         glass.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
         glass.cornerConfiguration =
-            [UICornerConfiguration configurationWithRadius:[UICornerRadius fixedRadius:radius]];
+            capsule ? [UICornerConfiguration capsuleConfiguration]
+                    : [UICornerConfiguration configurationWithRadius:[UICornerRadius fixedRadius:radius]];
     }
     Q_UNUSED(target);
 #endif
+    panel.foreground.cornerCurve = capsule ? kCACornerCurveCircular : kCACornerCurveContinuous;
     panel.foreground.cornerRadius = radius;
 }
 
@@ -293,6 +297,7 @@ struct AppleHudGlass::State {
     Panel page;
     Panel player;
     Panel feedback;
+    std::vector<Panel> extras;
     double dpr = 1;
 #endif
 };
@@ -331,8 +336,7 @@ bool AppleHudGlass::prepare(QWindow *window) {
     }
     m_state->dpr = window->devicePixelRatio();
     const auto bounds = target.bounds;
-    return target.window != nil && CGRectGetHeight(bounds) > 0 &&
-           CGRectGetWidth(bounds) > CGRectGetHeight(bounds);
+    return target.window != nil && CGRectGetHeight(bounds) > 0 && CGRectGetWidth(bounds) > 0;
 #else
     Q_UNUSED(window);
     return false;
@@ -344,16 +348,20 @@ void AppleHudGlass::clear() {
     [m_state->page.container removeFromSuperview];
     [m_state->player.container removeFromSuperview];
     [m_state->feedback.container removeFromSuperview];
+    for (auto &panel : m_state->extras) {
+        [panel.container removeFromSuperview];
+    }
     m_state->page = {};
     m_state->player = {};
     m_state->feedback = {};
+    m_state->extras.clear();
     m_state->target = nil;
 #endif
 }
 
 void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &player,
-                           const HudGlassSurface &feedback, const QJsonObject &state, Glyphs &glyphs,
-                           Host &host) {
+                           const HudGlassSurface &feedback, const QVector<HudGlassSurface> &surfaces,
+                           const QJsonObject &state, Glyphs &glyphs, Host &host) {
 #if RHINE_NATIVE_GLASS
     NativeView *target = m_state->target;
     const double scale = CGRectGetHeight(target.bounds) / 1080.;
@@ -364,11 +372,21 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
                 page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
     updatePanel(m_state->player, player, dark, target, scale, m_state->dpr, glyphs, host);
     updatePanel(m_state->feedback, feedback, dark, target, scale, m_state->dpr, glyphs, host);
+    const auto count = size_t(surfaces.size());
+    for (size_t index = count; index < m_state->extras.size(); ++index) {
+        [m_state->extras[index].container removeFromSuperview];
+    }
+    m_state->extras.resize(count);
+    for (size_t index = 0; index < count; ++index) {
+        updatePanel(m_state->extras[index], surfaces.at(qsizetype(index)), dark, target, scale, m_state->dpr,
+                    glyphs, host);
+    }
     [CATransaction commit];
 #else
     Q_UNUSED(page);
     Q_UNUSED(player);
     Q_UNUSED(feedback);
+    Q_UNUSED(surfaces);
     Q_UNUSED(state);
     Q_UNUSED(glyphs);
     Q_UNUSED(host);

@@ -864,6 +864,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     frame = next;
     glassPlayerSurface = {};
     glassQueueFeedbackSurface = {};
+    glassSurfaces = {};
     m_glassBackend = !compactLayout && actualStageWidth > 1080. && frame["glassCase"].toBool()
                          ? glassBackend
                          : GlassBackend::None;
@@ -943,7 +944,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                  : QStringLiteral("info")) +
             ":" + discoverScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query +
             ":" + searchViewScope;
-        const bool home = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
+        const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
+                          !lyricsMode && !commentsMode;
+        if (home && dark && frame["glassCase"].toBool() && glassBackend == GlassBackend::Apple) {
+            m_glassBackend = GlassBackend::Apple;
+        }
         m_responsive.prepare(scope, home);
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
@@ -1100,12 +1105,17 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
          foreground);
     restore();
     if (appleGlass) {
-        glassQueueFeedbackSurface = {panel, glassRadius, std::move(commands)};
+        glassQueueFeedbackSurface = {
+            QRectF(left * unit, top * unit, width * unit, height * unit),
+            glassRadius * unit,
+            std::move(commands),
+        };
         commands.swap(underlay);
     }
     if (m_glassBackend != GlassBackend::None) {
         save();
-        translate(left + tip, panel.bottom() + 3.);
+        translate((left + tip) * unit, (panel.bottom() + 3.) * unit);
+        scale(unit, unit);
         op({"path", "M -4 0 L 0 4 L 4 0", 1.4, accent});
         restore();
     }
@@ -1117,6 +1127,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         commentsMode = false;
     }
     auto mobile = sourceState();
+    mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
     mobile["viewerFrosted"] = frame["viewerState"].toObject()["surface"] == "frosted";
     mobile["lyricsMode"] = lyricsMode;
     mobile["commentsMode"] = commentsMode;
@@ -1289,7 +1300,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstall"] = pluginInstall;
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
-    m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs);
+    m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }
@@ -1322,6 +1333,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     m_mobileTransition.apply(commands, hits, pageKey, time, 1080, reduced, scenePage,
                              frame["detail"].toDouble(), pageBackground);
+    if (!glassSurfaces.isEmpty() && m_mobileTransition.currentOpacity() < 1.) {
+        for (auto &surface : glassSurfaces) {
+            surface.opacity *= m_mobileTransition.currentOpacity();
+        }
+    }
 
     // 列表滚动把固定槽位上的歌曲交给原有选择流程；下一帧再绘制新的选中状态。
     if (const int selection = m_responsive.takeArchiveSelection(); selection >= 0) {

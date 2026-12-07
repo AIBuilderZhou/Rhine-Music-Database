@@ -54,7 +54,11 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home) {
 }
 
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
-                                  const QString &scope, Glyphs &glyphs) {
+                                  const QString &scope, Glyphs &glyphs,
+                                  QVector<HudGlassSurface> *glassSurfaces) {
+    if (glassSurfaces) {
+        glassSurfaces->clear();
+    }
     if (!m_compact) {
         return;
     }
@@ -66,11 +70,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const double playerModeProgress = std::clamp(source["playerModeProgress"].toDouble(0.), 0., 1.);
     const bool lyricVisual = lyric || playerModeProgress > .001;
     const bool comments = source["commentsMode"].toBool() && modal.isEmpty();
-    const bool home = modal.isEmpty() && source["mode"] == "archive" && !lyric && !comments;
+    const bool home = modal.isEmpty() && source["mode"] == "archive" && !source["viewer"].toBool() &&
+                      !lyric && !comments;
     prepare(scope, home);
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
-    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool());
+    const bool appleGlass = home && source["appleGlass"].toBool();
+    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool(),
+                          appleGlass);
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
@@ -126,7 +133,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     if (immersive) {
         bottomInset = 172;
     }
-    c.contentBottom = songPage ? m_height : m_height - BottomGestureInset - bottomInset;
+    if (songPage) {
+        c.contentBottom = m_height;
+    } else if (appleGlass) {
+        c.contentBottom = m_height - GlassFooterHeight;
+    } else {
+        c.contentBottom = m_height - BottomGestureInset - bottomInset;
+    }
     const bool terminalPage = modal == "discover" || modal == "search";
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
@@ -325,8 +338,75 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     m_fields = c.fields;
     commands = c.commands;
     hits = c.hits;
+    if (glassSurfaces) {
+        *glassSurfaces = std::move(c.glassSurfaces);
+    }
 }
 void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active) {
+    if (!immersive && c.appleGlass()) {
+        // 液态玻璃仅用于悬浮在内容层上方的迷你播放胶囊与底部导航胶囊，与上方 20..373 版心对齐且不叠加人工描边。
+        constexpr double marginX = 20.;
+        constexpr double barWidth = 393. - 2. * marginX;
+        const double tabTop = m_height - GlassTabBottomInset - GlassTabHeight;
+        const double miniTop = tabTop - GlassMiniGap - GlassMiniHeight;
+        const QRectF miniRect(marginX, miniTop, barWidth, GlassMiniHeight);
+        const QRectF tabRect(marginX, tabTop, barWidth, GlassTabHeight);
+
+        c.beginGlassSurface(miniRect, GlassMiniHeight / 2.);
+        const QRectF coverRect(marginX + 11., miniTop + 9., 34., 34.);
+        if (!m_player.cover.isEmpty()) {
+            c.roundedImage(m_player.cover, coverRect, 7.5);
+        } else {
+            c.roundedFill(coverRect, 7.5, {1., 1., 1., .10});
+            c.icon("queue-note", coverRect.x() + 8., coverRect.y() + 8., 18., {1., 1., 1., .55});
+        }
+        const QString subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist;
+        if (m_player.title.isEmpty()) {
+            c.text("未在播放", 75., miniTop + 18., 13.5, 198., "demibold", {.94, .96, .99, .86});
+        } else if (subtitle.isEmpty()) {
+            c.text(m_player.title, 75., miniTop + 18., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+        } else {
+            c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+            c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
+        }
+        auto button = m_player;
+        button.boxedPlayButton = false;
+        PlayerBar::appendPlayButton(c.commands, button, {303., miniTop + 26.}, 38., {.97, .98, 1., 1.},
+                                    c.paper);
+        const double nextAlpha = m_player.title.isEmpty() ? .42 : .94;
+        c.icon("fast-forward-filled", 334., miniTop + 16., 20., {.97, .98, 1., nextAlpha});
+        c.endGlassSurface();
+
+        c.hit({marginX, miniTop, 262., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
+        c.hit({281., miniTop + 4., 44., 44.}, "player:toggle", m_player.playing ? "暂停" : "播放");
+        c.hit({325., miniTop + 4., 44., 44.}, "player:next", "下一首");
+
+        c.beginGlassSurface(tabRect, GlassTabHeight / 2.);
+        constexpr double innerLeft = marginX + 4.;
+        constexpr double slotWidth = (barWidth - 8.) / 4.;
+        const QStringList routesNav{"home", "discover", "search", "settings"};
+        const QStringList titles{"资料库", "发现", "搜索", "设置"};
+        const QStringList iconsNav{"database", "compass", "search", "settings"};
+        const int activeIndex = routesNav.indexOf(active);
+        if (activeIndex >= 0) {
+            const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
+            const QRectF pillRect(pillX, tabTop + 4., slotWidth, GlassTabHeight - 8.);
+            // 仅用无描边的柔和垫层标示当前 Tab，避免在玻璃胶囊内部再嵌套一层玻璃边框。
+            c.roundedFill(pillRect, pillRect.height() / 2., {1., 1., 1., .10});
+        }
+        for (int index = 0; index < 4; ++index) {
+            const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
+            const bool selected = active == routesNav[index];
+            const QJsonArray fg = selected ? QJsonArray{.96, .76, .36, 1.} : QJsonArray{.91, .94, .99, .78};
+            c.icon(iconsNav[index], slot.center().x() - 10., tabTop + 10., 20., fg);
+            c.centered(titles[index], slot.center().x(), tabTop + 43., 10.5, selected ? "demibold" : "regular",
+                       fg);
+            c.hit(slot, routesNav[index], titles[index]);
+        }
+        c.endGlassSurface();
+        c.field("playerBounds", {0., miniTop, 393., m_height - miniTop});
+        return;
+    }
     const double top = c.contentBottom;
     c.fill({0, top, 393, m_height - top}, c.paper);
     c.fill({0, top, 393, .6}, c.line);

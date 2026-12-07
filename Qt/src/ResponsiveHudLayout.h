@@ -97,7 +97,7 @@ class ResponsiveHudLayout {
     }
     void prepare(const QString &scope, bool home);
     void arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source, const QString &scope,
-                 Glyphs &glyphs);
+                 Glyphs &glyphs, QVector<HudGlassSurface> *glassSurfaces = nullptr);
     QJsonObject state(QJsonObject source) const;
     bool scroll(double distance, const QString &discoverRail = {});
     bool stopFlick();
@@ -120,6 +120,12 @@ class ResponsiveHudLayout {
 
   private:
     static constexpr double MiniPlayerNavigationHeight = 110.;
+    static constexpr double GlassTabBottomInset = 16.;
+    static constexpr double GlassTabHeight = 60.;
+    static constexpr double GlassMiniGap = 8.;
+    static constexpr double GlassMiniHeight = 52.;
+    static constexpr double GlassFooterHeight =
+        GlassTabBottomInset + GlassTabHeight + GlassMiniGap + GlassMiniHeight;
     double settingsContentTop() const;
     double m_settingsTouchSize = 44.;
     bool m_compact = false;
@@ -215,7 +221,7 @@ class ResponsiveHudLayout {
     void player(ResponsiveHudCanvas &c, bool immersive, const QString &active);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
-    double archiveListTop() const;
+    double archiveListTop(bool appleGlass = false) const;
     double song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source);
     double collection(ResponsiveHudCanvas &c);
     double discover(ResponsiveHudCanvas &c);

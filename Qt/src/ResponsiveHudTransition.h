@@ -23,9 +23,13 @@ class ResponsiveHudTransition {
     bool needsBackground(const QString &key) const {
         return isFullPage(key) || isFullPage(m_key);
     }
+    double currentOpacity() const {
+        return m_currentOpacity;
+    }
     void apply(QJsonArray &commands, QJsonArray &hits, QString key, double time, double height, bool reduced,
                ScenePage scenePage = ScenePage::Other, double sceneProgress = 0,
                const QJsonArray &background = {}) {
+        m_currentOpacity = 1.;
         if (reduced) {
             if (key != m_key || m_returning) {
                 m_drag = 0;
@@ -102,6 +106,9 @@ class ResponsiveHudTransition {
             return;
         }
         const double eased = 1 - std::pow(1 - progress, 3);
+        if (progress < 1) {
+            m_currentOpacity = eased;
+        }
         QJsonArray result;
         // 整页切换和拖动时先铺固定纸色底，避免页面位移后露出下层 3D 场景。
         if (!background.isEmpty()) {
@@ -151,4 +158,5 @@ class ResponsiveHudTransition {
     bool m_followScene = false;
     bool m_enteringScene = false;
     bool m_sceneRunning = false;
+    double m_currentOpacity = 1.;
 };

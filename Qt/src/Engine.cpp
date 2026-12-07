@@ -832,6 +832,9 @@ void Engine::trimMemory() {
 #ifdef Q_OS_DARWIN
     retainHudImages(app->hud.glassPageSurface.commands);
     retainHudImages(app->hud.glassPlayerSurface.commands);
+    for (const auto &surface : app->hud.glassSurfaces) {
+        retainHudImages(surface.commands);
+    }
 #endif
     host.trimMemory(retainedImages);
     scene.trimMemory();
@@ -1121,10 +1124,11 @@ void Engine::resize(double width, double height) {
     m_width = width;
     m_height = height;
 #ifdef Q_OS_DARWIN
-    // 先移除原生视图，避免竖屏首帧仍被上一布局的玻璃覆盖。
-    if (width <= height && app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
+    // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
+    const bool nextCompact = (width / (height / 1080.)) < 1080.;
+    if (nextCompact != app->hud.compactLayout() && app->hud.glassBackend == NativeHud::GlassBackend::Apple &&
+        m_appleHudGlass) {
         m_appleHudGlass->clear();
-        app->hud.glassBackend = NativeHud::GlassBackend::None;
     }
 #endif
     m_sceneViewportDirty = true;
@@ -2347,10 +2351,10 @@ void Engine::step(double time) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (m_width > m_height && scene.glassCase() && m_renderWindow) {
+    if (scene.glassCase() && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (api != QSGRendererInterface::Metal && api != QSGRendererInterface::Unknown &&
-            api != QSGRendererInterface::Null) {
+        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+            api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }
 #ifdef Q_OS_DARWIN
@@ -2383,8 +2387,8 @@ void Engine::step(double time) {
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
-                                app->hud.glassQueueFeedbackSurface, object["state"].toObject(), m_glyphs,
-                                host);
+                                app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
+                                object["state"].toObject(), m_glyphs, host);
     }
 #endif
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();

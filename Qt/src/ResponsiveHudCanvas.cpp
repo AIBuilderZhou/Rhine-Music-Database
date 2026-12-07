@@ -3,8 +3,44 @@
 #include <cmath>
 #include <utility>
 
-ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass)
-    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass) {
+namespace {
+QString roundedRectPath(const QRectF &rect, double radius) {
+    const double r = std::clamp(radius, 0., std::min(rect.width(), rect.height()) / 2.);
+    if (r <= 0.01) {
+        return QStringLiteral("M %1 %2 H %3 V %4 H %1 Z")
+            .arg(rect.left())
+            .arg(rect.top())
+            .arg(rect.right())
+            .arg(rect.bottom());
+    }
+    // 四段三次贝塞尔拟合圆角与胶囊两端半圆。
+    constexpr double kappa = 0.5522847498;
+    const double c = r * kappa;
+    const double l = rect.left();
+    const double t = rect.top();
+    const double rg = rect.right();
+    const double b = rect.bottom();
+    return QStringLiteral("M %1 %2 H %3 C %4 %2 %5 %6 %5 %7 V %8 C %5 %9 %4 %10 %3 %10 "
+                          "H %1 C %11 %10 %12 %9 %12 %8 V %7 C %12 %6 %11 %2 %1 %2 Z")
+        .arg(l + r)
+        .arg(t)
+        .arg(rg - r)
+        .arg(rg - r + c)
+        .arg(rg)
+        .arg(t + r - c)
+        .arg(t + r)
+        .arg(b - r)
+        .arg(b - r + c)
+        .arg(b)
+        .arg(l + r - c)
+        .arg(l);
+}
+} // namespace
+
+ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
+                                         bool appleGlass)
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass),
+      m_appleGlass(dark && glass && appleGlass) {
     paper = paperColor(dark, glass);
     amber = {.780, .608, .224, 1};
     if (m_glass) {
@@ -56,6 +92,42 @@ void ResponsiveHudCanvas::fill(QRectF r, QJsonArray c) {
         return;
     }
     commands.append(QJsonArray{"fill", c, r.x(), r.y(), r.width(), r.height()});
+}
+void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
+    if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
+        return;
+    }
+    commands.append(QJsonArray{"fill-path", roundedRectPath(r, radius), c});
+}
+void ResponsiveHudCanvas::roundedBorder(QRectF r, double radius, QJsonArray c, double width) {
+    if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
+        return;
+    }
+    commands.append(QJsonArray{"path", roundedRectPath(r, radius), width, c});
+}
+void ResponsiveHudCanvas::beginGlassSurface(QRectF rect, double radius) {
+    if (m_inGlassSurface || rect.isEmpty()) {
+        return;
+    }
+    m_inGlassSurface = true;
+    m_glassRect = rect;
+    m_glassRadius = radius;
+    m_outerCommands.swap(commands);
+    commands = {};
+    commands.append(QJsonArray{"save"});
+    commands.append(QJsonArray{"scale", unit, unit});
+}
+void ResponsiveHudCanvas::endGlassSurface() {
+    if (!m_inGlassSurface) {
+        return;
+    }
+    commands.append(QJsonArray{"restore"});
+    QJsonArray surfaceCommands;
+    surfaceCommands.swap(commands);
+    commands.swap(m_outerCommands);
+    m_inGlassSurface = false;
+    glassSurfaces.append(HudGlassSurface{QRectF(m_glassRect.topLeft() * unit, m_glassRect.size() * unit),
+                                         m_glassRadius * unit, std::move(surfaceCommands)});
 }
 void ResponsiveHudCanvas::ellipseOutline(QRectF r, QJsonArray c, double width) {
     commands.append(QJsonArray{"ellipse-stroke", c, r.x(), r.y(), r.width(), r.height(), width});
@@ -199,12 +271,19 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         {"close", "M 6 6 L 18 18 M 6 18 L 18 6"},
         {"user", "M 16 6 C 16 12 8 12 8 6 C 8 0 16 0 16 6 Z M 4 22 C 4 12 20 12 20 22"},
         {"more", "M 5 12 L 6 12 M 11 12 L 12 12 M 17 12 L 18 12"},
-        {"sort", "M 4 6 L 20 6 M 7 12 L 17 12 M 10 18 L 14 18"}};
+        {"sort", "M 4 6 L 20 6 M 7 12 L 17 12 M 10 18 L 14 18"},
+        {"fast-forward-filled",
+         "M 2.5 5.6 L 12.2 12 L 2.5 18.4 Z M 12.2 5.6 L 21.9 12 L 12.2 18.4 Z"}};
     commands.append(QJsonArray{"save"});
     commands.append(QJsonArray{"translate", x, y});
     commands.append(QJsonArray{"scale", size / 24, size / 24});
-    if (name == "heart-filled" || name == "song-heart-filled") {
-        const QString pathName = name == "song-heart-filled" ? "song-heart" : "heart";
+    if (name == "heart-filled" || name == "song-heart-filled" || name == "fast-forward-filled") {
+        QString pathName = name;
+        if (name == "song-heart-filled") {
+            pathName = "song-heart";
+        } else if (name == "heart-filled") {
+            pathName = "heart";
+        }
         commands.append(QJsonArray{"fill-path", paths[pathName], color.isEmpty() ? ink : color});
     } else {
         commands.append(

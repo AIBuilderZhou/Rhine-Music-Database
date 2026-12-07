@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QVector>
 #include <memory>
 
 class Glyphs;
@@ -17,7 +18,8 @@ class AppleHudGlass {
     bool prepare(QWindow *window);
     void clear();
     void update(const HudGlassSurface &page, const HudGlassSurface &player, const HudGlassSurface &feedback,
-                const QJsonObject &state, Glyphs &glyphs, Host &host);
+                const QVector<HudGlassSurface> &surfaces, const QJsonObject &state, Glyphs &glyphs,
+                Host &host);
 
   private:
     struct State;

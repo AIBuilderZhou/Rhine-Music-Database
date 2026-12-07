@@ -70,6 +70,7 @@ class NativeHud : public QObject {
     HudGlassSurface glassPlayerSurface;
     HudGlassSurface glassPageSurface;
     HudGlassSurface glassQueueFeedbackSurface;
+    QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
     bool compactLayout() const {
         return m_responsive.compact();
