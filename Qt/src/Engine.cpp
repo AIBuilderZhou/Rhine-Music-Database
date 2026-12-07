@@ -1944,6 +1944,18 @@ void Engine::advanceArchiveInput(qint64 now) {
     }
 }
 
+void Engine::scrollArchiveTo(double y, const QRectF &rail) {
+    const int count = int(app->music.libraryItems().size());
+    if (count <= 0 || rail.height() <= 0) {
+        return;
+    }
+    const double fraction = std::clamp((y - rail.top()) / rail.height(), 0.0, 1.0);
+    const int index = std::clamp(int(std::lround(fraction * (count - 1))), 0, count - 1);
+    if (index != app->music.libraryIndex()) {
+        app->music.archiveSelectTrack(index, false);
+    }
+}
+
 bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (app->music.desktopArchiveEnabled()) {
         if (type == "pointermove") {
@@ -1964,6 +1976,30 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (!scene.hasArchiveTracks() || app->hud.trackListMode) {
         cancelArchiveInput();
         return true;
+    }
+    // 歌单滚动条：按住拖动只改选中，不播放；播放仍由点击行或播放按钮触发（#120）。
+    const auto rail = app->hud.archiveScrollRail();
+    const auto inRail = [&](QPointF at) {
+        return !rail.isEmpty() && at.x() >= rail.left() - 8 && at.x() <= rail.right() + 8 &&
+               at.y() >= rail.top() - 8 && at.y() <= rail.bottom() + 8;
+    };
+    if (type == "pointerdown" && inRail(point)) {
+        releaseArchiveGesture();
+        m_archivePointerSequence = true;
+        m_archiveScrollDrag = true;
+        scrollArchiveTo(point.y(), rail);
+        return true;
+    }
+    if (m_archiveScrollDrag) {
+        if (type == "pointermove") {
+            scrollArchiveTo(point.y(), rail);
+            return true;
+        }
+        if (type == "pointerup" || type == "pointerleave") {
+            m_archiveScrollDrag = false;
+            m_archivePointerSequence = false;
+            return true;
+        }
     }
     if (type == "pointerdown") {
         releaseArchiveGesture();

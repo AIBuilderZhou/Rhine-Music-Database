@@ -256,4 +256,30 @@ void NativeHud::commentsPanel(double x, double width) {
     // y 是叠加了本次滚动偏移的绘制坐标；内容总高度必须去掉偏移，
     // 否则越往下滚可滚范围越小，滚轮会被反复夹回造成抽搐。
     commentsContentBottom = y + commentsScroll;
+    // 评论可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
+    const double listBottom = ListBottom;
+    const double listHeight = listBottom - ListTop;
+    if (commentsContentBottom > listHeight) {
+        const double thumb = std::clamp(listHeight * listHeight / commentsContentBottom, 28., 40.);
+        const double travel = std::clamp(commentsScroll / (commentsContentBottom - listHeight), 0., 1.);
+        auto railTrack = foreground;
+        railTrack[3] = 0.14;
+        auto railThumb = foreground;
+        railThumb[3] = 0.45;
+        fill(x + width + 8, ListTop, 2, listHeight, railTrack);
+        fill(x + width + 8, ListTop + travel * (listHeight - thumb), 2, thumb, railThumb);
+        m_commentsScrollRail = QRectF(x + width + 8, ListTop, 2, listHeight);
+    } else {
+        m_commentsScrollRail = QRectF();
+    }
+}
+
+void NativeHud::scrollCommentsRailTo(double y) {
+    const double height = ListBottom - ListTop;
+    const double maximum = std::max(0., commentsContentBottom - height);
+    if (m_commentsScrollRail.isEmpty() || maximum <= 0) {
+        return;
+    }
+    const double fraction = std::clamp((y - m_commentsScrollRail.top()) / m_commentsScrollRail.height(), 0., 1.);
+    commentsScroll = fraction * maximum;
 }

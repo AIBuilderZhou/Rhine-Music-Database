@@ -420,6 +420,18 @@ void NativeApplication::mediaAction(QString action) {
     }
 }
 
+void NativeApplication::applyRailDrag(double y) {
+    if (m_railDrag == 1) {
+        hud.scrollQueueRailTo(y);
+    } else if (m_railDrag == 2) {
+        hud.scrollCommentsRailTo(y);
+    } else if (m_railDrag == 3) {
+        hud.scrollAlbumRailTo(y);
+    } else if (m_railDrag == 4) {
+        hud.scrollBodyRailTo(y);
+    }
+}
+
 void NativeApplication::pointer(QString type, double x, double y) {
     // 一次按压从 HUD 开始就始终归 HUD，避免列表拖动穿透成场景的横向换列。
     if (type == "pointerdown") {
@@ -471,6 +483,31 @@ void NativeApplication::pointer(QString type, double x, double y) {
         return;
     }
     if (positional && !hud.modal.isEmpty()) {
+        const auto grabRail = [&](const QRectF &rail) {
+            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
+        };
+        // 队列与评论的滚动条可点可拖：按下即跳到该位置，move 持续跟随（#120）。
+        if (type == "pointerdown") {
+            if (grabRail(hud.queueScrollRail())) {
+                m_railDrag = 1;
+            } else if (grabRail(hud.commentsScrollRail())) {
+                m_railDrag = 2;
+            }
+            if (m_railDrag != 0) {
+                applyRailDrag(y);
+                m_dragging = false;
+                m_moved = false;
+                return;
+            }
+        }
+        if (m_railDrag != 0) {
+            if (type == "pointermove") {
+                applyRailDrag(y);
+            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+            }
+            return;
+        }
         // 弹窗外只接受完整点击，拖动、取消和面板内部留白都不触发返回。
         if (type == "pointerdown") {
             m_dragging = true;
@@ -489,6 +526,34 @@ void NativeApplication::pointer(QString type, double x, double y) {
             m_dragging = false;
         }
         return;
+    }
+    // 详情页与评论页不是弹窗：滚动条同样可点可拖（#120）。
+    {
+        const auto grabRail = [&](const QRectF &rail) {
+            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
+        };
+        if (type == "pointerdown") {
+            if (grabRail(hud.commentsScrollRail())) {
+                m_railDrag = 2;
+            } else if (grabRail(hud.albumScrollRail())) {
+                m_railDrag = 3;
+            } else if (grabRail(hud.bodyScrollRail())) {
+                m_railDrag = 4;
+            }
+            if (m_railDrag != 0) {
+                applyRailDrag(y);
+                m_scene->pointer("pointercancel", 0, 0);
+                return;
+            }
+        }
+        if (m_railDrag >= 2) {
+            if (type == "pointermove") {
+                applyRailDrag(y);
+            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+            }
+            return;
+        }
     }
     if (type == "pointerdown") {
         m_dragging = true;

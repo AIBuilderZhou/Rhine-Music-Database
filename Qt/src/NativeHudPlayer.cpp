@@ -151,9 +151,22 @@ void NativeHud::playerPanel(double x, double y, double width) {
         // 队列卡片已把歌曲 URL 解析为 Host 缓存键，这里直接提交给 Canvas 取样。
         image(key, left, top, w, h);
     };
+    m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
+                            ? PlaybackQueueCard::scrollRail(model)
+                            : QRectF();
     if (m_responsive.compact()) {
         m_responsive.setQueue(model);
         return;
     }
     PlaybackQueueCard::paint(model, canvas);
+}
+
+void NativeHud::scrollQueueRailTo(double y) {
+    const int count = int(m_music->player.queue.size());
+    const int reach = PlaybackQueueCard::maximumOffset(count);
+    if (m_queueScrollRail.isEmpty() || count <= PlaybackQueueCard::VisibleRows || reach <= 0) {
+        return;
+    }
+    const double fraction = std::clamp((y - m_queueScrollRail.top()) / m_queueScrollRail.height(), 0., 1.);
+    queueOffset = std::clamp(int(std::lround(fraction * reach)), 0, reach);
 }

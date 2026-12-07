@@ -109,6 +109,27 @@ class NativeHud : public QObject {
     bool marqueeActive() const {
         return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
     }
+    /// 歌单滚动条轨道矩形（屏幕坐标）；为空表示当前没有可滚内容，拖动由 Engine 处理。
+    QRectF archiveScrollRail() const {
+        return m_archiveScrollRail;
+    }
+    /// 播放队列 / 评论列表的滚动条轨道，命中与拖动在 NativeApplication::pointer 里处理。
+    QRectF queueScrollRail() const {
+        return m_queueScrollRail;
+    }
+    QRectF commentsScrollRail() const {
+        return m_commentsScrollRail;
+    }
+    QRectF albumScrollRail() const {
+        return m_albumScrollRail;
+    }
+    QRectF bodyScrollRail() const {
+        return m_bodyScrollRail;
+    }
+    void scrollQueueRailTo(double y);
+    void scrollCommentsRailTo(double y);
+    void scrollAlbumRailTo(double y);
+    void scrollBodyRailTo(double y);
     void setArchiveHover(std::optional<QPointF> point) {
         m_archiveHover = point;
     }
@@ -356,6 +377,15 @@ class NativeHud : public QObject {
     double m_archiveAlbumChanged = 0, m_playerAlbumChanged = 0;
     bool m_archiveMarqueeActive = false, m_playerAlbumMarqueeActive = false;
     std::optional<QPointF> m_archiveHover;
+    QRectF m_archiveScrollRail;
+    QRectF m_queueScrollRail;
+    QRectF m_commentsScrollRail;
+    QRectF m_albumScrollRail;
+    QRectF m_bodyScrollRail;
+    int m_bodyScrollReach = 0;
+    double albumScrollPx = 0;
+    double m_albumScrollMax = 0;
+    double m_albumRowHeight = 52;
     QString m_archiveGestureHint;
     bool m_filterPlaylists = true;
     bool m_filterAlbums = true;

@@ -33,6 +33,9 @@ class NativeApplication : public QObject {
     bool m_hudPointerSequence = false;
     bool m_moved = false;
     QPointF m_down;
+    /// 正在拖动的滚动条：0 无、1 播放队列、2 评论列表、3 同专辑曲目。
+    int m_railDrag = 0;
+    void applyRailDrag(double y);
     HudSceneActions sceneActions(NativeScene *scene);
     void setSceneMode(QString mode);
     void beginProtectedStartup(ProtectedStartup reason);

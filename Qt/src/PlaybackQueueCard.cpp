@@ -114,11 +114,29 @@ void paint(const Model &model, const Canvas &canvas) {
         label("播放队列为空", x + 30, y + 476, 24, width - 60, false, "demibold");
         label("从音乐资料库添加歌曲，开启下一段音乐。", x + 30, y + 523, 15, width - 60, true);
     }
+    // 队列可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
+    if (int count = int(model.tracks.size()); count > VisibleRows) {
+        const auto rail = scrollRail(model);
+        const double thumb = std::clamp(rail.height() * VisibleRows / double(count), 28., 40.);
+        const double reach = maximumOffset(count);
+        const double travel = reach > 0 ? offset / double(reach) : 0.;
+        auto railTrack = line;
+        railTrack[3] = 0.14;
+        auto railThumb = ink;
+        railThumb[3] = 0.45;
+        canvas.fill(rail.x(), rail.y(), rail.width(), rail.height(), railTrack);
+        canvas.fill(rail.x(), rail.y() + travel * (rail.height() - thumb), rail.width(), thumb, railThumb);
+    }
     label("清空仅移除待播歌曲，当前歌曲继续播放。", x, y + 768, 11, width * 0.65, true);
     label(QString::number(offset + (model.tracks.isEmpty() ? 0 : 1)) + "–" +
               QString::number(std::min(offset + VisibleRows, int(model.tracks.size()))) + " / " +
               QString::number(model.tracks.size()) + "  · 滚轮浏览",
           x + width * 0.68, y + 768, 11, width * 0.32, true);
     label(model.status, x, y + 800, 11, width, true);
+}
+
+QRectF scrollRail(const Model &model) {
+    const auto &bounds = model.bounds;
+    return QRectF(bounds.x() + bounds.width() - 24, bounds.y() + 358, 2, VisibleRows * 56.);
 }
 }
