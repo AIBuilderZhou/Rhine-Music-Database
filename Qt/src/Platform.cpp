@@ -65,9 +65,14 @@ struct MprisState {
     qint64 updatedAtMs = 0;
     /// 播放模式（off/all/one/shuffle），由播放服务随快照下发。
     QString mode = QStringLiteral("all");
+    /// 播放状态（Playing/Paused/Stopped），由播放服务随快照下发。
+    QString status;
 };
 
 QString playbackStatus(const MprisState &state) {
+    if (!state.status.isEmpty()) {
+        return state.status;
+    }
     if (state.title.isEmpty()) {
         return QStringLiteral("Stopped");
     }
@@ -269,7 +274,7 @@ class MprisObject : public QDBusVirtualObject {
         } else if (member == QLatin1String("PlayPause")) {
             sendAction(QStringLiteral("toggle"));
         } else if (member == QLatin1String("Stop")) {
-            sendAction(QStringLiteral("pause"));
+            sendAction(QStringLiteral("stop"));
         } else if (member == QLatin1String("Next")) {
             sendAction(QStringLiteral("next"));
         } else if (member == QLatin1String("Previous")) {
@@ -313,6 +318,10 @@ class MprisObject : public QDBusVirtualObject {
         const auto mode = state.value("mode").toString();
         if (!mode.isEmpty()) {
             m_state.mode = mode;
+        }
+        const auto status = state.value("status").toString();
+        if (!status.isEmpty()) {
+            m_state.status = status;
         }
         m_state.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
 

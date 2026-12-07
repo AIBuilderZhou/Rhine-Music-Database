@@ -200,12 +200,24 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         }
     });
     connect(&m_host, &Host::mediaAction, this, [this](QString action) {
-        if (action == "resume" || action == "pause") {
-            m_player.setPaused(action == "pause");
+        if (action == "resume") {
+            resumeMedia();
+        } else if (action == "pause") {
+            m_player.setPaused(true);
         } else if (action == "toggle") {
-            m_player.toggle();
+            if (m_mediaStopped) {
+                resumeMedia();
+            } else {
+                m_player.toggle();
+            }
+        } else if (action == "stop") {
+            stopMedia();
         } else if (action == "prev" || action == "previous" || action == "next") {
             m_player.next(action == "next" ? 1 : -1);
+            // 停止状态下切歌，规范要求保持 Stopped；这里先把新曲目按暂停装载。
+            if (m_mediaStopped) {
+                m_player.setPaused(true);
+            }
         } else if (action == "raise") {
             m_interfaceSession.show();
         } else if (action == "quit") {
@@ -285,7 +297,13 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         if (m_player.mode != QLatin1String("shuffle")) {
             m_lastNonShuffleMode = m_player.mode;
         }
+        // 停止后用户从界面直接点了播放：播放核心重新出声，闩锁自动解除。
+        if (m_mediaStopped && m_stopClock.isValid() && m_stopClock.elapsed() > 1500 &&
+            m_player.state.value("playing").toBool()) {
+            m_mediaStopped = false;
+        }
         m_host.setMediaMode(m_player.mode);
+        m_host.setMediaStatus(mediaStatus());
         m_host.mediaState();
 #endif
         publish();
@@ -310,6 +328,58 @@ PlaybackService::~PlaybackService() {
     }
     m_clients.clear();
     m_server.close();
+}
+
+QString PlaybackService::mediaStatus() const {
+    if (m_player.current.isEmpty()) {
+        return QStringLiteral("Stopped");
+    }
+    if (m_mediaStopped) {
+        return QStringLiteral("Stopped");
+    }
+    return m_player.state.value("playing").toBool() ? QStringLiteral("Playing")
+                                                     : QStringLiteral("Paused");
+}
+
+void PlaybackService::pushMediaStatus() {
+    m_host.setMediaMode(m_player.mode);
+    m_host.setMediaStatus(mediaStatus());
+    m_host.pushMediaState();
+}
+
+/** 停止：暂停并回到曲目开头，保留队列与当前曲目；再次播放时从头开始。 */
+void PlaybackService::stopMedia() {
+    if (m_mediaStopped || m_player.current.isEmpty()) {
+        return;
+    }
+    m_mediaStopped = true;
+    m_stopClock.restart();
+    m_restartOnPlay = !m_player.state.value("seekable").toBool();
+    if (!m_restartOnPlay) {
+        m_player.seek(0.0);
+    }
+    m_player.setPaused(true);
+    pushMediaStatus();
+}
+
+void PlaybackService::resumeMedia() {
+    if (!m_mediaStopped) {
+        m_player.setPaused(false);
+        return;
+    }
+    m_mediaStopped = false;
+    if (m_restartOnPlay && !m_player.current.isEmpty()) {
+        m_restartOnPlay = false;
+        // 不可 seek 的源无法把解码器拨回开头，只能重新加载；requested=true 立即播放。
+        m_player.play(m_player.current, std::nullopt, m_player.queue.index(), false,
+                      QJsonObject{{QStringLiteral("position"), 0.0},
+                                  {QStringLiteral("requested"), true}});
+        pushMediaStatus();
+        return;
+    }
+    m_restartOnPlay = false;
+    m_player.setPaused(false);
+    pushMediaStatus();
 }
 
 bool PlaybackService::listen(const QString &endpoint) {

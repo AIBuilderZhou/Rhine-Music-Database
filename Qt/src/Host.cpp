@@ -2111,6 +2111,30 @@ void Host::setMediaMode(const QString &value) {
     mediaMode = value;
 }
 
+void Host::setMediaStatus(const QString &value) {
+    mediaStatus = value;
+}
+
+/** 平台媒体快照：音频状态 + 播放服务维护的模式/状态，界面与播放器拿到的是原始状态。 */
+QVariantMap Host::platformMediaReport() const {
+    auto report = audio ? audio->state() : QVariantMap();
+    if (!mediaMode.isEmpty()) {
+        report.insert(QStringLiteral("mode"), mediaMode);
+    }
+    if (!mediaStatus.isEmpty()) {
+        report.insert(QStringLiteral("status"), mediaStatus);
+    }
+    return report;
+}
+
+void Host::pushMediaState() {
+    if (remote || offline) {
+        return;
+    }
+    lastMediaUpdate = QDateTime::currentMSecsSinceEpoch();
+    platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, platformMediaReport(), mediaCoverPath);
+}
+
 QVariantMap Host::mediaState() const {
     if (remote) {
         return remote->snapshot()["state"].toObject().toVariantMap();
@@ -2119,12 +2143,7 @@ QVariantMap Host::mediaState() const {
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
-        // 系统媒体控件还需要播放模式；只附加在报告副本上，界面与播放器拿到的状态不变。
-        auto report = state;
-        if (!mediaMode.isEmpty()) {
-            report.insert(QStringLiteral("mode"), mediaMode);
-        }
-        platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, report, mediaCoverPath);
+        platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, platformMediaReport(), mediaCoverPath);
     }
     return state;
 }
