@@ -2092,7 +2092,23 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (const auto picked = scene.archivePick(point.x(), point.y());
                 picked && picked->x() == done.position) {
                 cancelArchiveSwipePlayback();
-                app->hud.clickArchiveDisc(picked->y());
+                // 用**曲目身份**换算出目录下标再点选：场景给的是"该列内序号"，
+                // 而点选入口吃的是当前目录下标；两者在分页/排序/临时列下会错位，
+                // 表现就是点在 A 上却选中隔壁那张（#117）。换算不到时退回原序号。
+                const auto cell = scene.pick(point.x(), point.y());
+                const auto song = cell ? scene.archiveSongAt(cell->lane, cell->row) : QJsonObject{};
+                int target = picked->y();
+                if (!song.isEmpty()) {
+                    const auto identity = PlaybackQueue::identity(song);
+                    const auto items = music.libraryItems();
+                    for (int index = 0; index < items.size(); ++index) {
+                        if (PlaybackQueue::identity(items.at(index).toObject()) == identity) {
+                            target = index;
+                            break;
+                        }
+                    }
+                }
+                app->hud.clickArchiveDisc(target);
             }
         }
     }

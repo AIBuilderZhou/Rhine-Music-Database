@@ -2227,6 +2227,228 @@ SceneMath::Matrix matrixFromJson(const QJsonArray &values) {
     return matrix;
 }
 
+bool checkArchivePickRectLattice(const QString &root) {
+    NativeScene scene(root);
+    scene.resize(1920, 1080);
+    if (!scene.review("archive")) {
+        qCritical() << "Archive scene fixture failed to load";
+        return false;
+    }
+    scene.setMode("archive");
+    scene.reduced(true);
+    scene.diagnostics(true);
+    QJsonArray songs;
+    for (int index = 0; index < 8; ++index) {
+        songs.append(song(index + 1));
+    }
+    const QJsonArray columns{QJsonObject{{"position", 0},
+                                         {"key", "archive:lattice:0"},
+                                         {"title", "栅格列"},
+                                         {"songs", songs},
+                                         {"selected", 3}}};
+    scene.setArchiveColumns(columns, 0, 3);
+    const auto rects = scene.sample(1.6).value("stats").toObject().value("pickRects").toArray();
+    if (rects.isEmpty()) {
+        qCritical() << "Archive scene reported no pick rects";
+        return false;
+    }
+    // 同一条列内：按行号排好，相邻行的屏幕中心间距必须均匀，否则拾取面与画面对不上。
+    QHash<int, QMap<int, double>> lanes;
+    for (const auto &entry : rects) {
+        const auto rect = entry.toObject();
+        lanes[rect.value("lane").toInt()][rect.value("row").toInt()] = rect.value("y").toDouble();
+    }
+    int checked = 0;
+    for (auto it = lanes.cbegin(); it != lanes.cend(); ++it) {
+        const auto rows = it.value();
+        QVector<QPair<int, double>> ordered;
+        for (auto row = rows.cbegin(); row != rows.cend(); ++row) {
+            ordered.append({row.key(), row.value()});
+        }
+        QVector<double> gaps;
+        for (int index = 1; index < ordered.size(); ++index) {
+            if (ordered.at(index).first - ordered.at(index - 1).first != 1) {
+                continue;
+            }
+            gaps.append(std::abs(ordered.at(index).second - ordered.at(index - 1).second));
+        }
+        if (gaps.size() < 3) {
+            continue;
+        }
+        double mean = 0.;
+        for (const double gap : gaps) {
+            mean += gap;
+        }
+        mean /= gaps.size();
+        // 屏幕行距按透视变化（实测 7.5~20px），只要求每段都为正、且不出现量级跳变。
+        for (const double gap : gaps) {
+            if (gap <= 1. || gap > mean * 4.) {
+                qCritical() << "Archive pick lattice has an unusable row gap" << mean << gap << gaps;
+                return false;
+            }
+        }
+        checked += int(gaps.size());
+    }
+    if (checked < 3) {
+        qCritical() << "Archive pick lattice had too few adjacent rows" << checked;
+        return false;
+    }
+    // 缝隙兜底：两张相邻卡片中心之间的中点必须仍能点中某张卡（不能返回空），
+    // 否则用户点在唱片之间的缝上会完全没反应（#103）。
+    {
+        QHash<int, QMap<int, QJsonObject>> gapLanes;
+        for (const auto &entry : rects) {
+            const auto rect = entry.toObject();
+            gapLanes[rect.value("lane").toInt()][rect.value("row").toInt()] = rect;
+        }
+        int gapChecked = 0;
+        for (auto lane = gapLanes.cbegin(); lane != gapLanes.cend(); ++lane) {
+            const auto rows = lane.value();
+            QVector<QJsonObject> ordered;
+            for (auto row = rows.cbegin(); row != rows.cend(); ++row) {
+                ordered.append(row.value());
+            }
+            for (int index = 1; index < ordered.size(); ++index) {
+                const double x = ordered.at(index).value("x").toDouble();
+                const double upper = ordered.at(index - 1).value("y").toDouble();
+                const double lower = ordered.at(index).value("y").toDouble();
+                const double mid = (upper + lower) / 2;
+                if (x < 0. || x > 1920. || mid < 0. || mid > 1080.) {
+                    continue;
+                }
+                if (!scene.archivePick(x, mid)) {
+                    qCritical() << "Archive gap: no card under the seam" << lane.key() << mid;
+                    return false;
+                }
+                ++gapChecked;
+            }
+        }
+        if (gapChecked < 2) {
+            qCritical() << "Archive gap: too few seams probed" << gapChecked;
+            return false;
+        }
+    }
+    // 拾取成本自测：拿一张真实卡片的屏幕中心反复点，给出单次耗时（#103 性能要求）。
+    QJsonObject first;
+    for (const auto &entry : rects) {
+        const auto candidate = entry.toObject();
+        if (scene.archivePick(candidate.value("x").toDouble(), candidate.value("y").toDouble())) {
+            first = candidate;
+            break;
+        }
+    }
+    const double pickX = first.value("x").toDouble();
+    const double pickY = first.value("y").toDouble();
+    if (!first.isEmpty()) {
+        QElapsedTimer timer;
+        timer.start();
+        int hits = 0;
+        for (int index = 0; index < 20000; ++index) {
+            if (scene.archivePick(pickX, pickY)) {
+                ++hits;
+            }
+        }
+        const double micros = double(timer.nsecsElapsed()) / 1000.0 / 20000.0;
+        qInfo() << "[pick cost] usec per pick" << micros << "hits" << hits;
+    }
+    return true;
+}
+/** 资料库拾取必须跟画出来的可见面重合（盒脊含在内），不能留死区（#117）。 */
+bool checkArchivePickBoundary(const QString &root) {
+    NativeScene scene(root);
+    scene.resize(1920, 1080);
+    if (!scene.review("archive")) {
+        qCritical() << "Archive scene fixture failed to load";
+        return false;
+    }
+    scene.setMode("archive");
+    scene.reduced(true);
+    scene.diagnostics(true);
+    QJsonArray songs;
+    for (int index = 0; index < 8; ++index) {
+        songs.append(song(index + 1));
+    }
+    QJsonArray columns;
+    columns.append(QJsonObject{{"position", 0},
+                               {"key", QStringLiteral("archive:scan:0")},
+                               {"title", QStringLiteral("扫描列")},
+                               {"songs", songs},
+                               {"selected", 3}});
+    scene.setArchiveColumns(columns, 0, 3);
+    const auto rects = scene.sample(1.6).value("stats").toObject().value("pickRects").toArray();
+    QHash<QString, QJsonArray> hulls;
+    for (const auto &entry : rects) {
+        const auto rect = entry.toObject();
+        hulls.insert(QStringLiteral("%1/%2").arg(rect.value("lane").toInt()).arg(rect.value("row").toInt()),
+                     rect.value("hull").toArray());
+    }
+    // 该 y 上卡片轮廓的左沿：盒子是凸的，把穿过这条横线的所有棱求交取最小 x 即可。
+    const auto silhouetteLeft = [](const QJsonArray &corners, double y) {
+        double best = 1e100;
+        for (int first = 0; first < corners.size(); ++first) {
+            for (int second = first + 1; second < corners.size(); ++second) {
+                const int diff = first ^ second;
+                if (diff == 0 || (diff & (diff - 1)) != 0) {
+                    continue;
+                }
+                const auto from = corners.at(first).toArray();
+                const auto to = corners.at(second).toArray();
+                const double fromY = from.at(1).toDouble();
+                const double toY = to.at(1).toDouble();
+                if ((y < fromY && y < toY) || (y > fromY && y > toY)) {
+                    continue;
+                }
+                const double ratio = fromY == toY ? 0. : (y - fromY) / (toY - fromY);
+                best = std::min(best, from.at(0).toDouble() + ratio * (to.at(0).toDouble() - from.at(0).toDouble()));
+            }
+        }
+        return best;
+    };
+    // 判决：同一列里相邻两张卡的接管点，必须落在后一张卡**画出来的**轮廓左沿上。
+    // 旧实现用写死的面板常数，盒脊只覆盖 z 0.017..0.206（模型实际 −0.130..0.197），
+    // 于是在这 18~25px 的可见盒脊上点不中（#117 评审：要越过盒脊中线）。
+    int checked = 0;
+    double worst = 0.;
+    for (const double y : {270., 540., 810.}) {
+        int previousLane = std::numeric_limits<int>::min();
+        int previousRow = std::numeric_limits<int>::min();
+        for (int x = 0; x < 1920; ++x) {
+            const auto cell = scene.pick(x, y);
+            const int lane = cell ? cell->lane : std::numeric_limits<int>::min();
+            const int row = cell ? cell->row : std::numeric_limits<int>::min();
+            if (lane == previousLane && row == previousRow) {
+                continue;
+            }
+            if (cell && lane == previousLane) {
+                const auto key = QStringLiteral("%1/%2").arg(lane).arg(row);
+                const auto corners = hulls.value(key);
+                const double left = silhouetteLeft(corners, y);
+                if (left > -1e90 && left > 3 && left < 1916 && std::abs(x - left) <= 80) {
+                    const double delta = std::abs(x - left);
+                    if (delta > 4) {
+                        qInfo() << "[pick boundary] drift" << delta << "lane" << lane << "row" << row << "x" << x
+                                << "silhouetteLeft" << left << "previous lane/row" << previousLane << previousRow;
+                    }
+                    worst = std::max(worst, delta);
+                    ++checked;
+                }
+            }
+            previousLane = lane;
+            previousRow = row;
+        }
+    }
+    if (checked < 6) {
+        qCritical() << "Archive pick boundary: too few same-lane transitions" << checked;
+        return false;
+    }
+    qInfo() << "[pick boundary] same-lane transitions" << checked << "worst px" << worst;
+    if (worst > 3) {
+        qCritical() << "Archive pick boundary drifts off the drawn face by" << worst << "px";
+        return false;
+    }
+    return true;
+}
+
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -7314,6 +7536,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
+    ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
+    ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
+
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {
