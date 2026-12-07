@@ -3397,6 +3397,35 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
     music.setDesktopArchiveEnabled(true);
     scene.setMode("archive");
     const auto step = [&](double time) { app.step(time, 1920, false, 1920); };
+    const auto portraitSkipAction = [&](double stageWidth, const QString &label) -> QString {
+        const auto skip = getHit(app.hud.hits, "skip");
+        const QRectF area(skip["x"].toDouble(), skip["y"].toDouble(), skip["width"].toDouble(),
+                          skip["height"].toDouble());
+        const double unit = stageWidth / 393.;
+        const auto matchesLabel = [&](const auto &entry) {
+            const auto command = entry.toArray();
+            if (command.at(0) != "text" || command.at(1) != label) {
+                return false;
+            }
+            const auto bounds = glyphs.boundsAtSize(label, command.at(4).toDouble(), command.at(5).toString());
+            const QRectF ink(command.at(2).toDouble() + bounds["x"].toDouble(),
+                             command.at(3).toDouble() + bounds["y"].toDouble(),
+                             bounds["width"].toDouble(), bounds["height"].toDouble());
+            return area.contains(ink) && std::abs(ink.center().x() - stageWidth / 2.) < .01 &&
+                   std::abs(ink.center().y() - area.center().y()) < .01;
+        };
+        if (!QRectF(0., 0., stageWidth, 1080.).contains(area) ||
+            area.height() < 44. * unit ||
+            std::abs(1080. - area.bottom() - ResponsiveHudLayout::BottomGestureInset * unit) > .01 ||
+            std::count_if(app.hud.hits.cbegin(), app.hud.hits.cend(), [](const auto &entry) {
+                return entry.toObject()["action"] == "skip";
+            }) != 1 ||
+            std::none_of(app.hud.commands.cbegin(), app.hud.commands.cend(), matchesLabel)) {
+            qCritical() << "Portrait startup control does not match its bottom hit area" << label << skip;
+            return {};
+        }
+        return skip["action"].toString();
+    };
     step(1.);
 
     emit music.pluginLoginSucceeded();
@@ -3450,7 +3479,12 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
         qCritical() << "Finished preparation did not enable early entry";
         return false;
     }
-    app.hud.action("skip");
+    app.step(63.1, 540., false, 393.);
+    const auto preparedAction = portraitSkipAction(540., QStringLiteral("进入资料库 ↗"));
+    if (preparedAction.isEmpty()) {
+        return false;
+    }
+    app.hud.action(preparedAction);
     if (scene.mode() != "archive") {
         qCritical() << "Plugin intro could not be skipped after preparation";
         return false;
@@ -3474,7 +3508,12 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
         qCritical() << "Ordinary intro replay stayed locked after plugin initialization";
         return false;
     }
-    app.hud.key("Enter", false);
+    app.step(100.1, 810., false, 768.);
+    const auto replayAction = portraitSkipAction(810., QStringLiteral("ENTER SYSTEM ↗"));
+    if (replayAction.isEmpty()) {
+        return false;
+    }
+    app.hud.action(replayAction);
     if (scene.mode() != "archive") {
         qCritical() << "Ordinary intro replay could not be skipped";
         return false;

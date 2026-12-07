@@ -1014,9 +1014,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         } else {
             boot(width);
         }
-        if (!m_startupStatus.isEmpty()) {
-            drawStartupProgress(actualStageWidth);
-        }
+        drawStartupControls(actualStageWidth);
     } else {
         if (frame["mode"] == "archive" && !(lyricsMode && !m_music->player.current.isEmpty())) {
             archiveChrome(0, 0, [&] { archiveMask(width); });

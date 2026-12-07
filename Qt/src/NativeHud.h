@@ -675,7 +675,7 @@ class NativeHud : public QObject {
     void qualityChoice(const QString &id, int number, double x, double y, double width, bool featured);
     void logo(double x, double y, double width);
     void boot(double width);
-    void drawStartupProgress(double stageWidth);
+    void drawStartupControls(double stageWidth);
     void scan(const QJsonObject &boot);
     static QString clock(double ms);
 };
