@@ -41,6 +41,33 @@ class AudioPlayerRegression {
         return audio.cacheSession->start();
     }
 
+    static bool startMidPlaybackExpiredFixture(Host &host, const QUrl &url, qint64 positionMs) {
+        host.ensureAudioPlayer();
+        auto &audio = *host.audio;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+        audio.useApplePlayback = false;
+#endif
+        audio.outputUnavailable = false;
+        audio.playbackRequested = true;
+        audio.error.clear();
+        audio.pendingFailure = false;
+        audio.failureRecoverable = false;
+        audio.lastPosition = positionMs;
+        audio.progressClock.restart();
+        audio.startMediaSource(url);
+        if (!audio.stream) {
+            return false;
+        }
+        // 模拟曲目已正常起播并正在读取中段数据；随后新请求返回 403/410 时应触发重新取址。
+        audio.player->setSourceDevice(audio.stream.get(), url);
+        audio.playbackWatchdog.start();
+        return true;
+    }
+
+    static int streamHttpStatus(Host &host) {
+        return host.audio ? host.audio->streamTransportState()["mediaHttpStatus"].toInt() : 0;
+    }
+
 #ifdef Q_OS_WIN
     static bool startWindowsFixtureStream(Host &host, const QUrl &url) {
         auto &audio = *host.audio;
@@ -168,6 +195,32 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
               !host.mediaState()["recoverable"].toBool() && !host.mediaState()["requested"].toBool() &&
               host.mediaState()["retryAfterMs"].toInt() == 0,
           "a permanent HTTP error clears play intent and the previous Retry-After");
+    player.stop();
+
+    // 已起播后中途遇到 403（临时签名 URL 过期）必须允许上层重新取址恢复。
+    player.current = song("expired-url-recovery");
+    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000) &&
+              waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
+              waitFor(hasError, 5500),
+          "a mid-playback 403 surfaces a stalled media failure");
+    const auto expiredError = host.mediaState();
+    check(expiredError["recoverable"].toBool() && expiredError["requested"].toBool() &&
+              expiredError["retryAfterMs"].toInt() == 0,
+          "a mid-playback 403 stays recoverable so the player can refresh the signed URL");
+    const int beforeExpiredRetry = requests;
+    player.tick(0, true);
+    check(player.loading && !player.failed &&
+              waitFor([&] { return player.failed; }, 3000) && requests == beforeExpiredRetry + 1,
+          "mid-playback 403 triggers a fresh provider playback request");
+    player.stop();
+
+    // 非签名过期的 4xx（如 404）即使已起播也不应触发重连。
+    response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000) &&
+              waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 404; }) &&
+              waitFor(hasError, 5500) && !host.mediaState()["recoverable"].toBool(),
+          "a mid-playback 404 remains non-recoverable");
+    player.stop();
 }
 } // namespace
 

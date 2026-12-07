@@ -48,10 +48,16 @@ constexpr qint64 OUTPUT_FORMAT_PROBE_INTERVAL_MS = 5000;
 // 观测值超过一个探测周期加余量后不再可信：期间可能已经 seek、暂停或重建过输出。
 constexpr qint64 OUTPUT_FORMAT_OBSERVATION_MAX_AGE_MS = 15000;
 
-bool retryableStreamFailure(const QJsonObject &transport, bool fallbackRecoverable = false) {
+bool retryableStreamFailure(const QJsonObject &transport, bool fallbackRecoverable = false,
+                            bool allowExpiredUrlRecovery = false) {
+    if (transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError) {
+        return false;
+    }
     const int status = transport["mediaHttpStatus"].toInt();
-    if (transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError ||
-        (status >= 400 && status < 500)) {
+    if (allowExpiredUrlRecovery && (status == 401 || status == 403 || status == 410)) {
+        return true;
+    }
+    if (status >= 400 && status < 500) {
         return false;
     }
     // 首次请求收到 5xx 时，传输可能已结束且还没重连过。
@@ -520,7 +526,11 @@ void AudioPlayer::checkPlaybackHealth() {
     if (!invalid && progressClock.elapsed() < timeoutMs) {
         return;
     }
-    failureRecoverable = retryableStreamFailure(streamTransportState(), lastPosition > 0 && !invalid);
+    const auto transport = streamTransportState();
+    const bool allowExpiredUrlRecovery =
+        lastPosition > 0 || transport["mediaTransferBytes"].toDouble() > 0;
+    failureRecoverable =
+        retryableStreamFailure(transport, lastPosition > 0 && !invalid, allowExpiredUrlRecovery);
     pendingFailure = false;
     error = QStringLiteral("音频读取失败，请重试或打开来源页面");
     playbackWatchdog.stop();
@@ -2362,7 +2372,11 @@ void AudioPlayer::checkApplePlayback() {
 /** 锁存原生播放失败；远端音源交给现有有界恢复流程重新取地址。 */
 void AudioPlayer::failApplePlayback() {
     applePlayer->setPaused(true);
-    failureRecoverable = !appleSource.isLocalFile() && retryableStreamFailure(streamTransportState(), true);
+    const auto transport = streamTransportState();
+    const bool allowExpiredUrlRecovery =
+        lastPosition > 0 || transport["mediaTransferBytes"].toDouble() > 0;
+    failureRecoverable =
+        !appleSource.isLocalFile() && retryableStreamFailure(transport, true, allowExpiredUrlRecovery);
 #ifdef Q_OS_WIN
     error = windowsOutputDeviceBusyMessage(applePlayer->diagnosticState());
     if (error.isEmpty()) {
