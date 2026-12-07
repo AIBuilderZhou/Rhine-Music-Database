@@ -44,6 +44,7 @@ void platformSetActivates(bool value) {
 #include <QDebug>
 #include <QUrl>
 #include <QVariantMap>
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -163,7 +164,7 @@ class MprisObject : public QDBusVirtualObject {
       <arg name="Position" type="x"/>
     </signal>
     <property name="PlaybackStatus" type="s" access="read"/>
-    <property name="Rate" type="d" access="read"/>
+    <property name="Rate" type="d" access="readwrite"/>
     <property name="Metadata" type="a{sv}" access="read"/>
     <property name="LoopStatus" type="s" access="readwrite"/>
     <property name="Shuffle" type="b" access="readwrite"/>
@@ -236,6 +237,18 @@ class MprisObject : public QDBusVirtualObject {
                         m_state.mode = mode;
                         sendAction(QStringLiteral("mode:") + mode);
                         emitChanged({QStringLiteral("LoopStatus"), QStringLiteral("Shuffle")});
+                    }
+                } else if (name == QLatin1String("Rate")) {
+                    const double rate = value.toDouble();
+                    if (!std::isfinite(rate) || rate < 0.0) {
+                        connection.send(message.createErrorReply(
+                            QDBusError::InvalidArgs, QStringLiteral("播放速率不能为负数")));
+                        return true;
+                    }
+                    // 规范：客户端写 0.0 时应视作调用了 Pause；本播放器没有变速能力，
+                    // 其余值按 MinimumRate/MaximumRate 允许忽略。
+                    if (rate == 0.0) {
+                        sendAction(QStringLiteral("pause"));
                     }
                 } else if (name == QLatin1String("Shuffle")) {
                     const bool enabled = value.toBool();
