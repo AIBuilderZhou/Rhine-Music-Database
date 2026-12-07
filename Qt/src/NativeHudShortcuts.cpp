@@ -41,7 +41,7 @@ void NativeHud::paintShortcutSettings(double stageWidth) {
     const auto line = dark ? QJsonArray{1, 1, 1, 0.18} : QJsonArray{0, 0, 0, 0.18};
     const auto soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
     const auto muted = dark ? QJsonArray{1, 1, 1, 0.55} : QJsonArray{0, 0, 0, 0.55};
-    const QJsonArray gold{0.835, 0.639, 0.282, 1};
+    const QJsonArray gold = glassAccent({0.835, 0.639, 0.282, 1});
     QJsonArray surface = dark ? QJsonArray{.12, .14, .13, 1} : QJsonArray{.96, .95, .92, 1};
     if (m_responsive.compact() && dark && frame["glassCase"].toBool()) {
         surface = {24. / 255., 33. / 255., 50. / 255., 1};

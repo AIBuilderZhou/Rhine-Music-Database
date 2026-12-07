@@ -21,7 +21,7 @@ void NativeHud::playerBar(double x, double y, double width) {
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
     // 播放状态翻转时从当前形态（可能正处在上一次过渡中途）开始新的变形；减少动态效果时直接跳到终点。
-    if (!m_playMorphReady || reduced) {
+    if (!m_playMorphReady || reduced || frame["glassCase"].toBool()) {
         m_playMorphReady = true;
         m_playMorphTarget = state.playing;
         m_playMorphFrom = state.playing ? 1 : 0;
@@ -94,7 +94,9 @@ void NativeHud::playerBar(double x, double y, double width) {
 }
 
 bool NativeHud::setGlassSeekExpanded(bool expanded) {
-    expanded = expanded && m_glassPlayerActive && playerSeekRect.has_value();
+    const bool hasSeek = playerSeekRect.has_value() ||
+                         (m_responsive.compact() && !state().value("seek").isNull());
+    expanded = expanded && m_glassPlayerActive && hasSeek;
     if (m_glassSeekExpanded == expanded) {
         return false;
     }
@@ -134,6 +136,7 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.offset = queueOffset;
     model.playing = player.state["playing"].toBool();
     model.dark = dark;
+    model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
     PlaybackQueueCard::Canvas canvas;
     canvas.fill = [this](double left, double top, double w, double h, QJsonArray color) {

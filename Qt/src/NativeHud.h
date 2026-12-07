@@ -67,6 +67,7 @@ class NativeHud : public QObject {
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
+    std::optional<double> nativeBottomBarInset;
     HudGlassSurface glassPlayerSurface;
     HudGlassSurface glassPageSurface;
     HudGlassSurface glassQueueFeedbackSurface;
@@ -472,6 +473,7 @@ class NativeHud : public QObject {
     QJsonObject m_lyricsColors;
     QJsonObject m_lyricsColorFrom;
     QJsonObject m_lyricsColorTarget;
+    bool m_lyricsColorGlass = false;
     QString m_lyricsColorCoverKey;
     double m_lyricsColorStart = -1;
     double m_lyricsWidth = 0;
@@ -555,6 +557,7 @@ class NativeHud : public QObject {
     void paintFrostedPage(const QRectF &bounds);
     QColor glassInsetColor() const;
     QJsonArray glassInsetFill() const;
+    QJsonArray glassAccent(const QJsonArray &fallback) const;
     void albumTrackList(double x, double width);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);

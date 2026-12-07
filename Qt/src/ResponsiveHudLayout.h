@@ -95,7 +95,7 @@ class ResponsiveHudLayout {
     void setAuxiliary(QVector<ResponsiveHudContent::Item> items) {
         m_auxiliary = std::move(items);
     }
-    void prepare(const QString &scope, bool home);
+    void prepare(const QString &scope, bool home, bool appleGlass = false, double nativeBottomBarInset = 0.);
     void arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source, const QString &scope,
                  Glyphs &glyphs, QVector<HudGlassSurface> *glassSurfaces = nullptr);
     QJsonObject state(QJsonObject source) const;
@@ -126,9 +126,14 @@ class ResponsiveHudLayout {
     static constexpr double GlassMiniHeight = 52.;
     static constexpr double GlassFooterHeight =
         GlassTabBottomInset + GlassTabHeight + GlassMiniGap + GlassMiniHeight;
+    static constexpr double ImmersiveGlassHeight = 124.;
+    static constexpr double ImmersiveGlassFooterHeight = GlassTabBottomInset + ImmersiveGlassHeight;
+    double glassFooterHeight() const;
+    double m_nativeBottomBarInset = 0.;
     double settingsContentTop() const;
     double m_settingsTouchSize = 44.;
     bool m_compact = false;
+    bool m_appleGlass = false;
     bool m_queueModesExpanded = false;
     bool m_savedOverview = true;
     bool m_songOptionsExpanded = false;
@@ -218,7 +223,8 @@ class ResponsiveHudLayout {
     };
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;
-    void player(ResponsiveHudCanvas &c, bool immersive, const QString &active);
+    void player(ResponsiveHudCanvas &c, bool immersive, const QString &active, double seekFocus,
+                bool nativeTabs);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archiveListTop(bool appleGlass = false) const;

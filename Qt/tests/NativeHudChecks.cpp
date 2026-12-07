@@ -1782,6 +1782,206 @@ bool checkGlassInsetColors(Host &host, Glyphs &glyphs, const QJsonObject &conten
            std::none_of(hud.commands.cbegin(), hud.commands.cend(), hasInset);
 }
 
+bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    ResponsiveHudCanvas glassCanvas(glyphs, 1., 852., true, true, true);
+    if (glassCanvas.amber.size() < 4 || glassCanvas.amber[2].toDouble() <= glassCanvas.amber[1].toDouble() ||
+        glassCanvas.amber[1].toDouble() <= glassCanvas.amber[0].toDouble()) {
+        qCritical() << "Portrait glass accent check failed";
+        return false;
+    }
+
+    // iOS 原生底栏（UITabBarController + UITabAccessory）使用 tabBar 快照，且不因滚动收起。
+    ResponsiveHudLayout layout;
+    layout.resize(500., 393.);
+    PlayerBar::State nativePlayer;
+    nativePlayer.title = "原生迷你播放栏";
+    nativePlayer.artist = "测试歌手";
+    nativePlayer.cover = "native-cover";
+    nativePlayer.hasTrack = true;
+    nativePlayer.playing = true;
+    layout.setPlayer(nativePlayer);
+    QJsonObject nativeTabs{{"mode", "archive"}, {"dark", true}, {"glassCase", true},
+                           {"appleGlass", true}, {"nativeBottomBarInset", 0.}};
+    QJsonArray commands;
+    QJsonArray hits;
+    QVector<HudGlassSurface> surfaces;
+    layout.arrange(commands, hits, nativeTabs, "archive", glyphs, &surfaces);
+    if (surfaces.size() != 1 || !surfaces.front().tabBar || !surfaces.front().commands.isEmpty() ||
+        hasAction(hits, "home") || hasAction(hits, "player:toggle")) {
+        qCritical() << "Native iOS tab bar snapshot check failed" << surfaces.size();
+        return false;
+    }
+    const auto &nativeState = *surfaces.front().tabBar;
+    if (nativeState.selectedIndex != 0 || nativeState.title != nativePlayer.title ||
+        nativeState.subtitle != nativePlayer.artist || nativeState.cover != nativePlayer.cover ||
+        !nativeState.hasTrack || !nativeState.playing || !nativeState.presented) {
+        qCritical() << "Native iOS tab bar state mismatch";
+        return false;
+    }
+    nativeTabs["modal"] = "search";
+    nativeTabs["nativeBottomBarInset"] = 210.;
+    layout.arrange(commands, hits, nativeTabs, "search", glyphs, &surfaces);
+    const auto nativeScroll = layout.state({})["compactScrollRect"].toObject();
+    if (surfaces.size() != 1 || !surfaces.front().tabBar || surfaces.front().tabBar->selectedIndex != 2 ||
+        hasAction(hits, "search") || nativeScroll.isEmpty() ||
+        std::abs(nativeScroll["y"].toDouble() + nativeScroll["height"].toDouble() - 870.) > .01) {
+        qCritical() << "Native iOS tab bar inset scroll check failed" << nativeScroll;
+        return false;
+    }
+
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    music.player.current = music.current;
+    music.player.state["seekable"] = true;
+    music.player.state["duration"] = 180000;
+    music.player.state["position"] = 15000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.dark = true;
+    hud.reduced = true;
+    hud.glassBackend = NativeHud::GlassBackend::Apple;
+    hud.nativeBottomBarInset = 210.;
+
+    // 1. 标准竖屏页共用原生底栏快照，滚动热区停在底栏上方。
+    const QJsonObject archive{{"mode", "archive"}, {"glassCase", true}};
+    hud.draw(archive, 500, 10.);
+    if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar ||
+        hud.state()["glassPlayer"].toBool()) {
+        qCritical() << "Portrait standard archive glass check failed" << hud.glassSurfaces.size();
+        return false;
+    }
+    const double capsuleTop = hud.state()["playerBounds"].toObject()["y"].toDouble();
+    for (const QString &page : {QStringLiteral("discover"), QStringLiteral("search"),
+                                QStringLiteral("settings"), QStringLiteral("saved")}) {
+        hud.openModal(page);
+        hud.draw(archive, 500, 11.);
+        if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar) {
+            qCritical() << "Portrait page missing native tab bar" << page << hud.glassSurfaces.size();
+            return false;
+        }
+        const auto state = hud.state();
+        const auto scrollKey = page == "settings" ? QStringLiteral("settingsScrollRect")
+                                                  : QStringLiteral("compactScrollRect");
+        const auto scrollRect = state[scrollKey].toObject();
+        if (!scrollRect.isEmpty() &&
+            scrollRect["y"].toDouble() + scrollRect["height"].toDouble() > capsuleTop + .5) {
+            qCritical() << "Portrait page scroll rect overlaps bottom bar" << page << scrollRect << capsuleTop;
+            return false;
+        }
+    }
+    hud.closeModal();
+
+    // 2. 播放队列与封面查看页各自使用单枚悬浮液态玻璃控制坞。
+    hud.openModal("player");
+    hud.draw(archive, 500, 12.);
+    if (hud.glassSurfaces.size() != 1 || !hud.state()["glassPlayer"].toBool() ||
+        hud.state()["seek"].isNull()) {
+        return false;
+    }
+    hud.closeModal();
+
+    hud.draw(QJsonObject{{"mode", "detail"}, {"viewer", true}, {"glassCase", true}}, 500, 13.);
+    if (hud.glassSurfaces.size() != 1 || !hasAction(hud.hits, "viewer:clear") ||
+        !hasAction(hud.hits, "viewer:reset")) {
+        return false;
+    }
+
+    // 3. 打开歌曲详情页过渡期间，液态玻璃胶囊随首页列表同步淡出，不提前消失。
+    hud.reduced = false;
+    hud.draw(archive, 500, 13.5);
+    if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar ||
+        hud.glassSurfaces.front().tabBar->playing) {
+        return false;
+    }
+    music.player.state["playing"] = true;
+    hud.draw(archive, 500, 13.51);
+    if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar ||
+        !hud.glassSurfaces.front().tabBar->playing) {
+        return false;
+    }
+    const auto playingControls = *hud.glassSurfaces.front().tabBar;
+    hud.draw(archive, 500, 13.55);
+    if (hud.glassSurfaces.size() != 1 || hud.glassSurfaces.front().tabBar != playingControls) {
+        return false;
+    }
+    const QJsonObject songOpening{{"mode", "detail"}, {"detail", .4}, {"glassCase", true}};
+    hud.draw(songOpening, 500, 13.6);
+    const double archiveOpacity = hudTextOpacity(hud.commands, "RHINE LAB");
+    if (hud.glassSurfaces.size() != 1 || archiveOpacity <= 0. || archiveOpacity >= 1. ||
+        hudTextOpacity(hud.commands, "TRACK RECORD / 唱片档案") != 0.) {
+        return false;
+    }
+    const auto &tabs = hud.glassSurfaces.front();
+    if (tabs.opacity != archiveOpacity || tabs.offsetY != 0. || tabs.tabBar != playingControls ||
+        tabs.acceptsInput || !tabs.departing) {
+        qCritical() << "Portrait transition glass surface mismatch" << tabs.opacity << archiveOpacity
+                    << tabs.offsetY << tabs.acceptsInput << tabs.departing;
+        return false;
+    }
+    hud.reduced = true;
+
+    // 4. 歌曲详情与歌词页采用白色可变粗细进度条、三枚圆角实心播控键与精简元信息。
+    const QJsonObject songDetail{{"mode", "detail"}, {"detail", 1.}, {"glassCase", true}};
+    hud.draw(songDetail, 500, 14.);
+    const auto artistAt20pt = [](const QJsonValue &value) {
+        const auto command = value.toArray();
+        return command.at(0) == "text" && command.at(1) == "测试歌手" && command.at(4).toDouble() == 20.;
+    };
+    if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() ||
+        hud.state()["seek"].isNull() || hasHudText(hud, "PLAYBACK POSITION") ||
+        hasHudText(hud, "STEREO") || hasHudText(hud, "已暂停") || !hasHudText(hud, "0:15") ||
+        !hasHudText(hud, QStringLiteral("−2:45")) ||
+        std::none_of(hud.commands.cbegin(), hud.commands.cend(), artistAt20pt)) {
+        return false;
+    }
+    const auto thinCommands = hud.commands;
+    if (!hud.setGlassSeekExpanded(true)) {
+        return false;
+    }
+    hud.draw(songDetail, 500, 14.2);
+    if (hud.commands == thinCommands || !hasAction(hud.hits, "player:prev") ||
+        !hasAction(hud.hits, "player:toggle") || !hasAction(hud.hits, "player:next")) {
+        return false;
+    }
+    hud.setGlassSeekExpanded(false);
+
+    hud.lyricsMode = true;
+    hud.draw(songDetail, 500, 15.);
+    if (!hud.glassSurfaces.isEmpty() || !hud.state()["glassPlayer"].toBool() ||
+        !hasHudText(hud, "0:15") || !hasHudText(hud, QStringLiteral("−2:45"))) {
+        return false;
+    }
+    hud.lyricsMode = false;
+
+    // 5. macOS（无 nativeBottomBarInset）使用与横屏一致的轻量双胶囊液态玻璃与 Qt 热区。
+    hud.nativeBottomBarInset.reset();
+    hud.draw(archive, 500, 15.5);
+    if (hud.glassSurfaces.size() != 2 || hud.glassSurfaces.front().tabBar.has_value() ||
+        hud.glassSurfaces.back().tabBar.has_value() || !hasAction(hud.hits, "home") ||
+        !hasAction(hud.hits, "player:toggle")) {
+        qCritical() << "macOS portrait 2-capsule check failed" << hud.glassSurfaces.size()
+                    << hasAction(hud.hits, "home") << hasAction(hud.hits, "player:toggle");
+        return false;
+    }
+    hud.openModal("search");
+    hud.draw(archive, 500, 15.6);
+    const auto macScroll = hud.state()["compactScrollRect"].toObject();
+    const double macCapsuleTop = hud.glassSurfaces.front().bounds.top();
+    if (hud.glassSurfaces.size() != 2 || macScroll.isEmpty() ||
+        macScroll["y"].toDouble() + macScroll["height"].toDouble() > macCapsuleTop + .5) {
+        qCritical() << "macOS portrait search scroll check failed" << hud.glassSurfaces.size()
+                    << macScroll << macCapsuleTop;
+        return false;
+    }
+    hud.closeModal();
+    hud.glassBackend = NativeHud::GlassBackend::Frosted;
+    hud.draw(archive, 500, 16.);
+    if (!hud.glassSurfaces.isEmpty()) {
+        qCritical() << "Frosted fallback left glass surfaces" << hud.glassSurfaces.size();
+        return false;
+    }
+    return true;
+}
+
 bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     music.current = song(802);
@@ -1860,6 +2060,24 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     frame["glassCase"] = false;
     hud.draw(frame, 1920, 24.);
     return panels().isEmpty() && hud.state()["glassInsetColor"].toString().isEmpty();
+}
+
+bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    const auto record = [](const char *name, bool passed) {
+        if (!passed) {
+            qCritical() << "Native HUD check failed:" << name;
+        }
+        return passed;
+    };
+    bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
+    ok &= record("queue feedback material and progress clearance",
+                 checkQueueFeedbackMaterials(host, glyphs, content));
+    ok &= record("glass page motion and solid fallback", checkGlassPageMotion(host, glyphs, content));
+    ok &= record("Qt frosted panels, contrast and layout scope", checkFrostedHud(host, glyphs, content));
+    ok &= record("glass discovery and search inset colors", checkGlassInsetColors(host, glyphs, content));
+    ok &= record("portrait Liquid Glass surfaces and transport controls",
+                 checkPortraitLiquidGlass(host, glyphs, content));
+    return ok;
 }
 
 bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -4766,6 +4984,59 @@ static bool checkResponsiveTransitions() {
         qCritical() << "Long comments drag did not request dismissal";
         return false;
     }
+
+    ResponsiveHudTransition glassTransition;
+    const QJsonArray detail{QJsonArray{"text", "detail"}, QJsonArray{"restore"}};
+    const QJsonArray comments{QJsonArray{"text", "comments"}, QJsonArray{"restore"}};
+    const QJsonArray controls{QJsonArray{"text", "controls"}, QJsonArray{"restore"}};
+    const HudGlassSurface mini{.bounds = {80., 940., 780., 90.}, .commands = controls};
+    const HudGlassSurface tabs{.tabBar = HudGlassTabBar{.selectedIndex = 0}};
+    QVector<HudGlassSurface> surfaces;
+    using ScenePage = ResponsiveHudTransition::ScenePage;
+    commands = detail;
+    glassTransition.apply(commands, hits, "detail", 0., 1080., false, ScenePage::Song, 1., {}, &surfaces);
+    commands = comments;
+    surfaces = {mini, tabs};
+    glassTransition.apply(commands, hits, "comments", 1., 1080., false, ScenePage::Other, 1., background,
+                          &surfaces);
+    if (hudTextOpacity(commands, "comments") != 0. || surfaces.front().opacity != 0. ||
+        surfaces.front().offsetY != 0. || surfaces.back().acceptsInput) {
+        return false;
+    }
+    commands = comments;
+    surfaces = {mini, tabs};
+    glassTransition.apply(commands, hits, "comments", 1.23, 1080., false, ScenePage::Other, 1., background,
+                          &surfaces);
+    const double entering = hudTextOpacity(commands, "comments");
+    if (entering <= 0. || entering >= 1. || surfaces.front().opacity != entering ||
+        surfaces.back().opacity != entering || surfaces.back().departing || surfaces.front().commands != controls ||
+        surfaces.front().bounds != mini.bounds) {
+        return false;
+    }
+    commands = detail;
+    surfaces.clear();
+    glassTransition.apply(commands, hits, "detail", 2., 1080., false, ScenePage::Song, 1., background,
+                          &surfaces);
+    if (surfaces.size() != 2 || !surfaces.back().departing || !surfaces.back().tabBar->presented) {
+        return false;
+    }
+    commands = detail;
+    surfaces.clear();
+    glassTransition.apply(commands, hits, "detail", 2.23, 1080., false, ScenePage::Song, 1., background,
+                          &surfaces);
+    const double leaving = hudTextOpacity(commands, "comments");
+    if (leaving <= 0. || leaving >= 1. || surfaces.size() != 2 || surfaces.front().opacity != leaving ||
+        surfaces.back().opacity != leaving || surfaces.front().offsetY != 0. || surfaces.back().acceptsInput ||
+        !surfaces.back().tabBar->presented || !surfaces.back().departing) {
+        return false;
+    }
+    commands = detail;
+    surfaces.clear();
+    glassTransition.apply(commands, hits, "detail", 2.5, 1080., false, ScenePage::Song, 1., background,
+                          &surfaces);
+    if (!surfaces.isEmpty() || hasHudText(commands, "comments")) {
+        return false;
+    }
     return true;
 }
 
@@ -7032,12 +7303,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("collection playback and previous selection", checkCollectionPlaybackStatus(root, glyphs, content));
     ok &= record("desktop archive song list direct play", checkArchiveTrackListPlayback(host, glyphs, content));
     ok &= record("cover controls", checkCoverControls(host, glyphs, content));
-    ok &= record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
-    ok &= record("queue feedback material and progress clearance",
-                 checkQueueFeedbackMaterials(host, glyphs, content));
-    ok &= record("glass page motion and solid fallback", checkGlassPageMotion(host, glyphs, content));
-    ok &= record("Qt frosted panels, contrast and layout scope", checkFrostedHud(host, glyphs, content));
-    ok &= record("glass discovery and search inset colors", checkGlassInsetColors(host, glyphs, content));
+    ok &= checkHudGlassMaterials(host, glyphs, content);
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
@@ -8202,6 +8468,11 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--glass")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkHudGlassMaterials(host, glyphs, content) && checkResponsiveTransitions() ? 0 : 1;
+    }
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;
     }

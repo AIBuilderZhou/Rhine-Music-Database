@@ -25,6 +25,12 @@ class ResponsiveHudCanvas {
     double height;
     double unit;
     double contentBottom = 693;
+    void setInteractionBottom(double value) {
+        m_interactionBottom = value;
+    }
+    double interactionBottom() const {
+        return m_interactionBottom.value_or(contentBottom);
+    }
     QJsonArray ink;
     QJsonArray muted;
     QJsonArray line;
@@ -37,7 +43,6 @@ class ResponsiveHudCanvas {
     QPair<int, int> visibleRows(double top, double stride, int count) const;
     void fill(QRectF rect, QJsonArray color);
     void roundedFill(QRectF rect, double radius, QJsonArray color);
-    void roundedBorder(QRectF rect, double radius, QJsonArray color, double width = 1.);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
     void border(QRectF rect, QJsonArray color);
     void beginGlassSurface(QRectF rect, double radius);
@@ -61,6 +66,9 @@ class ResponsiveHudCanvas {
     void centered(QString value, double cx, double cy, double size, QString weight = "regular",
                   QJsonArray color = {});
     void icon(QString name, double x, double y, double size = 20, QJsonArray color = {});
+    void roundedSkipIcon(QPointF center, double height, double radius, double step, double direction,
+                         QJsonArray color = {});
+    void roundedPlayButton(QPointF center, double height, bool playing, bool loading, QJsonArray color = {});
     void image(QString key, QRectF rect);
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
@@ -92,5 +100,6 @@ class ResponsiveHudCanvas {
     double m_glassRadius = 0;
     bool m_inGlassSurface = false;
     double m_clipTop = 0;
+    std::optional<double> m_interactionBottom;
     bool m_content = false;
 };

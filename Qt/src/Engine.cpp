@@ -773,7 +773,12 @@ void Engine::setVisible(bool value) {
     m_gamepad.setEnabled(value);
     if (!value) {
 #ifdef Q_OS_DARWIN
-        if (m_appleHudGlass) {
+        // iOS 失去活跃状态时保留最后的窗口内容，供系统缩放和生成多任务快照。
+        bool clearGlass = true;
+#ifdef Q_OS_IOS
+        clearGlass = QGuiApplication::applicationState() == Qt::ApplicationActive;
+#endif
+        if (clearGlass && m_appleHudGlass) {
             m_appleHudGlass->clear();
         }
 #endif
@@ -834,6 +839,9 @@ void Engine::trimMemory() {
     retainHudImages(app->hud.glassPlayerSurface.commands);
     for (const auto &surface : app->hud.glassSurfaces) {
         retainHudImages(surface.commands);
+        if (surface.tabBar) {
+            retainedImages << surface.tabBar->cover;
+        }
     }
 #endif
     host.trimMemory(retainedImages);
@@ -1126,8 +1134,8 @@ void Engine::resize(double width, double height) {
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
     const bool nextCompact = (width / (height / 1080.)) < 1080.;
-    if (nextCompact != app->hud.compactLayout() && app->hud.glassBackend == NativeHud::GlassBackend::Apple &&
-        m_appleHudGlass) {
+    if (m_visible && nextCompact != app->hud.compactLayout() &&
+        app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
         m_appleHudGlass->clear();
     }
 #endif
@@ -1211,7 +1219,11 @@ void Engine::submitForm(QString account, QString captcha) {
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #ifdef Q_OS_DARWIN
     if (m_window != window || !m_appleHudGlass) {
-        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>() : nullptr;
+        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>([this](QString route) {
+            QMetaObject::invokeMethod(this, [this, route = std::move(route)] {
+                action(route);
+            }, Qt::QueuedConnection);
+        }) : nullptr;
     }
 #endif
     m_window = window;
@@ -2371,6 +2383,11 @@ void Engine::step(double time) {
     }
 #endif
     app->hud.glassBackend = glassBackend;
+#ifdef Q_OS_DARWIN
+    app->hud.nativeBottomBarInset = glassBackend == NativeHud::GlassBackend::Apple
+                                        ? m_appleHudGlass->bottomBarInset()
+                                        : std::nullopt;
+#endif
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
@@ -2389,6 +2406,9 @@ void Engine::step(double time) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
                                 object["state"].toObject(), m_glyphs, host);
+        if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
+            wake(false);
+        }
     }
 #endif
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();

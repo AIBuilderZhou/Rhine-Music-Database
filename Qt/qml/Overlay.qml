@@ -291,7 +291,12 @@ Item {
                         readonly property real unit: rhine.state.compactUnit || 1
                         Controls.RadioDelegate {
                             id: option
-                            readonly property color accent: rhine.state.dark ? "#f2ac29" : "#805600"
+                            readonly property color accent: {
+                                if (overlay.compactGlass) {
+                                    return "#6eb4ff";
+                                }
+                                return rhine.state.dark ? "#f2ac29" : "#805600";
+                            }
                             y: hitItem.modelData.fullTop - hitItem.area.y
                             width: hitItem.width / parent.unit
                             height: hitItem.modelData.fullHeight / parent.unit
@@ -544,7 +549,7 @@ Item {
             border.width: 1
             border.color: {
                 if (overlay.compactGlass) {
-                    return accountField.activeFocus ? "#c79b39" : "#32425e";
+                    return accountField.activeFocus ? "#6eb4ff" : "#32425e";
                 }
                 if (accountField.activeFocus) {
                     return "#929876";
@@ -589,7 +594,7 @@ Item {
             width: 170 * overlay.stageScale
             height: 55 * overlay.stageScale
             enabled: !rhine.state.loginBusy && rhine.state.smsRetrySeconds === 0 && accountField.text.length === 11
-            color: overlay.compactGlass ? "#c79b39" : "#777b60"
+            color: overlay.compactGlass ? "#6eb4ff" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
@@ -625,7 +630,7 @@ Item {
             border.width: 1
             border.color: {
                 if (overlay.compactGlass) {
-                    return captchaField.activeFocus ? "#c79b39" : "#32425e";
+                    return captchaField.activeFocus ? "#6eb4ff" : "#32425e";
                 }
                 if (captchaField.activeFocus) {
                     return "#929876";
@@ -664,7 +669,7 @@ Item {
             enabled: rhine.state.modal !== "login" || !rhine.state.loginBusy
             width: 170 * overlay.stageScale
             height: 36 * overlay.stageScale
-            color: overlay.compactGlass ? "#c79b39" : "#777b60"
+            color: overlay.compactGlass ? "#6eb4ff" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
@@ -861,7 +866,12 @@ Item {
             : overlay.glassPage && rhine.state.glassInsetColor ? rhine.state.glassInsetColor
             : (rhine.state.dark ? "#222924" : "#f0efe5")
         border.width: overlay.compactLayout ? 0 : Math.max(1, overlay.stageScale)
-        border.color: settingsSearchInput.activeFocus ? "#d5a348" : rhine.state.dark ? "#596052" : "#a4aa9a"
+        border.color: {
+            if (settingsSearchInput.activeFocus) {
+                return (overlay.compactGlass || overlay.glassPage) ? "#6eb4ff" : "#d5a348";
+            }
+            return rhine.state.dark ? "#596052" : "#a4aa9a";
+        }
         Text {
             objectName: "settingsSearchPlaceholder"
             anchors.fill: settingsSearchInput

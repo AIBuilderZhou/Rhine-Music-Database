@@ -37,7 +37,7 @@ QString collectionPlayRoute(const QJsonObject &item) {
 /** 主界面列表顶部；上方留给页头与真实场景，下方到迷你栏。 */
 double ResponsiveHudLayout::archiveListTop(bool appleGlass) const {
     // 宽而矮的竖屏不能再把列表压到半屏以下，否则四行会越过遮罩并挤掉底部导航命中区。
-    const double footerHeight = appleGlass ? GlassFooterHeight + 14. : BottomGestureInset + 110.;
+    const double footerHeight = appleGlass ? glassFooterHeight() + 14. : BottomGestureInset + 110.;
     return std::max(196., m_height - footerHeight - ArchiveRowHeight * 4);
 }
 /** 竖屏主界面：tab 列表取代资料卡与上下切换，收藏集导航移到页头右侧。 */
@@ -320,50 +320,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     const double infoIn = smooth((lyricProgress - .28) / .62);
     c.fields["songPanelTop"] = top / m_height;
     c.fields["songPanelTransition"] = layout.panelTransition / m_height;
-    const double body = top + layout.bodyOffset;
-    const double titleTop = top + 27.;
-    c.save();
-    c.alpha(infoOut);
-    const double titleX = 15. + 65. * infoEase;
-    const double titleY = titleTop + (layout.infoTop + 4. - titleTop) * infoEase;
-    const double titleSize = 30. + (17. - 30.) * infoEase;
-    const double titleWidth = 310. + (252. - 310.) * infoEase;
-    c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
-    const auto liked = s["selectedSongLiked"];
-    const double likeSize = 20. + 2. * infoEase;
-    const double likeTop = titleY + (titleSize - likeSize) * .5;
-    c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
-           liked.toBool() ? c.amber : c.ink);
-    if (infoOut > .05) {
-        for (const auto &action : model.primaryActions) {
-            if (action.route == "music:like") {
-                c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
-            }
-        }
-    }
-    const double metaTop = body + 69.;
-    const double artistX = 15. + 65. * infoEase;
-    const double artistY = metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
-    const double artistSize = 12. + (11. - 12.) * infoEase;
-    const double artistWidth = 310. + (252. - 310.) * infoEase;
-    c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
-    if (!model.album.isEmpty()) {
-        c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
-    }
     const bool playing = current && m_player.playing;
-    const double statusTop = body + 97.;
-    c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
-    QString playbackState = "尚未播放";
-    if (current) {
-        playbackState = "已暂停";
-        if (playbackFailed) {
-            playbackState = m_player.status;
-        } else if (m_player.loading) {
-            playbackState = "正在载入";
-        } else if (playing) {
-            playbackState = "正在播放";
-        }
-    }
     const auto quality = [&] {
         if (!current) {
             return model.quality;
@@ -379,9 +336,88 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
     const auto qualityDisplay =
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
-    c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
-    c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
-    c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+    const auto liked = s["selectedSongLiked"];
+    const double body = top + layout.bodyOffset;
+    c.save();
+    c.alpha(infoOut);
+    if (c.glass()) {
+        // 透明主题歌曲页只保留曲名、同字号柔和歌手名与整体居中对齐的爱心，去除重复的专辑/状态/音质与 STEREO。
+        const double baseTitleTop = layout.bodyOffset > 0. ? top + 27. : top + 38.;
+        const double baseArtistTop = baseTitleTop + (layout.bodyOffset > 0. ? 76. : 40.);
+        const double titleX = 20. + 60. * infoEase;
+        const double titleY = baseTitleTop + (layout.infoTop + 4. - baseTitleTop) * infoEase;
+        const double titleSize = 30. + (17. - 30.) * infoEase;
+        const double titleWidth = 310. + (252. - 310.) * infoEase;
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
+
+        const double artistX = 20. + 60. * infoEase;
+        const double artistY = baseArtistTop + (layout.infoTop + 28. - baseArtistTop) * infoEase;
+        const double artistSize = (30. + (11. - 30.) * infoEase) * (2. / 3.);
+        const double artistWidth = 310. + (252. - 310.) * infoEase;
+        const bool lightInk = c.ink.at(0).toDouble(1.) >= .5;
+        QJsonArray artistColor = lightInk ? QJsonArray{1., 1., 1., .28} : c.ink;
+        if (!lightInk) {
+            artistColor[3] = .22;
+        }
+        c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", artistColor);
+
+        const double likeSize = 20. + 2. * infoEase;
+        const double likeX = 373. - likeSize;
+        const double blockCenterY = (titleY + artistY + artistSize) * .5;
+        const double likeTop = blockCenterY - likeSize * .5;
+        c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
+               liked.toBool() ? c.amber : c.ink);
+        if (infoOut > .05) {
+            for (const auto &action : model.primaryActions) {
+                if (action.route == "music:like") {
+                    c.hit({likeX - 16., likeTop - 16., 52., 52.}, action.route, action.label);
+                }
+            }
+        }
+    } else {
+        const double titleTop = top + 27.;
+        const double titleX = 15. + 65. * infoEase;
+        const double titleY = titleTop + (layout.infoTop + 4. - titleTop) * infoEase;
+        const double titleSize = 30. + (17. - 30.) * infoEase;
+        const double titleWidth = 310. + (252. - 310.) * infoEase;
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
+        const double likeSize = 20. + 2. * infoEase;
+        const double likeTop = titleY + (titleSize - likeSize) * .5;
+        c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
+               liked.toBool() ? c.amber : c.ink);
+        if (infoOut > .05) {
+            for (const auto &action : model.primaryActions) {
+                if (action.route == "music:like") {
+                    c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
+                }
+            }
+        }
+        const double metaTop = body + 69.;
+        const double artistX = 15. + 65. * infoEase;
+        const double artistY = metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
+        const double artistSize = 12. + (11. - 12.) * infoEase;
+        const double artistWidth = 310. + (252. - 310.) * infoEase;
+        c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
+        if (!model.album.isEmpty()) {
+            c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
+        }
+        const double statusTop = body + 97.;
+        c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
+        QString playbackState = "尚未播放";
+        if (current) {
+            playbackState = "已暂停";
+            if (playbackFailed) {
+                playbackState = m_player.status;
+            } else if (m_player.loading) {
+                playbackState = "正在载入";
+            } else if (playing) {
+                playbackState = "正在播放";
+            }
+        }
+        c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
+        c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
+        c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+    }
     c.restore();
 
     // 歌词模式端点：封面、标题与歌手移动到顶部；专辑和状态信息淡出。
@@ -440,58 +476,120 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         };
         const double progressTop = layout.progressTop;
         const auto utilityInk = c.ink;
-        c.text(current ? time(m_player.positionMs) : "00:00", 15, progressTop, 13, 100, "demibold", c.ink);
-        auto progressCaption = c.ink;
-        progressCaption[3] = .72;
-        c.centered("PLAYBACK POSITION", 196.5, progressTop + 5, 8, "demibold", progressCaption);
-        c.rightText(current ? time(m_player.durationMs) : model.duration, 376, progressTop, 13, "demibold",
-                    c.ink);
         const double fraction = current && m_player.durationMs > 0
                                     ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.)
                                     : 0.;
-        const double trackY = progressTop + 28.;
-        auto trackColor = c.ink;
-        trackColor[3] = .38;
-        c.fill({15, trackY, 361, 2}, trackColor);
-        c.fill({15, trackY, 361 * fraction, 2}, c.amber);
-        c.fill({13.5 + 361 * fraction, trackY - 4, 3, 10}, c.ink);
-        auto tickColor = c.ink;
-        tickColor[3] = .55;
-        auto tickLabel = c.ink;
-        tickLabel[3] = .78;
-        for (int tick = 0; tick <= 20; ++tick) {
-            const bool major = tick % 5 == 0;
-            c.fill({15 + tick * 18.05, trackY + 7, .6, major ? 8. : 4.}, tickColor);
-            const int labelIndex = tick / 5;
-            if (major && labelIndex > 0 && labelIndex < 4 && current && m_player.durationMs > 0) {
-                const double tickMs = m_player.durationMs * (tick / 20.);
-                c.centered(time(tickMs), 15 + 361 * (tick / 20.), trackY + 23, 7, "demibold", tickLabel);
+        if (c.glass()) {
+            const auto clockText = [](double ms) {
+                const qint64 seconds = qint64(std::max(0., ms) / 1000.);
+                return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+            };
+            const bool canSeek = current && m_player.seekable && m_player.durationMs > 0;
+            const double expansion = canSeek ? std::clamp(s["glassSeekFocus"].toDouble(0.), 0., 1.) : 0.;
+            constexpr double restThickness = 4.;
+            constexpr double expandedThickness = 11.;
+            const double thickness = std::lerp(restThickness, expandedThickness, expansion);
+            const double trackCenterY = progressTop + 10.;
+            const QRectF track(20., trackCenterY - thickness / 2., 353., thickness);
+            const bool lightInk = c.ink.at(0).toDouble(1.) >= .5;
+            const QJsonArray playedColor = lightInk ? QJsonArray{1., 1., 1., 1.} : c.ink;
+            QJsonArray railColor = playedColor;
+            railColor[3] = lightInk ? .28 : .22;
+            c.roundedFill(track, thickness / 2., railColor);
+            if (fraction > 0.) {
+                c.save();
+                c.clip({track.left(), track.top(), track.width() * fraction, track.height()});
+                c.roundedFill(track, thickness / 2., playedColor);
+                c.restore();
             }
+            if (canSeek) {
+                c.field("seek", {20., trackCenterY - 18., 353., 36.});
+            }
+            const double timeY = trackCenterY + expandedThickness / 2. + 7.;
+            QJsonArray timeColor = playedColor;
+            timeColor[3] = std::lerp(.58, .96, expansion);
+            c.text(current ? clockText(m_player.positionMs) : QStringLiteral("0:00"), 20., timeY, 11., 100.,
+                   "demibold", timeColor);
+            QString remainingText = QStringLiteral("0:00");
+            if (current && m_player.durationMs > 0) {
+                remainingText = QStringLiteral("−") +
+                                clockText(std::max(0., m_player.durationMs - m_player.positionMs));
+            } else if (!model.duration.isEmpty()) {
+                remainingText = QStringLiteral("−") + model.duration;
+            }
+            c.rightText(remainingText, 373., timeY, 11., "demibold", timeColor);
+            if (!qualityDisplay.isEmpty()) {
+                const double badgeW =
+                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 136.);
+                const QRectF badgeRect(196.5 - badgeW / 2., timeY - 2., badgeW, 18.);
+                QJsonArray badgeBg = playedColor;
+                badgeBg[3] = .15;
+                QJsonArray badgeFg = playedColor;
+                badgeFg[3] = .88;
+                c.roundedFill(badgeRect, 5., badgeBg);
+                c.centered(qualityDisplay, 196.5, badgeRect.center().y(), 9.5, "demibold", badgeFg);
+            }
+            const double centerY = layout.transportTop + 38.;
+            c.roundedSkipIcon({85., centerY}, 23.4, 1.82, 20., -1., playedColor);
+            c.roundedPlayButton({196.5, centerY}, 36.4, playing, current && m_player.loading, playedColor);
+            c.roundedSkipIcon({308., centerY}, 23.4, 1.82, 20., 1., playedColor);
+            c.hit({57., centerY - 26., 56., 52.}, "player:prev", "上一首");
+            c.hit({160., centerY - 32., 73., 64.}, current ? "player:toggle" : "music:play",
+                  playing ? "暂停" : "播放");
+            c.hit({280., centerY - 26., 56., 52.}, "player:next", "下一首");
+        } else {
+            c.text(current ? time(m_player.positionMs) : "00:00", 15, progressTop, 13, 100, "demibold",
+                   c.ink);
+            auto progressCaption = c.ink;
+            progressCaption[3] = .72;
+            c.centered("PLAYBACK POSITION", 196.5, progressTop + 5, 8, "demibold", progressCaption);
+            c.rightText(current ? time(m_player.durationMs) : model.duration, 376, progressTop, 13, "demibold",
+                        c.ink);
+            const double trackY = progressTop + 28.;
+            auto trackColor = c.ink;
+            trackColor[3] = .38;
+            c.fill({15, trackY, 361, 2}, trackColor);
+            c.fill({15, trackY, 361 * fraction, 2}, c.amber);
+            c.fill({13.5 + 361 * fraction, trackY - 4, 3, 10}, c.ink);
+            auto tickColor = c.ink;
+            tickColor[3] = .55;
+            auto tickLabel = c.ink;
+            tickLabel[3] = .78;
+            for (int tick = 0; tick <= 20; ++tick) {
+                const bool major = tick % 5 == 0;
+                c.fill({15 + tick * 18.05, trackY + 7, .6, major ? 8. : 4.}, tickColor);
+                const int labelIndex = tick / 5;
+                if (major && labelIndex > 0 && labelIndex < 4 && current && m_player.durationMs > 0) {
+                    const double tickMs = m_player.durationMs * (tick / 20.);
+                    c.centered(time(tickMs), 15 + 361 * (tick / 20.), trackY + 23, 7, "demibold", tickLabel);
+                }
+            }
+            if (current && m_player.seekable) {
+                c.field("seek", {15, trackY - 18, 361, 44});
+            }
+            // 进度刻度与底部分割线之间的净空间重新取中，避免播放键偏下。
+            const double centerY = layout.transportTop + 47.;
+            auto ringLine = c.ink;
+            ringLine[3] = .72;
+            auto ringInner = ringLine;
+            ringInner[3] = .56;
+            for (const auto &ring :
+                 {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
+                const auto color = ring.width() > 80 ? ringLine : ringInner;
+                c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
+            }
+            auto button = current ? m_player : PlayerBar::State{.boxedPlayButton = m_player.boxedPlayButton};
+            // 统一播放页始终使用透明双环，方框播放键偏好只影响桌面播放栏。
+            button.boxedPlayButton = false;
+            PlayerBar::appendPlayButton(c.commands, button, {196.5, centerY}, 52, c.ink, c.paper);
+            c.commands.append(QJsonArray{"ellipse", c.amber, 210.5, centerY - 39, 5, 5});
+            c.icon("transport-prev", 101, centerY - 12, 24, c.ink);
+            c.icon("transport-next", 268, centerY - 12, 24, c.ink);
+            c.hit({92, centerY - 24, 48, 48}, "player:prev", "上一首");
+            c.hit({160, centerY - 32, 73, 68}, current ? "player:toggle" : "music:play",
+                  playing ? "暂停" : "播放");
+            c.hit({256, centerY - 24, 48, 48}, "player:next", "下一首");
         }
-        if (current && m_player.seekable) {
-            c.field("seek", {15, trackY - 18, 361, 44});
-        }
-        // 进度刻度与底部分割线之间的净空间重新取中，避免播放键偏下。
-        const double centerY = layout.transportTop + 47.;
-        auto ringLine = c.ink;
-        ringLine[3] = .72;
-        auto ringInner = ringLine;
-        ringInner[3] = .56;
-        for (const auto &ring : {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
-            const auto color = ring.width() > 80 ? ringLine : ringInner;
-            c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
-        }
-        auto button = current ? m_player : PlayerBar::State{.boxedPlayButton = m_player.boxedPlayButton};
-        // 统一播放页始终使用透明双环，方框播放键偏好只影响桌面播放栏。
-        button.boxedPlayButton = false;
-        PlayerBar::appendPlayButton(c.commands, button, {196.5, centerY}, 52, c.ink, c.paper);
-        c.commands.append(QJsonArray{"ellipse", c.amber, 210.5, centerY - 39, 5, 5});
-        c.icon("transport-prev", 101, centerY - 12, 24, c.ink);
-        c.icon("transport-next", 268, centerY - 12, 24, c.ink);
-        c.hit({92, centerY - 24, 48, 48}, "player:prev", "上一首");
-        c.hit({160, centerY - 32, 73, 68}, current ? "player:toggle" : "music:play",
-              playing ? "暂停" : "播放");
-        c.hit({256, centerY - 24, 48, 48}, "player:next", "下一首");
         const double utilityTop = layout.utilityTop;
         auto divider = c.ink;
         divider[3] = .25;
@@ -649,12 +747,12 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
     const QJsonArray errorText = m.dark ? c.amber : QJsonArray{153. / 255., 67. / 255., 32. / 255., 1.};
     auto separator = ink;
     separator[3] = .3;
-    const QRectF contentClip{0, 130, 393, std::max(0., c.contentBottom - 130)};
+    const QRectF hitClip{0, 130, 393, std::max(0., c.interactionBottom() - 130)};
     const QRectF railViewport{20, 130, 353, std::max(0., c.contentBottom - 130)};
     m_discoverSwipeZones = {};
 
     const auto zone = [&](const QString &group, const QRectF &rect) {
-        const auto visible = rect.intersected(contentClip);
+        const auto visible = rect.intersected(hitClip);
         if (visible.width() >= 8 && visible.height() >= 8) {
             m_discoverSwipeZones.append(QJsonObject{{"group", group},
                                                     {"x", visible.x() * c.unit},
@@ -665,7 +763,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
     };
     const auto visibleHit = [&](const QRectF &rect, const QRectF &clip, const QString &action,
                                 const QString &name) {
-        const auto target = rect.intersected(clip).intersected(contentClip);
+        const auto target = rect.intersected(clip).intersected(hitClip);
         if (target.width() >= 8 && target.height() >= 8) {
             c.hit(target, action, name);
         }
@@ -856,7 +954,7 @@ double ResponsiveHudLayout::queue(ResponsiveHudCanvas &c, bool newScope, const Q
         y += 62;
     }
     return std::max(y + m_scroll + 20,
-                    409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.contentBottom - 158);
+                    409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.interactionBottom() - 158);
 }
 
 /** 移动端本地音频缓存管理页：延续播放队列布局，支持查看大小、音质、上限步进与多选删除。 */

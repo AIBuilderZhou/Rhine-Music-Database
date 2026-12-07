@@ -378,11 +378,14 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
 
 /** 共用歌曲信息、图标和命中坐标，外壳与进度条由各主题组合。 */
 Drawing renderControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs, double cornerRadius,
-                       const QJsonArray &muted, const QJsonArray &line) {
+                       const QJsonArray &muted, const QJsonArray &line, const QJsonArray &accent) {
     Painter paint(glyphs, dark);
     if (!muted.isEmpty()) {
         paint.muted = muted;
         paint.line = line;
+    }
+    if (!accent.isEmpty()) {
+        paint.amber = accent;
     }
     paintControls(paint, state, row, cornerRadius);
     output(paint, state, row);

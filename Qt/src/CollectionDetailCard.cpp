@@ -26,6 +26,9 @@ class Painter {
             line = {0.30, 0.34, 0.29, 1};
             soft = {0.16, 0.20, 0.16, 1};
             inverse = {0.12, 0.15, 0.13, 1};
+            if (model.glass) {
+                amber = {110. / 255., 180. / 255., 255. / 255., 1.};
+            }
         }
     }
 
@@ -54,7 +57,7 @@ class Painter {
     QJsonArray line{0.80, 0.808, 0.753, 1};
     QJsonArray soft{0.898, 0.906, 0.855, 1};
     QJsonArray inverse{0.973, 0.969, 0.933, 1};
-    const QJsonArray amber{0.835, 0.639, 0.282, 1};
+    QJsonArray amber{0.835, 0.639, 0.282, 1};
 
     void label(const QString &value, double x, double y, double size, const QJsonArray &color,
                const QString &weight = "regular", double tracking = 0) {

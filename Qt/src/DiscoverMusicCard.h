@@ -37,6 +37,7 @@ struct Model {
     QJsonArray inset;
     QRectF bounds;
     bool dark = false;
+    bool glass = false;
     QString tab;
     QString status;
     bool loading = false;

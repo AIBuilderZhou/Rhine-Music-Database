@@ -746,7 +746,7 @@ void NativeHud::prepareCompactSettings() {
 void NativeHud::desktopSettingsPanel(bool glass) {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const auto viewport = desktopSettingsViewport();
-    const auto accent = QJsonArray{0.835, 0.639, 0.282, 1};
+    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
     const auto color = ink();
     const auto soft = fade(color, .065);
     const auto line = fade(color, .23);
@@ -971,7 +971,8 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         fill(left, cardTop, cardWidth, height, tint);
         hit(left, cardTop, cardWidth, height, "provider:" + id, name);
         if (selected) {
-            const auto accent = dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1};
+            const auto accent =
+                glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
             fill(left, cardTop, 3, height, accent);
         }
         limited(label + (selected ? " / ACTIVE" : ""),

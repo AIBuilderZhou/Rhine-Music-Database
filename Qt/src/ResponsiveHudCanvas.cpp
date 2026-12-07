@@ -35,6 +35,68 @@ QString roundedRectPath(const QRectF &rect, double radius) {
         .arg(l + r - c)
         .arg(l);
 }
+
+QString roundedTrianglePath(double cx, double cy, double height, double radius, double direction) {
+    constexpr double halfSqrt3 = 0.8660254037844386;
+    constexpr double arcKappa = 0.769800358919501;
+    const double r = std::clamp(radius, 0.08, height * 0.28);
+    const double side = std::max(0.1, height - 2. * r);
+    const double width = halfSqrt3 * side + 2. * r;
+    const double kr = arcKappa * r;
+    const double d = direction < 0. ? -1. : 1.;
+    const auto px = [&](double lx) { return cx + d * lx; };
+    const auto py = [&](double ly) { return cy + ly; };
+
+    const double c1x = -width / 2. + r;
+    const double c1y = -side / 2.;
+    const double c2x = c1x;
+    const double c2y = side / 2.;
+    const double c3x = width / 2. - r;
+
+    const double l1x = -width / 2.;
+    const double l1y = c1y;
+    const double l2x = -width / 2.;
+    const double l2y = c2y;
+    const double u1x = c1x + 0.5 * r;
+    const double u1y = c1y - halfSqrt3 * r;
+    const double u3x = c3x + 0.5 * r;
+    const double u3y = -halfSqrt3 * r;
+    const double b3x = c3x + 0.5 * r;
+    const double b3y = halfSqrt3 * r;
+    const double b2x = c2x + 0.5 * r;
+    const double b2y = c2y + halfSqrt3 * r;
+
+    return QStringLiteral("M %1 %2 L %3 %4 "
+                          "C %5 %6 %7 %8 %9 %10 "
+                          "L %11 %12 "
+                          "C %13 %14 %15 %16 %17 %18 "
+                          "L %19 %20 "
+                          "C %21 %22 %23 %24 %1 %2 Z")
+        .arg(px(l2x), 0, 'f', 2)
+        .arg(py(l2y), 0, 'f', 2)
+        .arg(px(l1x), 0, 'f', 2)
+        .arg(py(l1y), 0, 'f', 2)
+        .arg(px(l1x), 0, 'f', 2)
+        .arg(py(l1y - kr), 0, 'f', 2)
+        .arg(px(u1x - halfSqrt3 * kr), 0, 'f', 2)
+        .arg(py(u1y - 0.5 * kr), 0, 'f', 2)
+        .arg(px(u1x), 0, 'f', 2)
+        .arg(py(u1y), 0, 'f', 2)
+        .arg(px(u3x), 0, 'f', 2)
+        .arg(py(u3y), 0, 'f', 2)
+        .arg(px(u3x + halfSqrt3 * kr), 0, 'f', 2)
+        .arg(py(u3y + 0.5 * kr), 0, 'f', 2)
+        .arg(px(b3x + halfSqrt3 * kr), 0, 'f', 2)
+        .arg(py(b3y - 0.5 * kr), 0, 'f', 2)
+        .arg(px(b3x), 0, 'f', 2)
+        .arg(py(b3y), 0, 'f', 2)
+        .arg(px(b2x), 0, 'f', 2)
+        .arg(py(b2y), 0, 'f', 2)
+        .arg(px(b2x - halfSqrt3 * kr), 0, 'f', 2)
+        .arg(py(b2y + 0.5 * kr), 0, 'f', 2)
+        .arg(px(l2x), 0, 'f', 2)
+        .arg(py(l2y + kr), 0, 'f', 2);
+}
 } // namespace
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
@@ -42,9 +104,9 @@ ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h,
     : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass),
       m_appleGlass(dark && glass && appleGlass) {
     paper = paperColor(dark, glass);
-    amber = {.780, .608, .224, 1};
     if (m_glass) {
-        // 竖屏透明主题沿用 3D 场景的深蓝底色，并派生同色相的层级表面与分隔线。
+        // 竖屏透明主题沿用 3D 场景的深蓝底色，搭配冰空蓝强调色与同色相层级表面。
+        amber = {110. / 255., 180. / 255., 255. / 255., 1};
         ink = {236. / 255., 241. / 255., 248. / 255., 1};
         muted = {154. / 255., 168. / 255., 190. / 255., 1};
         line = {50. / 255., 66. / 255., 94. / 255., 1};
@@ -53,6 +115,7 @@ ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h,
         terminal = {28. / 255., 39. / 255., 59. / 255., 1};
         terminalText = {236. / 255., 241. / 255., 248. / 255., 1};
     } else {
+        amber = {.780, .608, .224, 1};
         ink = dark ? QJsonArray{.925, .933, .886, 1} : QJsonArray{.082, .110, .090, 1};
         muted = dark ? QJsonArray{.63, .68, .60, 1} : QJsonArray{.404, .431, .388, 1};
         line = dark ? QJsonArray{.23, .28, .24, 1} : QJsonArray{.741, .753, .702, 1};
@@ -98,12 +161,6 @@ void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
         return;
     }
     commands.append(QJsonArray{"fill-path", roundedRectPath(r, radius), c});
-}
-void ResponsiveHudCanvas::roundedBorder(QRectF r, double radius, QJsonArray c, double width) {
-    if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
-        return;
-    }
-    commands.append(QJsonArray{"path", roundedRectPath(r, radius), width, c});
 }
 void ResponsiveHudCanvas::beginGlassSurface(QRectF rect, double radius) {
     if (m_inGlassSurface || rect.isEmpty()) {
@@ -271,25 +328,57 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         {"close", "M 6 6 L 18 18 M 6 18 L 18 6"},
         {"user", "M 16 6 C 16 12 8 12 8 6 C 8 0 16 0 16 6 Z M 4 22 C 4 12 20 12 20 22"},
         {"more", "M 5 12 L 6 12 M 11 12 L 12 12 M 17 12 L 18 12"},
-        {"sort", "M 4 6 L 20 6 M 7 12 L 17 12 M 10 18 L 14 18"},
-        {"fast-forward-filled",
-         "M 2.5 5.6 L 12.2 12 L 2.5 18.4 Z M 12.2 5.6 L 21.9 12 L 12.2 18.4 Z"}};
+        {"sort", "M 4 6 L 20 6 M 7 12 L 17 12 M 10 18 L 14 18"}};
     commands.append(QJsonArray{"save"});
     commands.append(QJsonArray{"translate", x, y});
     commands.append(QJsonArray{"scale", size / 24, size / 24});
-    if (name == "heart-filled" || name == "song-heart-filled" || name == "fast-forward-filled") {
-        QString pathName = name;
-        if (name == "song-heart-filled") {
-            pathName = "song-heart";
-        } else if (name == "heart-filled") {
-            pathName = "heart";
-        }
-        commands.append(QJsonArray{"fill-path", paths[pathName], color.isEmpty() ? ink : color});
+    const auto resolved = color.isEmpty() ? ink : color;
+    if (name == "heart-filled" || name == "song-heart-filled") {
+        const QString pathName = name == "song-heart-filled" ? QStringLiteral("song-heart")
+                                                             : QStringLiteral("heart");
+        commands.append(QJsonArray{"fill-path", paths[pathName], resolved});
     } else {
-        commands.append(
-            QJsonArray{"path", paths.value(name, paths["more"]), 1.5, color.isEmpty() ? ink : color});
+        commands.append(QJsonArray{"path", paths.value(name, paths["more"]), 1.5, resolved});
     }
     commands.append(QJsonArray{"restore"});
+}
+void ResponsiveHudCanvas::roundedSkipIcon(QPointF center, double height, double radius, double step,
+                                          double direction, QJsonArray color) {
+    const auto resolved = color.isEmpty() ? ink : color;
+    const double d = direction < 0. ? -1. : 1.;
+    commands.append(QJsonArray{
+        "fill-path", roundedTrianglePath(center.x() - d * step * .5, center.y(), height, radius, d), resolved});
+    commands.append(QJsonArray{
+        "fill-path", roundedTrianglePath(center.x() + d * step * .5, center.y(), height, radius, d), resolved});
+}
+void ResponsiveHudCanvas::roundedPlayButton(QPointF center, double height, bool playing, bool loading,
+                                           QJsonArray color) {
+    const auto resolved = color.isEmpty() ? ink : color;
+    if (loading) {
+        const double dot = std::max(4., height * .14);
+        const double gap = height * .28;
+        for (const double dx : {-gap, 0., gap}) {
+            commands.append(
+                QJsonArray{"ellipse", resolved, center.x() + dx - dot / 2., center.y() - dot / 2., dot, dot});
+        }
+        return;
+    }
+    if (!playing) {
+        commands.append(QJsonArray{
+            "fill-path", roundedTrianglePath(center.x(), center.y(), height, height * .075, 1.), resolved});
+        return;
+    }
+    const double barHeight = height * .96;
+    const double barWidth = height * .28;
+    const double barGap = height * .25;
+    const double barRadius = barWidth * .28;
+    const double leftX = center.x() - barGap / 2. - barWidth;
+    const double rightX = center.x() + barGap / 2.;
+    const double topY = center.y() - barHeight / 2.;
+    commands.append(
+        QJsonArray{"fill-path", roundedRectPath({leftX, topY, barWidth, barHeight}, barRadius), resolved});
+    commands.append(
+        QJsonArray{"fill-path", roundedRectPath({rightX, topY, barWidth, barHeight}, barRadius), resolved});
 }
 void ResponsiveHudCanvas::image(QString key, QRectF r) {
     if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
@@ -303,7 +392,8 @@ void ResponsiveHudCanvas::roundedImage(QString key, QRectF r, double radius) {
 }
 void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObject details) {
     if (m_content) {
-        r = r.intersected(QRectF(0, m_clipTop, 393, std::max(0., contentBottom - m_clipTop)));
+        const double bottom = interactionBottom();
+        r = r.intersected(QRectF(0, m_clipTop, 393, std::max(0., bottom - m_clipTop)));
     }
     if (action.isEmpty() || r.isEmpty()) {
         return;
@@ -319,7 +409,8 @@ void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObje
 }
 void ResponsiveHudCanvas::field(QString name, QRectF r) {
     if (m_content) {
-        r = r.intersected(QRectF(0, m_clipTop, 393, std::max(0., contentBottom - m_clipTop)));
+        const double bottom = interactionBottom();
+        r = r.intersected(QRectF(0, m_clipTop, 393, std::max(0., bottom - m_clipTop)));
     }
     if (r.isEmpty()) {
         return;
@@ -395,7 +486,11 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     const double titleRight = playAction.isEmpty() && remove.isEmpty() ? 333 : 300;
     const double titleWidth = titleRight - left - 8;
     if (titleNote.isEmpty()) {
-        text(title, left, y + 12, 14, titleWidth, "demibold", current ? QJsonArray{.455, .333, .098, 1} : ink);
+        QJsonArray titleColor = ink;
+        if (current) {
+            titleColor = m_glass ? amber : QJsonArray{.455, .333, .098, 1};
+        }
+        text(title, left, y + 12, 14, titleWidth, "demibold", titleColor);
     } else {
         constexpr double noteSize = 11.;
         constexpr double gap = 4.;
@@ -449,7 +544,7 @@ void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &co
     rightText("RL–004", 370, 29, 7, "regular", muted);
     text(title, titleLeft, 66, 23, titleLeft == 20. ? 290. : 356. - titleLeft, "demibold");
     fill({20, 101, 25, 14}, amber);
-    centered(code, 32.5, 108, 8, "demibold", ink);
+    centered(code, 32.5, 108, 8, "demibold", m_glass ? paper : ink);
     text(identifier, 53, 104, 7, 265, "regular", muted);
     fill({20, 120, 353, .6}, ink);
     auto calibration = line;
