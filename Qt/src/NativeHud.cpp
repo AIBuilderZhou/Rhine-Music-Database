@@ -799,6 +799,12 @@ void NativeHud::drawLandscapePage(double width) {
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
 void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+    if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
+        musicCollection = 2;
+        activeGroup.clear();
+        listOffset = 0;
+        resetResultViews();
+    }
     if (stageWidth != m_settingsStageWidth) {
         stopSettingsFlick();
         stopCompactFlick();
@@ -1176,7 +1182,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["userName"] = m_music->nickname;
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
-    mobile["collectionLabels"] = QJsonArray::fromStringList(m_music->columns);
+    QJsonArray collectionLabels;
+    for (int lane = 0; lane < m_music->columns.size(); ++lane) {
+        collectionLabels.append(m_music->laneVisible(lane) ? QJsonValue(m_music->columns.at(lane)) : QJsonValue{});
+    }
+    mobile["collectionLabels"] = collectionLabels;
     mobile["collectionTitle"] = m_music->columns.value(musicCollection);
     mobile["provider"] = m_music->provider;
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
@@ -1192,9 +1202,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             sourceLane = directory->parentLane;
         }
     }
-    const int columnIndex = m_music->sourceOrder().indexOf(sourceLane) + 1;
+    const auto sourceOrder = m_music->sourceOrder();
+    const int columnIndex = sourceOrder.indexOf(sourceLane) + 1;
     QJsonArray archiveSources;
-    for (const int lane : m_music->sourceOrder()) {
+    for (const int lane : sourceOrder) {
         archiveSources.append(QJsonObject{
             {"lane", lane}, {"label", m_music->columns.value(lane)}, {"selected", lane == sourceLane}});
     }
