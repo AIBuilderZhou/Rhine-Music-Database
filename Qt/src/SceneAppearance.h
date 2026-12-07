@@ -14,6 +14,8 @@ class SceneAppearance {
     QVector<int> pickingMeshes;
     SceneMath::Vector boundsCenter{0, 1.85, 0};
     SceneMath::Vector boundsTopCenter{0, 3.7, 0};
+    SceneMath::Vector boundsMinimum{0, 0, 0};
+    SceneMath::Vector boundsMaximum{0, 0, 0};
     double boundsRadius = 3.3;
     QJsonObject floor(double theme) const;
     static QJsonArray color(QString hex);

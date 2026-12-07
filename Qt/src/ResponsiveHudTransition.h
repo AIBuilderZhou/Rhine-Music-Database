@@ -1,6 +1,8 @@
 #pragma once
+#include "HudGlassSurface.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QVector>
 #include <algorithm>
 #include <cmath>
 
@@ -25,7 +27,16 @@ class ResponsiveHudTransition {
     }
     void apply(QJsonArray &commands, QJsonArray &hits, QString key, double time, double height, bool reduced,
                ScenePage scenePage = ScenePage::Other, double sceneProgress = 0,
-               const QJsonArray &background = {}) {
+               const QJsonArray &background = {}, QVector<HudGlassSurface> *glassSurfaces = nullptr) {
+        const auto transformGlass = [](QVector<HudGlassSurface> &surfaces, double opacity, double offset = 0.,
+                                       bool departing = false) {
+            for (auto &surface : surfaces) {
+                surface.opacity *= opacity;
+                surface.offsetY += offset;
+                surface.acceptsInput = false;
+                surface.departing = departing;
+            }
+        };
         if (reduced) {
             if (key != m_key || m_returning) {
                 m_drag = 0;
@@ -33,10 +44,16 @@ class ResponsiveHudTransition {
             m_key = key;
             m_scenePage = scenePage;
             m_last = commands;
+            if (glassSurfaces) {
+                m_lastGlass = *glassSurfaces;
+            } else {
+                m_lastGlass.clear();
+            }
             m_start = -1;
             m_sceneRunning = false;
             m_followScene = false;
             m_old = {};
+            m_oldGlass.clear();
             if (m_drag > 0) {
                 QJsonArray moved;
                 if (!background.isEmpty()) {
@@ -50,6 +67,9 @@ class ResponsiveHudTransition {
                 moved.append(QJsonArray{"restore"});
                 commands = moved;
                 hits = {};
+                if (glassSurfaces) {
+                    transformGlass(*glassSurfaces, 1., m_drag);
+                }
             }
             return;
         }
@@ -57,6 +77,9 @@ class ResponsiveHudTransition {
             m_key = key;
             m_scenePage = scenePage;
             m_last = commands;
+            if (glassSurfaces) {
+                m_lastGlass = *glassSurfaces;
+            }
             return;
         }
         if (key != m_key || scenePage != m_scenePage) {
@@ -65,6 +88,7 @@ class ResponsiveHudTransition {
             m_enteringScene = m_scenePage == ScenePage::Archive && scenePage == ScenePage::Song;
             m_followScene = m_enteringScene || (m_scenePage == ScenePage::Song && scenePage == ScenePage::Archive);
             m_old = m_last;
+            m_oldGlass = m_lastGlass;
             m_fromPage = isFullPage(m_key);
             m_toPage = isFullPage(key);
             m_drag = 0;
@@ -76,10 +100,16 @@ class ResponsiveHudTransition {
             if (!m_followScene && !m_fromPage && !m_toPage) {
                 m_start = -1;
                 m_old = {};
+                m_oldGlass.clear();
                 m_sceneRunning = false;
             }
         }
         m_last = commands;
+        if (glassSurfaces) {
+            m_lastGlass = *glassSurfaces;
+        } else {
+            m_lastGlass.clear();
+        }
         if (m_returning) {
             m_drag *= std::exp(-std::max(0., time - m_lastTime) * 16);
             if (m_drag < .5) {
@@ -99,6 +129,7 @@ class ResponsiveHudTransition {
         if (progress >= 1 && m_drag == 0) {
             // 稳态保留原数组的隐式共享，不逐条复制或添加无效变换。
             m_old = {};
+            m_oldGlass.clear();
             return;
         }
         const double eased = 1 - std::pow(1 - progress, 3);
@@ -117,14 +148,48 @@ class ResponsiveHudTransition {
             result.append(QJsonArray{"restore"});
         };
         if (progress < 1 && (m_fromPage || m_toPage)) {
-            // 评论整页只动画目标页，静态纸色底仍固定在下方。
-            layer(commands, eased, m_toPage ? height * (1 - eased) : 18 * (1 - eased));
+            const bool enteringGlassPage = glassSurfaces && !glassSurfaces->isEmpty();
+            const double offset = m_toPage && !enteringGlassPage ? height * (1 - eased) : 18 * (1 - eased);
+            layer(commands, eased, offset);
+            if (glassSurfaces) {
+                if (enteringGlassPage) {
+                    transformGlass(*glassSurfaces, eased);
+                } else if (!m_oldGlass.isEmpty()) {
+                    // 退出评论时，列表和玻璃底栏必须来自同一个旧页面。
+                    const double outgoingOffset = -18. * eased;
+                    layer(m_old, 1. - eased, outgoingOffset);
+                    *glassSurfaces = m_oldGlass;
+                    transformGlass(*glassSurfaces, 1. - eased, 0., true);
+                }
+            }
         } else if (progress < 1) {
-            layer(m_old, 1 - eased, -18 * eased);
-            layer(commands, eased, 24 * (1 - eased));
+            // 资料库与歌曲详情共用底部空间，先淡出旧页，再淡入新页，避免两套控件叠在一起。
+            const bool sharedControls = m_followScene && glassSurfaces &&
+                                        (!glassSurfaces->isEmpty() || !m_oldGlass.isEmpty());
+            const double outgoingOpacity = sharedControls
+                                               ? std::pow(std::max(0., 1. - 2. * progress), 3)
+                                               : 1. - eased;
+            const double incomingOpacity = sharedControls
+                                               ? 1. - std::pow(std::min(1., 2. * (1. - progress)), 3)
+                                               : eased;
+            layer(m_old, outgoingOpacity, -18 * (1. - outgoingOpacity));
+            layer(commands, incomingOpacity, 24 * (1. - incomingOpacity));
+            if (glassSurfaces) {
+                // 底栏固定在原位，透明度跟随所属列表的转场进度。
+                if (!glassSurfaces->isEmpty()) {
+                    transformGlass(*glassSurfaces, incomingOpacity);
+                } else if (!m_oldGlass.isEmpty()) {
+                    *glassSurfaces = m_oldGlass;
+                    transformGlass(*glassSurfaces, outgoingOpacity, 0., true);
+                }
+            }
         } else {
             layer(commands, 1, m_drag);
+            if (glassSurfaces && m_drag > 0.) {
+                transformGlass(*glassSurfaces, 1., m_drag);
+            }
             m_old = {};
+            m_oldGlass.clear();
         }
         commands = result;
         // 过渡中的内容尚未抵达目标位置，禁止点中其最终位置的按钮。
@@ -142,6 +207,8 @@ class ResponsiveHudTransition {
     ScenePage m_scenePage = ScenePage::Other;
     QJsonArray m_last;
     QJsonArray m_old;
+    QVector<HudGlassSurface> m_lastGlass;
+    QVector<HudGlassSurface> m_oldGlass;
     double m_start = -1;
     double m_drag = 0;
     double m_lastTime = 0;

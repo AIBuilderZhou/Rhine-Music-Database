@@ -1172,6 +1172,9 @@ add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegres
                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                               --archive-playback-source)
 set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
+set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_plugin_initialization_regression COMMAND RhineNativeHudRegression
                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                          --plugin-initialization)
@@ -1180,6 +1183,10 @@ add_test(NAME qt_netease_playlist_state_regression COMMAND RhineNativeHudRegress
                                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                           --netease-playlist-state)
 set_tests_properties(qt_netease_playlist_state_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_personal_liked_collection_regression COMMAND RhineNativeHudRegression
+                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                               --personal-liked-collection)
+set_tests_properties(qt_personal_liked_collection_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
 target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)

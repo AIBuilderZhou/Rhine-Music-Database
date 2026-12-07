@@ -29,10 +29,12 @@ PlayerBar::Drawing GlassPlayerBar::render(const PlayerBar::State &state, const Q
                                           bool frosted) {
     const auto muted = dark ? QJsonArray{.83, .86, .80, 1} : QJsonArray{.23, .26, .24, 1};
     const auto line = dark ? QJsonArray{.60, .63, .57, 1} : QJsonArray{.31, .35, .31, 1};
+    const auto accent = dark ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
+                             : QJsonArray{34. / 255., 102. / 255., 190. / 255., 1.};
     const bool glass = nativeSurface || frosted;
     auto drawing = glass
-                       ? PlayerBar::renderControls(state, row, dark, glyphs, CornerRadius, muted, line)
-                       : PlayerBar::renderControls(state, row, dark, glyphs, CornerRadius);
+                       ? PlayerBar::renderControls(state, row, dark, glyphs, CornerRadius, muted, line, accent)
+                       : PlayerBar::renderControls(state, row, dark, glyphs, CornerRadius, {}, {}, accent);
     if (!glass) {
         const auto paper = dark ? QJsonArray{.133, .161, .137, 1} : QJsonArray{.933, .937, .894, 1};
         drawing.commands.prepend(QJsonArray{"fill-path", roundedRect(row, CornerRadius), paper});

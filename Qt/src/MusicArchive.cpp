@@ -620,6 +620,11 @@ void MusicLibrary::refreshDesktopArchive() {
         }
         for (auto i = m_archiveEntries.begin(); i != m_archiveEntries.end();) {
             if (!keep.contains(i.key())) {
+                // 原生喜欢歌单到达后，切歌时也不把旧的应用生成列重新挂到发现列上。
+                if (i->lane == 1 && i.key() == m_archivePlaybackKey) {
+                    m_archivePlaybackFolder.reset();
+                    m_archivePlaybackKey.clear();
+                }
                 i = m_archiveEntries.erase(i);
             } else {
                 ++i;

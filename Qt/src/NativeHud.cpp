@@ -63,7 +63,7 @@ QColor readablePrimary(const QColor &background) {
     return contrastRatio(dark, background) >= contrastRatio(light, background) ? dark : light;
 }
 
-QJsonObject semanticColors(const QColor &background) {
+QJsonObject semanticColors(const QColor &background, bool glassCase) {
     const auto primary = readablePrimary(background);
     auto muted = blendColor(primary, background, .28);
     if (contrastRatio(muted, background) < 3.) {
@@ -76,10 +76,11 @@ QJsonObject semanticColors(const QColor &background) {
             line = primary;
         }
     }
-    const QColor darkGold(154, 108, 22);
-    const QColor lightGold(238, 191, 83);
-    const auto amber =
-        contrastRatio(darkGold, background) >= contrastRatio(lightGold, background) ? darkGold : lightGold;
+    const QColor darkAccent = glassCase ? QColor(34, 102, 190) : QColor(154, 108, 22);
+    const QColor lightAccent = glassCase ? QColor(110, 180, 255) : QColor(238, 191, 83);
+    const auto amber = contrastRatio(darkAccent, background) >= contrastRatio(lightAccent, background)
+                           ? darkAccent
+                           : lightAccent;
     return {{"ink", colorArray(primary)},
             {"muted", colorArray(muted)},
             {"line", colorArray(line)},
@@ -119,13 +120,13 @@ QColor averageBand(const QImage &image, double start, double end) {
     return QColor::fromRgbF(red / total, green / total, blue / total);
 }
 
-QJsonObject adaptiveColorGroups(const QImage &image) {
+QJsonObject adaptiveColorGroups(const QImage &image, bool glassCase) {
     if (image.isNull()) {
         return {};
     }
-    return {{"top", semanticColors(averageBand(image, 0., .28))},
-            {"lyrics", semanticColors(averageBand(image, .24, .74))},
-            {"controls", semanticColors(averageBand(image, .62, 1.))}};
+    return {{"top", semanticColors(averageBand(image, 0., .28), glassCase)},
+            {"lyrics", semanticColors(averageBand(image, .24, .74), glassCase)},
+            {"controls", semanticColors(averageBand(image, .62, 1.), glassCase)}};
 }
 
 QJsonArray blendColorArrays(const QJsonArray &first, const QJsonArray &second, double amount) {
@@ -169,7 +170,7 @@ QJsonArray NativeHud::ink() const {
 }
 
 QColor NativeHud::glassInsetColor() const {
-    if (m_glassBackend == GlassBackend::None) {
+    if (m_glassBackend == GlassBackend::None || m_responsive.compact()) {
         return {};
     }
     const auto background = frame["background"].toArray();
@@ -190,6 +191,13 @@ QColor NativeHud::glassInsetColor() const {
 QJsonArray NativeHud::glassInsetFill() const {
     const auto color = glassInsetColor();
     return color.isValid() ? colorArray(color) : QJsonArray{};
+}
+QJsonArray NativeHud::glassAccent(const QJsonArray &fallback) const {
+    if (!frame["glassCase"].toBool()) {
+        return fallback;
+    }
+    return dark ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
+                : QJsonArray{34. / 255., 102. / 255., 190. / 255., 1.};
 }
 void NativeHud::op(QJsonArray command) {
     if (!m_contentSink) {
@@ -571,6 +579,7 @@ QJsonObject NativeHud::sourceState() const {
         {"searchListWidth", bounds.width() - 106},
         {"searchListHeight", ResultListBottom - ResultListTop},
         {"playerBounds", rect(playerBounds)},
+        {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
         {"nativeGlassPage", !glassPageSurface.bounds.isEmpty()},
@@ -624,15 +633,17 @@ QJsonObject NativeHud::sourceState() const {
 
 /** 根据当前封面分区域生成前景语义色；封面切换时平滑过渡，避免控件闪烁。 */
 void NativeHud::updateLyricsColors(double time) {
+    const bool glassCase = frame["glassCase"].toBool();
     QString coverKey = m_music->coverImage;
     if (coverKey.isEmpty()) {
         coverKey = m_music->player.coverImage;
     }
-    if (!coverKey.isEmpty() && coverKey != m_lyricsColorCoverKey) {
+    if (!coverKey.isEmpty() && (coverKey != m_lyricsColorCoverKey || glassCase != m_lyricsColorGlass)) {
         const QImage image = m_host->image(coverKey);
-        const auto target = adaptiveColorGroups(image);
+        const auto target = adaptiveColorGroups(image, glassCase);
         if (!target.isEmpty()) {
             m_lyricsColorCoverKey = coverKey;
+            m_lyricsColorGlass = glassCase;
             m_lyricsColorFrom = m_lyricsColors;
             m_lyricsColorTarget = target;
             if (m_lyricsColors.isEmpty() || reduced) {
@@ -788,6 +799,12 @@ void NativeHud::drawLandscapePage(double width) {
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
 void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+    if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
+        musicCollection = 2;
+        activeGroup.clear();
+        listOffset = 0;
+        resetResultViews();
+    }
     if (stageWidth != m_settingsStageWidth) {
         stopSettingsFlick();
         stopCompactFlick();
@@ -863,12 +880,15 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     frame = next;
     glassPlayerSurface = {};
     glassQueueFeedbackSurface = {};
-    m_glassBackend = !compactLayout && actualStageWidth > 1080. && frame["glassCase"].toBool()
-                         ? glassBackend
-                         : GlassBackend::None;
+    glassSurfaces = {};
+    const bool landscapeGlass = !compactLayout && actualStageWidth > 1080.;
+    const bool compactGlass = compactLayout && dark && frame["mode"] != "boot" &&
+                              glassBackend == GlassBackend::Apple;
+    m_glassBackend = frame["glassCase"].toBool() && (landscapeGlass || compactGlass)
+                         ? glassBackend : GlassBackend::None;
     m_frostedPagePainted = false;
     m_glassPlayerActive = false;
-    if (!frame["glassCase"].toBool() || compactLayout || frame["mode"] == "boot") {
+    if (!frame["glassCase"].toBool() || frame["mode"] == "boot") {
         m_glassSeekExpanded = false;
         m_glassSeekMotion = {};
     }
@@ -942,8 +962,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                  : QStringLiteral("info")) +
             ":" + discoverScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query +
             ":" + searchViewScope;
-        const bool home = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
-        m_responsive.prepare(scope, home);
+        const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
+                          !lyricsMode && !commentsMode;
+        m_glassSeekMotion.sample(time);
+        m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
+                             nativeBottomBarInset.value_or(0.));
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
             if (modal == "player") {
@@ -965,6 +988,12 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         playerBar(0, 984, width);
         drawMobile(time, scope, actualStageWidth);
+        m_glassPlayerActive = dark && frame["glassCase"].toBool() &&
+                              (m_responsive.showsSongPage() || modal == "player" || lyricsMode);
+        if (!m_glassPlayerActive && m_glassSeekExpanded) {
+            m_glassSeekExpanded = false;
+            m_glassSeekMotion = {};
+        }
         if (shortcutSettingsVisible()) {
             paintShortcutSettings(actualStageWidth);
         }
@@ -1053,8 +1082,13 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const double left = std::clamp(anchorX - (compact ? 24. : width / 2), 12., maxLeft);
     const double tip = std::clamp(anchorX - left, 12., width - 12.);
-    const auto foreground = colorArray(QColor::fromRgb(dark ? 0xECEEE2 : 0x222A25));
-    const auto accent = colorArray(QColor::fromRgb(dark ? 0xD5A348 : 0x805600));
+    const bool compactGlass = compact && dark && frame["glassCase"].toBool();
+    QColor foregroundColor = QColor::fromRgb(dark ? 0xECEEE2 : 0x222A25);
+    if (compactGlass) {
+        foregroundColor = QColor::fromRgb(0xECF1F8);
+    }
+    const auto foreground = colorArray(foregroundColor);
+    const auto accent = glassAccent(colorArray(QColor::fromRgb(dark ? 0xD5A348 : 0x805600)));
     const bool appleGlass = m_glassBackend == GlassBackend::Apple;
     const QRectF panel(left, top, width, height);
     constexpr double glassRadius = 10.;
@@ -1070,8 +1104,14 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     translate(left * unit, top * unit);
     scale(unit, unit);
     if (m_glassBackend == GlassBackend::None) {
-        const auto surface = colorArray(QColor::fromRgb(dark ? 0x131C18 : 0xF1F0E7));
-        const auto edge = colorArray(QColor::fromRgb(dark ? 0x3B473D : 0xCCCEC0));
+        QColor surfaceColor = QColor::fromRgb(dark ? 0x131C18 : 0xF1F0E7);
+        QColor edgeColor = QColor::fromRgb(dark ? 0x3B473D : 0xCCCEC0);
+        if (compactGlass) {
+            surfaceColor = QColor::fromRgb(0x0E1420);
+            edgeColor = QColor::fromRgb(0x32425E);
+        }
+        const auto surface = colorArray(surfaceColor);
+        const auto edge = colorArray(edgeColor);
         const auto outline = QStringLiteral("M 0 0 H %1 V %2 H %3 L %4 %5 L %6 %2 H 0 Z")
                                  .arg(width)
                                  .arg(height)
@@ -1088,12 +1128,17 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
          foreground);
     restore();
     if (appleGlass) {
-        glassQueueFeedbackSurface = {panel, glassRadius, std::move(commands)};
+        glassQueueFeedbackSurface = {
+            QRectF(left * unit, top * unit, width * unit, height * unit),
+            glassRadius * unit,
+            std::move(commands),
+        };
         commands.swap(underlay);
     }
     if (m_glassBackend != GlassBackend::None) {
         save();
-        translate(left + tip, panel.bottom() + 3.);
+        translate((left + tip) * unit, (panel.bottom() + 3.) * unit);
+        scale(unit, unit);
         op({"path", "M -4 0 L 0 4 L 4 0", 1.4, accent});
         restore();
     }
@@ -1105,6 +1150,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         commentsMode = false;
     }
     auto mobile = sourceState();
+    mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
+    if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {
+        mobile["nativeBottomBarInset"] = *nativeBottomBarInset;
+    }
+    mobile["glassSeekFocus"] = m_glassSeekMotion.opacity;
     mobile["viewerFrosted"] = frame["viewerState"].toObject()["surface"] == "frosted";
     mobile["lyricsMode"] = lyricsMode;
     mobile["commentsMode"] = commentsMode;
@@ -1132,7 +1182,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["userName"] = m_music->nickname;
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
-    mobile["collectionLabels"] = QJsonArray::fromStringList(m_music->columns);
+    QJsonArray collectionLabels;
+    for (int lane = 0; lane < m_music->columns.size(); ++lane) {
+        collectionLabels.append(m_music->laneVisible(lane) ? QJsonValue(m_music->columns.at(lane)) : QJsonValue{});
+    }
+    mobile["collectionLabels"] = collectionLabels;
     mobile["collectionTitle"] = m_music->columns.value(musicCollection);
     mobile["provider"] = m_music->provider;
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
@@ -1148,9 +1202,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             sourceLane = directory->parentLane;
         }
     }
-    const int columnIndex = m_music->sourceOrder().indexOf(sourceLane) + 1;
+    const auto sourceOrder = m_music->sourceOrder();
+    const int columnIndex = sourceOrder.indexOf(sourceLane) + 1;
     QJsonArray archiveSources;
-    for (const int lane : m_music->sourceOrder()) {
+    for (const int lane : sourceOrder) {
         archiveSources.append(QJsonObject{
             {"lane", lane}, {"label", m_music->columns.value(lane)}, {"selected", lane == sourceLane}});
     }
@@ -1277,7 +1332,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstall"] = pluginInstall;
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
-    m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs);
+    m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }
@@ -1305,10 +1360,21 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     QJsonArray pageBackground;
     if (m_mobileTransition.needsBackground(pageKey)) {
-        pageBackground = {"fill", ResponsiveHudCanvas::paperColor(dark), 0, 0, stageWidth, 1080};
+        pageBackground = {"fill", ResponsiveHudCanvas::paperColor(dark, frame["glassCase"].toBool()), 0, 0,
+                          stageWidth, 1080};
     }
     m_mobileTransition.apply(commands, hits, pageKey, time, 1080, reduced, scenePage,
-                             frame["detail"].toDouble(), pageBackground);
+                             frame["detail"].toDouble(), pageBackground, &glassSurfaces);
+    if (!glassSurfaces.isEmpty() && shortcutSettingsVisible()) {
+        const double visibility = std::clamp(1. - m_shortcutSettingsMotion.opacity, 0., 1.);
+        for (auto &surface : glassSurfaces) {
+            surface.opacity *= visibility;
+            surface.acceptsInput = false;
+            if (surface.tabBar && m_shortcutSettingsOpen) {
+                surface.tabBar->presented = false;
+            }
+        }
+    }
 
     // 列表滚动把固定槽位上的歌曲交给原有选择流程；下一帧再绘制新的选中状态。
     if (const int selection = m_responsive.takeArchiveSelection(); selection >= 0) {

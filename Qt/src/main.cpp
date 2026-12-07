@@ -70,6 +70,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -467,6 +468,13 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
  * 离线测试与正式播放沿用同一入口，资源只从独立应用读取。
  */
 int main(int argc, char **argv) {
+#ifdef Q_OS_WIN
+    const bool taskbarSelfTest = std::any_of(argv + 1, argv + argc, [](const char *arg) {
+        return std::strcmp(arg, "--taskbar-self-test") == 0;
+    });
+    // 自检使用独立的绿色版目录，保留到引擎、应用与诊断对象退出后。
+    std::optional<QTemporaryDir> taskbarTestDirectory;
+#endif
 #if RHINE_SENTRY
     QElapsedTimer sentryStartup;
     sentryStartup.start();
@@ -474,7 +482,17 @@ int main(int argc, char **argv) {
     // 诊断对象必须比应用实例更晚析构，保留窗口与 GPU 资源销毁阶段的崩溃采集。
     CrashDiagnostics crashDiagnostics;
 #ifdef Q_OS_WIN
-    const auto storageError = AppStorage::initializePortable(AppStorage::executableDirectory());
+    auto storageDirectory = AppStorage::executableDirectory();
+    if (taskbarSelfTest) {
+        taskbarTestDirectory.emplace(QDir::temp().filePath(QStringLiteral("rhine-taskbar-test-XXXXXX")));
+        if (!taskbarTestDirectory->isValid()) {
+            std::fprintf(stderr, "Cannot create isolated taskbar test directory: %s\n",
+                         taskbarTestDirectory->errorString().toUtf8().constData());
+            return 1;
+        }
+        storageDirectory = taskbarTestDirectory->path();
+    }
+    const auto storageError = AppStorage::initializePortable(storageDirectory);
     if (!storageError.isEmpty()) {
         std::fprintf(stderr, "%s\n", storageError.toUtf8().constData());
         return 1;
@@ -816,7 +834,7 @@ int main(int argc, char **argv) {
     const bool offline =
         test || args.contains("--offline") || qEnvironmentVariableIntValue("RHINE_OFFLINE") == 1;
 #ifdef Q_OS_WIN
-    if (args.contains("--taskbar-self-test")) {
+    if (taskbarSelfTest) {
         Engine direct(root, true);
         return runWindowsTaskbarChecks(direct) ? 0 : 1;
     }
@@ -1168,6 +1186,14 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
+#ifdef Q_OS_MACOS
+            configureMacImmersiveWindow(shell->window());
+            updateMacWindowAppearance(shell->window(), backend->state()["dark"].toBool());
+            QObject::connect(backend.get(), &Engine::stateChanged, shell->window(),
+                             [window = shell->window(), raw = backend.get()] {
+                                 updateMacWindowAppearance(window, raw->state()["dark"].toBool());
+                             });
+#endif
 #ifdef Q_OS_WIN
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
@@ -1248,6 +1274,13 @@ int main(int argc, char **argv) {
     applyWindowsRoundedCorners(window);
 #endif
     backend->setWindow(window);
+#ifdef Q_OS_MACOS
+    configureMacImmersiveWindow(window);
+    updateMacWindowAppearance(window, backend->state()["dark"].toBool());
+    QObject::connect(backend.get(), &Engine::stateChanged, window, [window, raw = backend.get()] {
+        updateMacWindowAppearance(window, raw->state()["dark"].toBool());
+    });
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     std::unique_ptr<DesktopTray> tray;
     tray = std::make_unique<DesktopTray>(window, backend.get(), &application);

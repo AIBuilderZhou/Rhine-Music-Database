@@ -6,6 +6,7 @@
 #include <QSet>
 #include <array>
 #include <memory>
+#include <optional>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -35,14 +36,17 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void initializePreview();
     void releasePreview();
     void updatePreview();
+    void updateTitle();
     QImage previewImage(QSize bounds) const;
     bool handlePreviewEvent(const MSG &event, qintptr *result);
     HWND toolbarHandle() const;
     Engine *m_engine;
     QPointer<QWindow> m_window;
     HWND m_handle = nullptr;
+    std::optional<QString> m_windowCaption;
     std::unique_ptr<QWindow> m_previewWindow;
     HWND m_previewHandle = nullptr;
+    std::optional<QString> m_previewCaption;
     QString m_previewCoverKey;
     QImage m_previewCover;
     ITaskbarList3 *m_taskbar = nullptr;
@@ -50,6 +54,7 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     QSet<quintptr> m_readyWindows;
     bool m_comInitialized = false;
     bool m_buttonsAdded = false;
+    bool m_showTrackTitle = false;
     int m_lastState = -1;
     std::array<HICON, 6> m_icons{};
 };

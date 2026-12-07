@@ -773,7 +773,12 @@ void Engine::setVisible(bool value) {
     m_gamepad.setEnabled(value);
     if (!value) {
 #ifdef Q_OS_DARWIN
-        if (m_appleHudGlass) {
+        // iOS 失去活跃状态时保留最后的窗口内容，供系统缩放和生成多任务快照。
+        bool clearGlass = true;
+#ifdef Q_OS_IOS
+        clearGlass = QGuiApplication::applicationState() == Qt::ApplicationActive;
+#endif
+        if (clearGlass && m_appleHudGlass) {
             m_appleHudGlass->clear();
         }
 #endif
@@ -832,6 +837,12 @@ void Engine::trimMemory() {
 #ifdef Q_OS_DARWIN
     retainHudImages(app->hud.glassPageSurface.commands);
     retainHudImages(app->hud.glassPlayerSurface.commands);
+    for (const auto &surface : app->hud.glassSurfaces) {
+        retainHudImages(surface.commands);
+        if (surface.tabBar) {
+            retainedImages << surface.tabBar->cover;
+        }
+    }
 #endif
     host.trimMemory(retainedImages);
     scene.trimMemory();
@@ -1121,10 +1132,11 @@ void Engine::resize(double width, double height) {
     m_width = width;
     m_height = height;
 #ifdef Q_OS_DARWIN
-    // 先移除原生视图，避免竖屏首帧仍被上一布局的玻璃覆盖。
-    if (width <= height && app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
+    // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
+    const bool nextCompact = (width / (height / 1080.)) < 1080.;
+    if (m_visible && nextCompact != app->hud.compactLayout() &&
+        app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
         m_appleHudGlass->clear();
-        app->hud.glassBackend = NativeHud::GlassBackend::None;
     }
 #endif
     m_sceneViewportDirty = true;
@@ -1207,7 +1219,11 @@ void Engine::submitForm(QString account, QString captcha) {
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #ifdef Q_OS_DARWIN
     if (m_window != window || !m_appleHudGlass) {
-        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>() : nullptr;
+        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>([this](QString route) {
+            QMetaObject::invokeMethod(this, [this, route = std::move(route)] {
+                action(route);
+            }, Qt::QueuedConnection);
+        }) : nullptr;
     }
 #endif
     m_window = window;
@@ -2076,7 +2092,23 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (const auto picked = scene.archivePick(point.x(), point.y());
                 picked && picked->x() == done.position) {
                 cancelArchiveSwipePlayback();
-                app->hud.clickArchiveDisc(picked->y());
+                // 用**曲目身份**换算出目录下标再点选：场景给的是"该列内序号"，
+                // 而点选入口吃的是当前目录下标；两者在分页/排序/临时列下会错位，
+                // 表现就是点在 A 上却选中隔壁那张（#117）。换算不到时退回原序号。
+                const auto cell = scene.pick(point.x(), point.y());
+                const auto song = cell ? scene.archiveSongAt(cell->lane, cell->row) : QJsonObject{};
+                int target = picked->y();
+                if (!song.isEmpty()) {
+                    const auto identity = PlaybackQueue::identity(song);
+                    const auto items = music.libraryItems();
+                    for (int index = 0; index < items.size(); ++index) {
+                        if (PlaybackQueue::identity(items.at(index).toObject()) == identity) {
+                            target = index;
+                            break;
+                        }
+                    }
+                }
+                app->hud.clickArchiveDisc(target);
             }
         }
     }
@@ -2347,10 +2379,10 @@ void Engine::step(double time) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (m_width > m_height && scene.glassCase() && m_renderWindow) {
+    if (scene.glassCase() && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (api != QSGRendererInterface::Metal && api != QSGRendererInterface::Unknown &&
-            api != QSGRendererInterface::Null) {
+        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+            api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }
 #ifdef Q_OS_DARWIN
@@ -2367,6 +2399,11 @@ void Engine::step(double time) {
     }
 #endif
     app->hud.glassBackend = glassBackend;
+#ifdef Q_OS_DARWIN
+    app->hud.nativeBottomBarInset = glassBackend == NativeHud::GlassBackend::Apple
+                                        ? m_appleHudGlass->bottomBarInset()
+                                        : std::nullopt;
+#endif
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
@@ -2383,8 +2420,11 @@ void Engine::step(double time) {
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
-                                app->hud.glassQueueFeedbackSurface, object["state"].toObject(), m_glyphs,
-                                host);
+                                app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
+                                object["state"].toObject(), m_glyphs, host);
+        if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
+            wake(false);
+        }
     }
 #endif
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();

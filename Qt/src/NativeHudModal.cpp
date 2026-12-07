@@ -144,7 +144,7 @@ void NativeHud::paintModal(double width, bool glass) {
         hit(bounds.x(), y, bounds.width(), bounds.height(), "noop", "");
         auto muted = ink();
         muted[3] = dark ? 0.65 : 0.58;
-        const QJsonArray amber{0.863, 0.651, 0.227, 1};
+        const QJsonArray amber = glassAccent({0.863, 0.651, 0.227, 1});
         text("定时停止播放", x, y + 18, 17, "demibold");
         QString summary;
         if (m_sleepTimer.mode() == SleepTimerController::Mode::Countdown) {
@@ -560,8 +560,10 @@ void NativeHud::pluginsPanel(double x, double y, double width) {
     const auto installedRight = left + usable;
     auto muted = ink();
     muted[3] = dark ? 0.7 : 0.62;
-    const auto accent = dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.835, 0.639, 0.282, 1};
-    const auto accentText = dark ? QJsonArray{0.8, 0.73, 0.48, 1} : QJsonArray{0.502, 0.337, 0.0, 1};
+    const auto accent =
+        glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.835, 0.639, 0.282, 1});
+    const auto accentText =
+        glassAccent(dark ? QJsonArray{0.8, 0.73, 0.48, 1} : QJsonArray{0.502, 0.337, 0.0, 1});
     auto structure = ink();
     structure[3] = dark ? 0.55 : 0.42;
     const auto marketplace = m_host->pluginMarketplaceState();
@@ -902,7 +904,8 @@ void NativeHud::qualityChoice(const QString &id, int number, double x, double y,
         return;
     }
     const auto height = featured ? 174. : 57.;
-    const auto accent = dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1};
+    const auto accent =
+        glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
     auto tint = accent;
     tint[3] = selected ? 0.18 : 0.055;
     if (featured || selected) {
@@ -962,7 +965,8 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     } else if (player.trial) {
         actual = "试听片段";
     }
-    const auto accent = dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1};
+    const auto accent =
+        glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
     fill(left, y + 195, 3, 48, accent);
     text("实际音源 / SOURCE", left + 17, y + 199, 10, "demibold", 0.6);
     text(actual, left + 17, y + 219, 18, "demibold");

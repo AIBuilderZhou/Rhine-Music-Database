@@ -32,6 +32,7 @@ class WindowsTransitionPlayer {
     bool isSeeking() const;
     bool isSeekable() const;
     QJsonObject diagnosticState() const;
+    QJsonObject streamTransportState() const;
     qint64 duration() const;
     qint64 position() const;
     double playbackOffsetFrom(qint64 sourceMs) const;
@@ -51,6 +52,7 @@ class WindowsTransitionPlayer {
     bool takeTempoRestored();
 
   private:
+    friend class AudioPlayerRegression;
     explicit WindowsTransitionPlayer(AudioPlayer *current = nullptr);
     double toPlayback(double sourceMs) const;
     double toSource(double playbackMs) const;

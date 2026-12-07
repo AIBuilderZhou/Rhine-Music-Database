@@ -335,6 +335,53 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         return QJsonArray{std::floor((value.x + 1) * m_width / 2 + 0.5),
                           std::floor((1 - value.y) * m_height / 2 + 0.5)};
     };
+    // 每张可见卡片的屏幕中心与半宽（#103 诊断）：拾取改成 2D 命中前，先确认
+    // 这些投影出来的栅格和画出来的一致——行距是否均匀、列宽是否合理都看这里。
+    // 诊断栅格：每张可见卡要额外投影 14 个点并组装 JSON，只有开诊断时才建（验收检查会开）。
+    const bool buildPickRects = m_diagnostics;
+    QJsonArray pickRects;
+    for (qsizetype index = 0; buildPickRects && index < m_drawnCells.size(); ++index) {
+        const auto projection = m_projection * m_view * m_drawnMatrices.at(index);
+        // 投影**拾取带**那一层（y≈3.25、z≈0.1），不是卡片中心 y=2.1：
+        // 两层不一致时，这张栅格图证明不了拾取对应关系。
+        const auto at = [&](double lx) {
+            const auto value = projection.point({lx, 3.25, 0.1});
+            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
+        };
+        const auto centre = at(0.);
+        const auto left = at(-2.6);
+        const auto right = at(2.6);
+        // 拾取带的屏幕四边形（顺序：左上、右上、右下、左下）与整卡四边形，供验收检查
+        // 用纯几何判"这个像素上画着哪张卡"，不再靠半宽估算。
+        const auto quadOf = [&](const Matrix &cardMatrix, double lowY, double highY, double z) {
+            const auto project = [&](double lx, double ly) {
+                const auto value = (m_projection * m_view * cardMatrix).point({lx, ly, z});
+                return QJsonArray{(value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2};
+            };
+            return QJsonArray{project(-2.5, highY), project(2.5, highY), project(2.5, lowY),
+                              project(-2.5, lowY)};
+        };
+        const auto band = quadOf(m_drawnMatrices.at(index), 2.86, 3.30, 0.1);
+        const auto full = quadOf(m_drawnMatrices.at(index), -0.3, 4.1, 0.0);
+        const auto lower = m_appearance.boundsMinimum;
+        const auto upper = m_appearance.boundsMaximum;
+        QJsonArray hull;
+        for (int mask = 0; mask < 8; ++mask) {
+            const auto value = (m_projection * m_view * m_drawnMatrices.at(index))
+                                   .point({(mask & 1) ? upper.x : lower.x, (mask & 2) ? upper.y : lower.y,
+                                           (mask & 4) ? upper.z : lower.z});
+            hull.append(QJsonArray{(value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2});
+        }
+        pickRects.append(QJsonObject{{"lane", m_drawnCells.at(index).lane},
+                                     {"row", m_drawnCells.at(index).row},
+                                     {"track", archiveTrackIndex(m_drawnCells.at(index))},
+                                     {"x", centre.x()},
+                                     {"y", centre.y()},
+                                     {"halfWidth", std::abs(right.x() - left.x()) / 2},
+                                     {"quad", band},
+                                     {"fullQuad", full},
+                                     {"hull", hull}});
+    }
     frame["stats"] =
         QJsonObject{{"loaded", true},
                     {"fieldOfView", m_fov},
@@ -352,6 +399,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                     {"returningFiles", m_returning.size()},
                     {"pulses", pulses},
                     {"clearance", m_clearance},
+                    {"pickRects", pickRects},
                     {"coordinateOrigin", cell(m_origin)},
                     {"holdingArchive", m_holding}};
     static const bool traceCameraTail = qEnvironmentVariableIntValue("RHINE_CAMERA_TAIL_TRACE") == 1;

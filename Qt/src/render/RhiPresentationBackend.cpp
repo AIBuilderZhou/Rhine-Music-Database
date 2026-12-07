@@ -44,6 +44,12 @@ class RhiPresentationBackend final : public PresentationBackend {
                            Qt::WindowCloseButtonHint);
 #else
         m_window->setSurfaceType(QSurface::MetalSurface);
+#ifdef Q_OS_MACOS
+        m_window->setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+                           Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint |
+                           Qt::WindowFullscreenButtonHint | Qt::ExpandedClientAreaHint |
+                           Qt::NoTitleBarBackgroundHint);
+#endif
 #endif
         m_window->setTitle(QStringLiteral("RHINE MUSIC DATABASE"));
 #ifndef Q_OS_IOS

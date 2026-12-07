@@ -62,7 +62,7 @@ vec4 effect() {
             }
             frosted = outputColor(aces(frosted / total, mix(.76, .98, theme)));
             float body = smoothstep(backend.y - transition * .35, backend.y + transition, v_uv.y);
-            vec3 tint = mix(vec3(.933, .925, .894), vec3(.075, .110, .094), theme);
+            vec3 tint = mix(vec3(.933, .925, .894), vec3(14, 20, 32) / 255.0, theme);
             float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
             vec3 acrylic = mix(frosted, tint, mix(.46, .82, body)) + grain * .002;
             rgb = mix(rgb, acrylic, fade);
