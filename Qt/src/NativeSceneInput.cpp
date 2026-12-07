@@ -37,47 +37,101 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
     if (decorativeArchive()) {
         return std::nullopt;
     }
-    // 资料库（只做资料库，和主题无关）：用真实几何算每张卡露出的可见面 —— 前表面
-    // （z=0.206 的矩形）∪ 左侧盒脊（x=−2.501 的窄面，z 0.017..0.206）；覆盖光标的多张卡里
-    // 取离眼睛最近的那一张（= 画在最上面的）。选中/归位中的卡片单独绘制，也必须参与。
+    const auto inverse = (m_projection * m_view).inverse();
+    const auto direction =
+        (inverse.point({x / m_width * 2 - 1, -y / m_height * 2 + 1, 0.5}) - m_eye).normalized();
+    // 资料库：可见面用模型真实包围盒算 —— 卡片在本地是轴对齐盒子，8 个角投影后的凸包就是
+    // 它在屏幕上画出来的轮廓（盒脊本来就是盒子的一部分，自然包含，不再另写面板常数）。覆盖
+    // 光标的多张卡里取射线进入盒子最近的那张，也就是画在最上面的那张。选中/归位中的卡也参与。
     if (archiveLayout() && m_mode == "archive") {
-        const auto project = [&](const Matrix &cardMatrix, double lx, double ly, double lz) {
-            const auto value = (m_projection * m_view * cardMatrix).point({lx, ly, lz});
-            return QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2);
-        };
-        const auto inQuad = [](const QPointF &a, const QPointF &b, const QPointF &c, const QPointF &d, double px,
-                               double py) {
-            const QPointF points[4]{a, b, c, d};
-            double previous = 0.;
-            for (int index = 0; index < 4; ++index) {
-                const QPointF &from = points[index];
-                const QPointF &to = points[(index + 1) % 4];
-                const double side = (to.x() - from.x()) * (py - from.y()) - (to.y() - from.y()) * (px - from.x());
-                if (index == 0) {
-                    previous = side;
-                } else if (side * previous < 0) {
-                    return false;
+        const auto low = m_appearance.boundsMinimum;
+        const auto high = m_appearance.boundsMaximum;
+        const auto hull = [&](const Matrix &cardMatrix) {
+            QVector<QPointF> corners;
+            corners.reserve(8);
+            for (int mask = 0; mask < 8; ++mask) {
+                const auto value = (m_projection * m_view * cardMatrix)
+                                       .point({(mask & 1) ? high.x : low.x, (mask & 2) ? high.y : low.y,
+                                               (mask & 4) ? high.z : low.z});
+                corners.append(QPointF((value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2));
+            }
+            // 卡片很薄（厚 0.348、宽 5），投影后多个角几乎重合，按极角排序会给出非凸多边形；
+            // 用单调链求真正的凸包，命中判定才不会漏掉薄边。
+            std::sort(corners.begin(), corners.end(), [](const QPointF &first, const QPointF &second) {
+                return first.x() == second.x() ? first.y() < second.y() : first.x() < second.x();
+            });
+            const auto cross = [](const QPointF &origin, const QPointF &first, const QPointF &second) {
+                return (first.x() - origin.x()) * (second.y() - origin.y()) -
+                       (first.y() - origin.y()) * (second.x() - origin.x());
+            };
+            QVector<QPointF> outline(corners.size() * 2);
+            int size = 0;
+            for (const auto &corner : corners) {
+                while (size >= 2 && cross(outline.at(size - 2), outline.at(size - 1), corner) <= 0) {
+                    --size;
                 }
+                outline[size++] = corner;
             }
-            return true;
-        };
-        const auto covers = [&](const Matrix &cardMatrix) {
-            if (inQuad(project(cardMatrix, -2.5, 4.1, 0.206), project(cardMatrix, 2.5, 4.1, 0.206),
-                       project(cardMatrix, 2.5, -0.3, 0.206), project(cardMatrix, -2.5, -0.3, 0.206), x, y)) {
-                return true;
+            for (int index = int(corners.size()) - 2, floor = size + 1; index >= 0; --index) {
+                while (size >= floor && cross(outline.at(size - 2), outline.at(size - 1), corners.at(index)) <= 0) {
+                    --size;
+                }
+                outline[size++] = corners.at(index);
             }
-            return inQuad(project(cardMatrix, -2.501, 4.1, 0.206), project(cardMatrix, -2.501, 4.1, 0.017),
-                          project(cardMatrix, -2.501, -0.3, 0.017), project(cardMatrix, -2.501, -0.3, 0.206), x, y);
+            outline.resize(std::max(0, size - 1));
+            return outline;
         };
-        double nearestHit = 1e100;
+        const auto inside = [](const QVector<QPointF> &outline, double px, double py) {
+            bool positive = false;
+            bool negative = false;
+            for (qsizetype index = 0; index < outline.size(); ++index) {
+                const auto &from = outline.at(index);
+                const auto &to = outline.at((index + 1) % outline.size());
+                const double side =
+                    (to.x() - from.x()) * (py - from.y()) - (to.y() - from.y()) * (px - from.x());
+                positive = positive || side > 1e-9;
+                negative = negative || side < -1e-9;
+            }
+            return !(positive && negative);
+        };
+        // 射线在卡片本地空间跟包围盒求交，返回进入距离——这个像素上这张卡的深度。
+        const auto depth = [&](const Matrix &cardMatrix) {
+            const auto local = cardMatrix.inverse();
+            const auto origin = local.point(m_eye);
+            const auto heading = local.direction(direction);
+            const double starts[]{origin.x, origin.y, origin.z};
+            const double steps[]{heading.x, heading.y, heading.z};
+            const double minimums[]{low.x, low.y, low.z};
+            const double maximums[]{high.x, high.y, high.z};
+            double near = -1e100;
+            double far = 1e100;
+            for (int axis = 0; axis < 3; ++axis) {
+                if (steps[axis] == 0) {
+                    if (starts[axis] < minimums[axis] || starts[axis] > maximums[axis]) {
+                        return 1e100;
+                    }
+                    continue;
+                }
+                auto first = (minimums[axis] - starts[axis]) / steps[axis];
+                auto last = (maximums[axis] - starts[axis]) / steps[axis];
+                if (first > last) {
+                    std::swap(first, last);
+                }
+                near = std::max(near, first);
+                far = std::min(far, last);
+            }
+            return near > far || far < 0 ? 1e100 : std::max(near, 0.);
+        };
+        double nearestDepth = 1e100;
         std::optional<Cell> hitCell;
         const auto consider = [&](const Matrix &cardMatrix, const Cell &cell) {
-            if (!covers(cardMatrix)) {
+            const auto outline = hull(cardMatrix);
+            if (!inside(outline, x, y)) {
                 return;
             }
-            const double distance = (cardMatrix.point({0., 1.85, 0.}) - m_eye).length();
-            if (distance < nearestHit) {
-                nearestHit = distance;
+            const double distance = depth(cardMatrix);
+            if (distance < nearestDepth) {
+                nearestDepth = distance;
                 hitCell = cell;
             }
         };
@@ -88,11 +142,11 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
         for (const auto &actor : m_returning) {
             consider(Matrix::compose(actor.position, actor.rotation), actor.cell);
         }
-        return hitCell;
+        // 光标落在两张卡之间的缝上时交给下面的射线/兜底路径，不能在这里直接返回空。
+        if (hitCell) {
+            return hitCell;
+        }
     }
-    const auto inverse = (m_projection * m_view).inverse();
-    const auto direction =
-        (inverse.point({x / m_width * 2 - 1, -y / m_height * 2 + 1, 0.5}) - m_eye).normalized();
     double nearest = 1e100;
     std::optional<Cell> result;
     const auto card = [&](const Matrix &matrix, Cell cell, bool allMeshes) {

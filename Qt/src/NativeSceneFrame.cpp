@@ -361,6 +361,15 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         };
         const auto band = quadOf(m_drawnMatrices.at(index), 2.86, 3.30, 0.1);
         const auto full = quadOf(m_drawnMatrices.at(index), -0.3, 4.1, 0.0);
+        const auto lower = m_appearance.boundsMinimum;
+        const auto upper = m_appearance.boundsMaximum;
+        QJsonArray hull;
+        for (int mask = 0; mask < 8; ++mask) {
+            const auto value = (m_projection * m_view * m_drawnMatrices.at(index))
+                                   .point({(mask & 1) ? upper.x : lower.x, (mask & 2) ? upper.y : lower.y,
+                                           (mask & 4) ? upper.z : lower.z});
+            hull.append(QJsonArray{(value.x + 1) * m_width / 2, (1 - value.y) * m_height / 2});
+        }
         pickRects.append(QJsonObject{{"lane", m_drawnCells.at(index).lane},
                                      {"row", m_drawnCells.at(index).row},
                                      {"track", archiveTrackIndex(m_drawnCells.at(index))},
@@ -368,7 +377,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                                      {"y", centre.y()},
                                      {"halfWidth", std::abs(right.x() - left.x()) / 2},
                                      {"quad", band},
-                                     {"fullQuad", full}});
+                                     {"fullQuad", full},
+                                     {"hull", hull}});
     }
     frame["stats"] =
         QJsonObject{{"loaded", true},

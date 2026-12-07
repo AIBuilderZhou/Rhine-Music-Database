@@ -1944,6 +1944,101 @@ bool checkArchivePickRectLattice(const QString &root) {
     }
     return true;
 }
+/** 资料库拾取必须跟画出来的可见面重合（盒脊含在内），不能留死区（#117）。 */
+bool checkArchivePickBoundary(const QString &root) {
+    NativeScene scene(root);
+    scene.resize(1920, 1080);
+    if (!scene.review("archive")) {
+        qCritical() << "Archive scene fixture failed to load";
+        return false;
+    }
+    scene.setMode("archive");
+    scene.reduced(true);
+    QJsonArray songs;
+    for (int index = 0; index < 8; ++index) {
+        songs.append(song(index + 1));
+    }
+    QJsonArray columns;
+    columns.append(QJsonObject{{"position", 0},
+                               {"key", QStringLiteral("archive:scan:0")},
+                               {"title", QStringLiteral("扫描列")},
+                               {"songs", songs},
+                               {"selected", 3}});
+    scene.setArchiveColumns(columns, 0, 3);
+    const auto rects = scene.sample(1.6).value("stats").toObject().value("pickRects").toArray();
+    QHash<QString, QJsonArray> hulls;
+    for (const auto &entry : rects) {
+        const auto rect = entry.toObject();
+        hulls.insert(QStringLiteral("%1/%2").arg(rect.value("lane").toInt()).arg(rect.value("row").toInt()),
+                     rect.value("hull").toArray());
+    }
+    // 该 y 上卡片轮廓的左沿：盒子是凸的，把穿过这条横线的所有棱求交取最小 x 即可。
+    const auto silhouetteLeft = [](const QJsonArray &corners, double y) {
+        double best = 1e100;
+        for (int first = 0; first < corners.size(); ++first) {
+            for (int second = first + 1; second < corners.size(); ++second) {
+                const int diff = first ^ second;
+                if (diff == 0 || (diff & (diff - 1)) != 0) {
+                    continue;
+                }
+                const auto from = corners.at(first).toArray();
+                const auto to = corners.at(second).toArray();
+                const double fromY = from.at(1).toDouble();
+                const double toY = to.at(1).toDouble();
+                if ((y < fromY && y < toY) || (y > fromY && y > toY)) {
+                    continue;
+                }
+                const double ratio = fromY == toY ? 0. : (y - fromY) / (toY - fromY);
+                best = std::min(best, from.at(0).toDouble() + ratio * (to.at(0).toDouble() - from.at(0).toDouble()));
+            }
+        }
+        return best;
+    };
+    // 判决：同一列里相邻两张卡的接管点，必须落在后一张卡**画出来的**轮廓左沿上。
+    // 旧实现用写死的面板常数，盒脊只覆盖 z 0.017..0.206（模型实际 −0.130..0.197），
+    // 于是在这 18~25px 的可见盒脊上点不中（#117 评审：要越过盒脊中线）。
+    int checked = 0;
+    double worst = 0.;
+    for (const double y : {270., 540., 810.}) {
+        int previousLane = std::numeric_limits<int>::min();
+        int previousRow = std::numeric_limits<int>::min();
+        for (int x = 0; x < 1920; ++x) {
+            const auto cell = scene.pick(x, y);
+            const int lane = cell ? cell->lane : std::numeric_limits<int>::min();
+            const int row = cell ? cell->row : std::numeric_limits<int>::min();
+            if (lane == previousLane && row == previousRow) {
+                continue;
+            }
+            if (cell && lane == previousLane) {
+                const auto key = QStringLiteral("%1/%2").arg(lane).arg(row);
+                const auto corners = hulls.value(key);
+                const double left = silhouetteLeft(corners, y);
+                if (left > -1e90 && left > 3 && left < 1916 && std::abs(x - left) <= 80) {
+                    const double delta = std::abs(x - left);
+                    if (delta > 4) {
+                        qInfo() << "[pick boundary] drift" << delta << "lane" << lane << "row" << row << "x" << x
+                                << "silhouetteLeft" << left << "previous lane/row" << previousLane << previousRow;
+                    }
+                    worst = std::max(worst, delta);
+                    ++checked;
+                }
+            }
+            previousLane = lane;
+            previousRow = row;
+        }
+    }
+    if (checked < 6) {
+        qCritical() << "Archive pick boundary: too few same-lane transitions" << checked;
+        return false;
+    }
+    qInfo() << "[pick boundary] same-lane transitions" << checked << "worst px" << worst;
+    if (worst > 3) {
+        qCritical() << "Archive pick boundary drifts off the drawn face by" << worst << "px";
+        return false;
+    }
+    return true;
+}
+
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -6878,6 +6973,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
+    ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
