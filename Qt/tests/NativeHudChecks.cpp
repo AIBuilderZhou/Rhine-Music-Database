@@ -7453,11 +7453,26 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
         music.frame = frame;
         music.selectedLane = 1;
         music.changed();
-        const bool showGenerated = nativeMarker.isEmpty();
-        if (music.selectedLane != (showGenerated ? 1 : 2)) {
-            qCritical() << "The library remained on a hidden favorites source" << provider << nativeMarker;
+        // 移动端非桌面资料库模式保留独立的“喜欢的歌曲”栏目。
+        if (!music.laneVisible(1) || !music.sourceOrder().contains(1) || music.selectedLane != 1) {
+            qCritical() << "Mobile layout hid the standalone favorites source" << provider << nativeMarker;
             return false;
         }
+        {
+            const double mobileWidth = 393. * 1080 / 852;
+            NativeHud hud(&host, &glyphs, &music, {});
+            hud.reduced = true;
+            hud.draw(frame, mobileWidth, 1.);
+            hud.action("saved");
+            hud.draw(frame, mobileWidth, 2.);
+            if (!hasAction(hud.hits, "music:collection:1") ||
+                !hasAction(hud.hits, "music:collection:2")) {
+                qCritical() << "Mobile saved view missed standalone favorites navigation" << provider
+                            << nativeMarker;
+                return false;
+            }
+        }
+        const bool showGenerated = nativeMarker.isEmpty();
         music.setDesktopArchiveEnabled(true);
         const auto columns = music.archiveColumns();
         const auto hasColumn = [&](const QString &key) {
@@ -7470,15 +7485,15 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
             qCritical() << "Unexpected favorites columns" << provider << nativeMarker;
             return false;
         }
-        for (const auto width : {1920., 393. * 1080 / 852}) {
+        {
             NativeHud hud(&host, &glyphs, &music, {});
             hud.reduced = true;
-            hud.draw(frame, width, 1.);
+            hud.draw(frame, 1920., 1.);
             hud.action("saved");
-            hud.draw(frame, width, 2.);
+            hud.draw(frame, 1920., 2.);
             if (hasAction(hud.hits, "music:collection:1") != showGenerated ||
                 !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Unexpected favorites navigation" << provider << nativeMarker << width;
+                qCritical() << "Unexpected desktop favorites navigation" << provider << nativeMarker;
                 return false;
             }
         }
@@ -7634,6 +7649,166 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     return app.hud.compactLayout() && app.hud.state()["settingsScrollRect"].isObject();
 }
 
+static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJsonObject &content) {
+    const auto track = [](int id, const QString &provider) {
+        return MusicData::item("song", QString::number(id), QStringLiteral("测试曲目"), {}, provider);
+    };
+    const auto waitFor = [](const auto &ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return ready();
+    };
+    const auto temporaryAndEdits = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.setDesktopArchiveEnabled(true);
+        const auto first = track(1, original.provider);
+        const auto second = track(2, original.provider);
+        const auto removed = track(3, original.provider);
+        const QJsonArray tracks{first, second, removed};
+        if (!original.openArchiveSnapshot("发现结果", tracks, first, true, true)) {
+            return false;
+        }
+        const auto saved = QJsonDocument::fromJson(QJsonDocument(original.player.sessionState()).toJson()).object();
+        MusicLibrary music(&host, content);
+        music.setDesktopArchiveEnabled(true);
+        if (!music.openArchiveSnapshot("发现结果", tracks, first, false, true)) {
+            return false;
+        }
+        music.player.restoreSessionState(saved);
+        music.restoreArchivePlaybackSelection();
+        if (!saved["collectionTemporary"].toBool() || !music.player.queue.collectionTemporary() ||
+            music.archivePlaybackKey() != "playback:queue" || music.current["id"] != first["id"]) {
+            return false;
+        }
+        music.player.remove(2);
+        if (!music.directory || music.directory->orderedSongs() != QJsonArray{first, second}) {
+            return false;
+        }
+        music.player.play(second, std::nullopt, 1);
+        music.followPlayback(second, true);
+        return music.archivePlaybackKey() == "playback:queue" && music.current["id"] == second["id"] &&
+               music.directory->orderedSongs() == QJsonArray{first, second};
+    };
+
+    const auto realPlaylist = [&](bool stillContainsSong, bool switchWhileLoading = false) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.hasMore.fill(false);
+        const auto playlist = MusicData::item("playlist", "restored-playlist", "真实歌单", {}, provider);
+        const auto first = track(1, provider);
+        const auto playing = track(601, provider);
+        QJsonArray loaded;
+        QJsonArray ids;
+        for (int id = 1; id <= 600; ++id) {
+            loaded.append(track(id, provider));
+            ids.append(QString::number(id));
+        }
+        ids.append(stillContainsSong ? playing["id"] : QJsonValue("602"));
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playlist, loaded, ids}}}}};
+            }
+            if (route.endsWith("/songs")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playing}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {playing};
+        music.lists[2] = {playlist};
+        const QString key = "netease:playlist:restored-playlist";
+        music.player.queue.syncSnapshot({first, playing}, 1, key);
+        music.player.current = playing;
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        if (switchWhileLoading) {
+            music.player.current = first;
+            music.player.queue.select(0);
+        }
+        const auto expected = stillContainsSong ? key : QStringLiteral("playback:queue");
+        const auto expectedSong = switchWhileLoading ? first["id"] : playing["id"];
+        return waitFor([&] {
+            return music.archivePlaybackKey() == expected && music.current["id"] == expectedSong;
+        }) && (!stillContainsSong || music.archiveTrackIndex() == (switchWhileLoading ? 0 : 600));
+    };
+
+    const auto favorites = [&](const QString &nativeMarker, bool expired) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.accountExpired = expired;
+        music.hasMore.fill(false);
+        const auto first = track(1, provider);
+        const auto nativeFirst = track(2, provider);
+        auto playlist = MusicData::item("playlist", "native-liked", "原生喜欢歌单", {}, provider);
+        if (!nativeMarker.isEmpty()) {
+            playlist[nativeMarker] = true;
+            music.lists[2] = {playlist};
+        }
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200},
+                                             {"value", QJsonArray{playlist, QJsonArray{nativeFirst},
+                                                                   QJsonArray{nativeFirst["id"]}}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {first};
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        if (expired) {
+            return music.current.isEmpty() && music.player.current.isEmpty();
+        }
+        const auto expected = nativeMarker.isEmpty() ? first["id"] : nativeFirst["id"];
+        return waitFor([&] { return music.current["id"] == expected; }) && music.player.current.isEmpty() &&
+               music.directory && music.directory->item["id"] ==
+                   (nativeMarker.isEmpty() ? QJsonValue("archive:source:1") : playlist.value("id"));
+    };
+
+    const auto generatedSource = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.provider = original.api.provider = "siren";
+        const auto first = track(1, original.provider);
+        original.lists[1] = {first};
+        original.setDesktopArchiveEnabled(true);
+        if (!original.archiveSelectTrack(0, true) || original.player.queue.collectionTemporary() ||
+            original.player.queue.collectionKey() != "archive:source:1") {
+            return false;
+        }
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "siren";
+        music.lists[1] = {first};
+        music.player.queue.syncSnapshot({first}, 0, "siren:playlist:archive:source:1:喜欢的歌曲", true);
+        music.player.current = first;
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        return music.archivePlaybackKey() == "archive:source:1" && music.current["id"] == first["id"];
+    };
+
+    if (!temporaryAndEdits()) {
+        qCritical() << "Temporary playback source did not survive saving, or its queue column became stale";
+        return false;
+    }
+    if (!realPlaylist(true) || !realPlaylist(false) || !realPlaylist(true, true)) {
+        qCritical() << "Restoring a real playlist did not load the target page or handle a removed song";
+        return false;
+    }
+    if (!favorites("special", false) || !favorites("isFavorite", false) || !favorites({}, false) ||
+        !favorites("special", true) || !generatedSource()) {
+        qCritical() << "Favorites did not restore by native or generated identity";
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -7776,6 +7951,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
+    ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(root, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
@@ -8940,6 +9116,10 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--archive-playback-source")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();

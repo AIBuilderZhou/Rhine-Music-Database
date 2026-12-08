@@ -113,6 +113,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
     discover = std::make_unique<MusicDiscover>(this);
     // 播放进度与歌词通知只刷新可见播放界面，不作废资源库场景。
     connect(&player, &MusicPlayer::changed, this, [this] {
+        refreshArchivePlaybackQueue();
         if (!archiveOverviewActive && followPlaybackForLyrics && current.value("kind") == "song" && !player.current.isEmpty() &&
             PlaybackQueue::identity(current) != PlaybackQueue::identity(player.current) &&
             player.queue.indexOfId(player.current["id"].toString()) >= 0) {
@@ -502,8 +503,8 @@ QVector<int> MusicLibrary::sourceOrder() const {
 
 bool MusicLibrary::laneVisible(int lane) const {
     const auto values = ProviderRegistry::instance().visibleLanes(provider);
-    if (lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
-        // 插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
+    if (m_desktopArchiveEnabled && lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
+        // 桌面资料库模式下插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
         const auto &playlists = lists[2];
         const bool hasNativeFavorites = std::any_of(playlists.cbegin(), playlists.cend(), [](const auto &value) {
             const auto playlist = value.toObject();

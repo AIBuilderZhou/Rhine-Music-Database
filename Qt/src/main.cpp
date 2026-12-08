@@ -1,3 +1,7 @@
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include <QtGlobal>
 
 #include "AppIdentity.h"
@@ -378,6 +382,17 @@ static void activateWindow(QWindow *window) {
     if (!window) {
         return;
     }
+#ifdef Q_OS_WIN
+    // Qt 的 windowStates 未必反映原生状态（窗口可能被系统最小化或被隐藏），
+    // 只走 Qt 接口会出现「点任务栏图标唤不起来」。这里先把原生状态恢复掉。
+    if (const HWND hwnd = reinterpret_cast<HWND>(window->winId())) {
+        if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+#endif
     const auto states = window->windowStates() & ~Qt::WindowMinimized;
     window->setWindowStates(states);
     window->setVisible(true);
