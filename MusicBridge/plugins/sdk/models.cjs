@@ -91,6 +91,81 @@ function checkArtistRef(value, path) {
     checkString(value.name, path + '.name', { min: 1, max: 240 });
 }
 
+/**
+ * 平台可能返回空艺人名。歌手引用只是可选展示元数据，空白名称不应让整页歌单失败。
+ * 在契约校验前移除空白引用，并裁剪其余名称。
+ */
+function normalizeEntityArtists(value) {
+    if (!isObject(value) || !Array.isArray(value.artists)) {
+        return value;
+    }
+    let changed = false;
+    const artists = [];
+    for (const artist of value.artists) {
+        if (!isObject(artist) || typeof artist.name !== 'string') {
+            artists.push(artist);
+            continue;
+        }
+        const name = artist.name.trim();
+        if (!name) {
+            changed = true;
+            continue;
+        }
+        if (name !== artist.name) {
+            changed = true;
+            artists.push({ ...artist, name });
+        } else {
+            artists.push(artist);
+        }
+    }
+    return changed ? { ...value, artists } : value;
+}
+
+function normalizeEntityList(value) {
+    return Array.isArray(value) ? value.map(normalizeEntityArtists) : value;
+}
+
+/** 校验前清理平台允许缺失的展示元数据；形状和类型错误仍交由后续契约校验拒绝。 */
+function normalizePluginResult(operation, value) {
+    if (operation === 'detail') {
+        if (!Array.isArray(value)) {
+            return value;
+        }
+        return value.map((part, index) => {
+            if (index === 0) {
+                return normalizeEntityArtists(part);
+            }
+            if (index === 1) {
+                return normalizeEntityList(part);
+            }
+            return part;
+        });
+    }
+    if (operation === 'songs') {
+        return normalizeEntityList(value);
+    }
+    if (
+        [
+            'search',
+            'trackPage',
+            'likedSongs',
+            'artistAlbums',
+            'likedAlbums',
+            'catalog',
+            'discover',
+            'userPlaylists',
+        ].includes(operation)
+    ) {
+        return isObject(value) && Array.isArray(value.items)
+            ? { ...value, items: normalizeEntityList(value.items) }
+            : value;
+    }
+    if (operation === 'mutate' && isObject(value) && value.item !== undefined) {
+        return { ...value, item: normalizeEntityArtists(value.item) };
+    }
+    return value;
+}
+
 function checkEntityBase(value, path, kind) {
     checkObject(value, path);
     checkString(value.provider, path + '.provider', { pattern: PROVIDER });
@@ -377,7 +452,9 @@ function checkComment(value, path) {
     optionalString(value.location, path + '.location', { max: 120 });
     if (value.inlineReplies !== undefined) {
         check(Array.isArray(value.inlineReplies), path + '.inlineReplies', 'expected array');
-        value.inlineReplies.forEach((reply, index) => checkComment(reply, path + '.inlineReplies[' + index + ']'));
+        value.inlineReplies.forEach((reply, index) =>
+            checkComment(reply, path + '.inlineReplies[' + index + ']'),
+        );
     }
 }
 
@@ -385,7 +462,11 @@ function checkCommentsPage(value, path) {
     checkObject(value, path);
     check(Array.isArray(value.comments), path + '.comments', 'expected array');
     value.comments.forEach((comment, index) => checkComment(comment, path + '.comments[' + index + ']'));
-    check(isInteger(value.totalCount) && value.totalCount >= 0, path + '.totalCount', 'expected non-negative integer');
+    check(
+        isInteger(value.totalCount) && value.totalCount >= 0,
+        path + '.totalCount',
+        'expected non-negative integer',
+    );
     check(isBoolean(value.hasMore), path + '.hasMore', 'expected boolean');
     optionalString(value.cursor, path + '.cursor', { max: 500 });
 }
@@ -593,6 +674,7 @@ module.exports = {
     ContractError,
     validate,
     assertValid,
+    normalizePluginResult,
     normalizeLyricsRomanization,
     sanitizeError,
     checks: {
