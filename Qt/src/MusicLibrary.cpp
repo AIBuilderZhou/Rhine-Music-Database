@@ -502,8 +502,8 @@ QVector<int> MusicLibrary::sourceOrder() const {
 
 bool MusicLibrary::laneVisible(int lane) const {
     const auto values = ProviderRegistry::instance().visibleLanes(provider);
-    if (lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
-        // 插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
+    if (m_desktopArchiveEnabled && lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
+        // 桌面资料库模式下插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
         const auto &playlists = lists[2];
         const bool hasNativeFavorites = std::any_of(playlists.cbegin(), playlists.cend(), [](const auto &value) {
             const auto playlist = value.toObject();

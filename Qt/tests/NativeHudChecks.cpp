@@ -7453,11 +7453,26 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
         music.frame = frame;
         music.selectedLane = 1;
         music.changed();
-        const bool showGenerated = nativeMarker.isEmpty();
-        if (music.selectedLane != (showGenerated ? 1 : 2)) {
-            qCritical() << "The library remained on a hidden favorites source" << provider << nativeMarker;
+        // 移动端非桌面资料库模式保留独立的“喜欢的歌曲”栏目。
+        if (!music.laneVisible(1) || !music.sourceOrder().contains(1) || music.selectedLane != 1) {
+            qCritical() << "Mobile layout hid the standalone favorites source" << provider << nativeMarker;
             return false;
         }
+        {
+            const double mobileWidth = 393. * 1080 / 852;
+            NativeHud hud(&host, &glyphs, &music, {});
+            hud.reduced = true;
+            hud.draw(frame, mobileWidth, 1.);
+            hud.action("saved");
+            hud.draw(frame, mobileWidth, 2.);
+            if (!hasAction(hud.hits, "music:collection:1") ||
+                !hasAction(hud.hits, "music:collection:2")) {
+                qCritical() << "Mobile saved view missed standalone favorites navigation" << provider
+                            << nativeMarker;
+                return false;
+            }
+        }
+        const bool showGenerated = nativeMarker.isEmpty();
         music.setDesktopArchiveEnabled(true);
         const auto columns = music.archiveColumns();
         const auto hasColumn = [&](const QString &key) {
@@ -7470,15 +7485,15 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
             qCritical() << "Unexpected favorites columns" << provider << nativeMarker;
             return false;
         }
-        for (const auto width : {1920., 393. * 1080 / 852}) {
+        {
             NativeHud hud(&host, &glyphs, &music, {});
             hud.reduced = true;
-            hud.draw(frame, width, 1.);
+            hud.draw(frame, 1920., 1.);
             hud.action("saved");
-            hud.draw(frame, width, 2.);
+            hud.draw(frame, 1920., 2.);
             if (hasAction(hud.hits, "music:collection:1") != showGenerated ||
                 !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Unexpected favorites navigation" << provider << nativeMarker << width;
+                qCritical() << "Unexpected desktop favorites navigation" << provider << nativeMarker;
                 return false;
             }
         }
