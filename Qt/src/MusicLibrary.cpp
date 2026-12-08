@@ -1007,6 +1007,9 @@ void MusicLibrary::showSource(int lane) {
     if (directory) {
         leaveDirectory(false);
     }
+    // 换 lane 时让此前发起的选中/加载请求作废：快速连点不同页面时，先前那次
+    // selectionRequested 的异步结果可能晚到，把界面内容改回旧页面（issue #135）。
+    ++m_selectionGeneration;
     selectedLane = lane;
     selectedPhysical = -1;
     const auto physical = physicalSlots[lane].value(rowMemory[lane], -1);
