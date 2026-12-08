@@ -3127,6 +3127,66 @@ int Engine::selfTest() {
         }
     }
 #if !RHINE_MOBILE
+    const auto compactArchiveNavigation = [&] {
+        Engine probe(root(), true);
+        auto &music = probe.app->music;
+        auto &hud = probe.app->hud;
+        double time = 2.;
+        const auto advance = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                time += 1. / 60.;
+                probe.step(time);
+            }
+        };
+        probe.resize(1280, 720);
+        probe.scene.setMode("archive");
+        advance(1);
+        if (!music.desktopArchiveViewing()) {
+            qCritical() << "Landscape must start with desktop archive navigation";
+            return false;
+        }
+        probe.resize(393, 852);
+        advance(1);
+        if (music.desktopArchiveEnabled() || !probe.m_frame["mobileHud"].toBool()) {
+            qCritical() << "Portrait must use compact archive navigation";
+            return false;
+        }
+        music.discover->items = {
+            MusicData::item("song", "compact-nav", "Compact navigation", {}, music.provider)};
+        if (!music.openDaily() || !music.directory || music.directory->item["id"] != "daily") {
+            qCritical() << "Compact daily recommendations must open a directory";
+            return false;
+        }
+        advance(90);
+        probe.action("open");
+        advance(90);
+        if (probe.scene.mode() != "detail" || probe.m_frame["detail"].toDouble() < .9) {
+            qCritical() << "Compact song detail did not open before testing back navigation";
+            return false;
+        }
+        probe.action("back");
+        advance(1);
+        if (probe.scene.mode() != "archive" || probe.m_frame["detail"].toDouble() <= 0.) {
+            qCritical() << "Compact tab input must be tested during the return animation";
+            return false;
+        }
+        probe.action("search");
+        advance(45);
+        if (hud.state()["modal"] != "search" || hud.state()["closing"].toBool() ||
+            probe.scene.mode() != "archive") {
+            qCritical() << "Search tab was lost while returning from compact song detail";
+            return false;
+        }
+        probe.resize(900, 900);
+        advance(1);
+        if (!music.desktopArchiveEnabled()) {
+            qCritical() << "Square window must restore desktop archive navigation";
+            return false;
+        }
+        return true;
+    };
+    ok &= compactArchiveNavigation();
+
     app->music.setDesktopArchiveEnabled(true);
     const QJsonObject song{{"kind", "song"}, {"id", "archive-hold"}, {"title", "Archive hold"},
                            {"key", "archive-hold"}, {"provider", app->music.provider}};
