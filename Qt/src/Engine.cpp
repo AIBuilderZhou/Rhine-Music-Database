@@ -1658,12 +1658,15 @@ bool Engine::archiveInputHit(QPointF point) const {
 }
 
 void Engine::syncArchiveScene() {
-    const auto &music = app->music;
+    auto &music = app->music;
     const bool active = music.desktopArchiveViewing();
     if (!active) {
         if (m_archiveScene) {
             cancelArchiveInput();
             scene.clearArchiveColumns();
+            if (!music.desktopArchiveEnabled()) {
+                music.anchorDirectorySelectionToSlot(scene.selection());
+            }
             m_archiveDirty = true;
         }
         m_archiveScene = false;
@@ -3526,7 +3529,8 @@ int Engine::selfTest() {
             qCritical() << "Opening the playing song did not locate its original source rack";
             return false;
         }
-        music.player.current = searchSong;
+        music.player.queue.syncSnapshot({discoveredSong, searchSong}, 0);
+        probe.action("player:next");
         probe.action("player:detail");
         if (!checkSpine(searchSong)) {
             return false;
@@ -3543,9 +3547,28 @@ int Engine::selfTest() {
             qCritical() << "Transparent cover viewer did not draw the focused spine";
             return false;
         }
+        const auto portraitFolder = music.directory;
+        const auto portraitIndex = music.libraryIndex();
         probe.resize(393, 852);
-        if (!checkSpine(searchSong, true) || !probe.m_frame["mobileHud"].toBool()) {
+        const bool portraitSpineMatches = checkSpine(searchSong, true);
+        if (music.desktopArchiveEnabled() || music.directory != portraitFolder ||
+            music.libraryIndex() != portraitIndex || music.current["key"] != searchSong["key"] ||
+            music.player.current["key"] != searchSong["key"]) {
+            qCritical() << "Portrait resize changed the selected song or directory position"
+                        << music.current["key"] << music.player.current["key"]
+                        << portraitIndex << music.libraryIndex();
+            return false;
+        }
+        if (!portraitSpineMatches || !probe.m_frame["mobileHud"].toBool() ||
+            !probe.m_frame["viewer"].toBool() ||
+            music.archiveSlotSpines().value(probe.scene.selection())["key"] != searchSong["key"]) {
             qCritical() << "Portrait transparent spine must keep cover color without its title";
+            return false;
+        }
+        probe.action("viewer:close");
+        time += .3;
+        if (!checkSpine(searchSong, true) || probe.m_frame.value("viewer").toBool()) {
+            qCritical() << "Closing the portrait cover viewer must return to the same song";
             return false;
         }
 
