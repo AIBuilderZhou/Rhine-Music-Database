@@ -113,6 +113,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
     discover = std::make_unique<MusicDiscover>(this);
     // 播放进度与歌词通知只刷新可见播放界面，不作废资源库场景。
     connect(&player, &MusicPlayer::changed, this, [this] {
+        refreshArchivePlaybackQueue();
         if (!archiveOverviewActive && followPlaybackForLyrics && current.value("kind") == "song" && !player.current.isEmpty() &&
             PlaybackQueue::identity(current) != PlaybackQueue::identity(player.current) &&
             player.queue.indexOfId(player.current["id"].toString()) >= 0) {

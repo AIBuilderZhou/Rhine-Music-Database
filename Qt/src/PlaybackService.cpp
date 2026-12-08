@@ -653,7 +653,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                 ? std::nullopt
                 : std::optional(MusicPlayer::CollectionSource{collection["key"].toString(),
                                                                collection["ids"].toArray(),
-                                                               collection["restart"].toBool()}));
+                                                               collection["restart"].toBool(),
+                                                               collection["temporary"].toBool()}));
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {
