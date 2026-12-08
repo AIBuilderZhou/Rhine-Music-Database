@@ -127,6 +127,10 @@ class NativeHud : public QObject {
     // 资料库中的 ENTER 是否直接播放当前曲目（由“切歌不打开详情”控制）。
     bool enterPlaysSelection() const;
     void clickArchiveDisc(int index);
+    bool hasArchiveDiscDoubleClickAction() const {
+        return m_discDoubleClickAction.has_value();
+    }
+    void doubleClickArchiveDisc(int index);
     void scrollArchiveTracks(int step);
     MusicLibrary::TrackAction archiveDragAction() const {
         return m_dragAction;
@@ -619,6 +623,7 @@ class NativeHud : public QObject {
     bool compactSettingsOpen() const;
     bool categorizedSettingsOpen() const;
     MusicLibrary::TrackAction m_discClickAction = MusicLibrary::TrackAction::Play;
+    std::optional<MusicLibrary::TrackAction> m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
     MusicLibrary::TrackAction m_enterAction = MusicLibrary::TrackAction::Play;
     MusicLibrary::TrackAction m_wheelAction = MusicLibrary::TrackAction::Play;
     MusicLibrary::TrackAction m_dragAction = MusicLibrary::TrackAction::Play;

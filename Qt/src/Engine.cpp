@@ -38,6 +38,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QPainter>
@@ -2124,6 +2125,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         }
         auto &music = app->music;
         if (done.moving) {
+            m_archiveLastClick.reset();
             if (done.target != done.track && !music.libraryItems().isEmpty()) {
                 const int count = int(music.libraryItems().size());
                 if (!music.archiveTrackHasMore() || done.target < count) {
@@ -2159,7 +2161,22 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                         }
                     }
                 }
-                app->hud.clickArchiveDisc(target);
+                const qint64 nowMs = clock.elapsed();
+                const int doubleClickMs =
+                    std::clamp(QGuiApplication::styleHints()->mouseDoubleClickInterval(), 200, 600);
+                const bool isDoubleClick =
+                    app->hud.hasArchiveDiscDoubleClickAction() && m_archiveLastClick &&
+                    m_archiveLastClick->target == target &&
+                    nowMs - m_archiveLastClick->atMs <= doubleClickMs &&
+                    std::hypot(point.x() - m_archiveLastClick->point.x(),
+                               point.y() - m_archiveLastClick->point.y()) <= 16.;
+                if (isDoubleClick) {
+                    m_archiveLastClick.reset();
+                    app->hud.doubleClickArchiveDisc(target);
+                } else {
+                    m_archiveLastClick = ArchiveLastClick{target, nowMs, point};
+                    app->hud.clickArchiveDisc(target);
+                }
             }
         }
     }
@@ -2178,6 +2195,7 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         return true;
     }
     cancelArchiveSwipePlayback();
+    m_archiveLastClick.reset();
     auto &music = app->music;
     const int count = int(music.libraryItems().size());
     if (!count) {

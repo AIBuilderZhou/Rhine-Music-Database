@@ -371,6 +371,12 @@ class Engine : public QObject {
         int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
     };
     std::optional<ArchivePress> m_archivePress;
+    struct ArchiveLastClick {
+        int target = -1;
+        qint64 atMs = -1;
+        QPointF point;
+    };
+    std::optional<ArchiveLastClick> m_archiveLastClick;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {
