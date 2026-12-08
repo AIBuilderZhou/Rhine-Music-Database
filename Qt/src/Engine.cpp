@@ -10,6 +10,11 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "RhiScene.h"
+#ifdef Q_OS_WIN
+#include "WindowsRoundedCorners.h"
+#include <QScopedValueRollback>
+#include <QShortcut>
+#endif
 #include "fg/FgCapability.h"
 #include "fg/FgStats.h"
 #include "render/MemoryProbe.h"
@@ -1223,6 +1228,12 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#ifdef Q_OS_WIN
+    if (m_window && m_window != window) {
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+    }
+    delete m_fullscreenShortcut.data();
+#endif
 #ifdef Q_OS_DARWIN
     if (m_window != window || !m_appleHudGlass) {
         m_appleHudGlass = window ? std::make_unique<AppleHudGlass>([this](QString route) {
@@ -1234,6 +1245,16 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_WIN
+    if (window) {
+        // The MV window has its own F11 shortcut.
+        m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+                Qt::UniqueConnection);
+        syncWindowCorners();
+    }
+#endif
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     disconnect(m_playerScreenChanged);
     disconnect(m_playerScreenGeometryChanged);
@@ -1279,11 +1300,32 @@ void Engine::minimizeWindow() {
     m_window->setWindowStates(m_window->windowStates() | Qt::WindowMinimized);
     m_window->setVisible(true);
 }
+
+#ifdef Q_OS_WIN
+bool Engine::nativeFullscreenRequested() const {
+    return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
+}
+
+void Engine::syncWindowCorners() {
+    if (m_window) {
+        const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
+        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+    }
+}
+#endif
+
 void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
-    if (m_window->visibility() == QWindow::FullScreen) {
+#ifdef Q_OS_WIN
+    const bool fullscreen = nativeFullscreenRequested();
+    // Win32 sends WM_NCCALCSIZE before Qt publishes the new window state.
+    const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{!fullscreen});
+#else
+    const bool fullscreen = m_window->visibility() == QWindow::FullScreen;
+#endif
+    if (fullscreen) {
         m_window->setVisibility(m_windowedVisibility);
     } else {
         m_windowedVisibility =
@@ -1632,12 +1674,15 @@ bool Engine::archiveInputHit(QPointF point) const {
 }
 
 void Engine::syncArchiveScene() {
-    const auto &music = app->music;
+    auto &music = app->music;
     const bool active = music.desktopArchiveViewing();
     if (!active) {
         if (m_archiveScene) {
             cancelArchiveInput();
             scene.clearArchiveColumns();
+            if (!music.desktopArchiveEnabled()) {
+                music.anchorDirectorySelectionToSlot(scene.selection());
+            }
             m_archiveDirty = true;
         }
         m_archiveScene = false;
@@ -3504,7 +3549,8 @@ int Engine::selfTest() {
             qCritical() << "Opening the playing song did not locate its original source rack";
             return false;
         }
-        music.player.current = searchSong;
+        music.player.queue.syncSnapshot({discoveredSong, searchSong}, 0);
+        probe.action("player:next");
         probe.action("player:detail");
         if (!checkSpine(searchSong)) {
             return false;
@@ -3521,9 +3567,28 @@ int Engine::selfTest() {
             qCritical() << "Transparent cover viewer did not draw the focused spine";
             return false;
         }
+        const auto portraitFolder = music.directory;
+        const auto portraitIndex = music.libraryIndex();
         probe.resize(393, 852);
-        if (!checkSpine(searchSong, true) || !probe.m_frame["mobileHud"].toBool()) {
+        const bool portraitSpineMatches = checkSpine(searchSong, true);
+        if (music.desktopArchiveEnabled() || music.directory != portraitFolder ||
+            music.libraryIndex() != portraitIndex || music.current["key"] != searchSong["key"] ||
+            music.player.current["key"] != searchSong["key"]) {
+            qCritical() << "Portrait resize changed the selected song or directory position"
+                        << music.current["key"] << music.player.current["key"]
+                        << portraitIndex << music.libraryIndex();
+            return false;
+        }
+        if (!portraitSpineMatches || !probe.m_frame["mobileHud"].toBool() ||
+            !probe.m_frame["viewer"].toBool() ||
+            music.archiveSlotSpines().value(probe.scene.selection())["key"] != searchSong["key"]) {
             qCritical() << "Portrait transparent spine must keep cover color without its title";
+            return false;
+        }
+        probe.action("viewer:close");
+        time += .3;
+        if (!checkSpine(searchSong, true) || probe.m_frame.value("viewer").toBool()) {
+            qCritical() << "Closing the portrait cover viewer must return to the same song";
             return false;
         }
 
