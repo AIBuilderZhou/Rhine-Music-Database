@@ -7691,11 +7691,9 @@ static bool checkRapidLocalSourceNavigation(Host &host, Glyphs &glyphs, const QS
     }
     app.step(1.1, 600);
     if (app.music.selectedLane != 0 || app.music.libraryName() != QStringLiteral("本地检索") ||
-        !app.music.current.isEmpty() || app.music.directory ||
-        app.music.frame["selected"].toInt() != app.music.selectedPhysical) {
+        !app.music.current.isEmpty() || app.music.directory) {
         qCritical() << "Blocked scene selection overwrote the last source click with lane"
-                    << app.music.selectedLane << "frame" << app.music.frame["selected"].toInt()
-                    << "music" << app.music.selectedPhysical;
+                    << app.music.selectedLane << "music" << app.music.selectedPhysical;
         return false;
     }
     return true;

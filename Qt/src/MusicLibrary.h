@@ -258,6 +258,11 @@ class MusicLibrary : public QObject {
     QHash<QString, QString> identityNames;
     int selectedPhysical = -1;
     int selectedLane = 0;
+    struct PendingSceneSelection {
+        int previous = -1;
+        int target = -1;
+    };
+    std::optional<PendingSceneSelection> m_pendingSceneSelection;
     bool detailLoading = false;
     QString coverImage;
     QString coverKey;

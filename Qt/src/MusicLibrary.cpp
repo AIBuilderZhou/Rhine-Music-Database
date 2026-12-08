@@ -625,6 +625,18 @@ void MusicLibrary::setGroupView(QString name, QVector<int> indices, int lane) {
 }
 
 void MusicLibrary::observe(int selected) {
+    if (m_pendingSceneSelection) {
+        const auto pending = *m_pendingSceneSelection;
+        if (selected == pending.target) {
+            m_pendingSceneSelection.reset();
+        } else if (selected == pending.previous) {
+            // 场景布局尚未允许换页时会继续报告旧 selected，不能让它覆盖最后一次来源点击。
+            return;
+        } else {
+            // 场景自身完成了新的导航，说明用户中断了此前待确认的来源切换。
+            m_pendingSceneSelection.reset();
+        }
+    }
     if (directory) {
         observeDirectory(selected);
         return;
@@ -1008,14 +1020,21 @@ void MusicLibrary::showSource(int lane) {
     if (directory) {
         leaveDirectory(false);
     }
+    const int scenePhysical = m_pendingSceneSelection
+                                  ? m_pendingSceneSelection->previous
+                                  : frame["selected"].toInt(selectedPhysical);
     // 换 lane 时让此前发起的选中/加载请求作废：快速连点不同页面时，先前那次
     // selectionRequested 的异步结果可能晚到，把界面内容改回旧页面（issue #135）。
     ++m_selectionGeneration;
+    m_pendingSceneSelection.reset();
     selectedLane = lane;
     selectedPhysical = -1;
     const auto physical = physicalSlots[lane].value(rowMemory[lane], -1);
     emit selectionRequested(physical, {});
     observe(physical);
+    if (!m_desktopArchiveEnabled && physical >= 0 && scenePhysical >= 0 && physical != scenePhysical) {
+        m_pendingSceneSelection = PendingSceneSelection{scenePhysical, physical};
+    }
     if (isSiren()) {
         cancelPersonalRefresh();
         if (lane > 0 && lists[lane].isEmpty()) {
