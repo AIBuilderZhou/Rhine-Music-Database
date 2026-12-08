@@ -42,10 +42,6 @@ void main() {
     velocityOut = vec4(v_velocity, 0.0, 1.0);
 #endif
 #endif
-    if (m.flags.x == 17.0) {
-        fragColor = archiveDistantRackColor(m, v_normal, v_theme, v_viewZ);
-        return;
-    }
     if (m.flags.x >= 13.0) {
         fragColor = glassSurface(m, label, cover, v_uv, v_normal, v_world, v_viewZ, v_clarity,
                                  v_local, v_quality, v_emitter, v_localEye);

@@ -107,10 +107,10 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     draws.append(floor);
     // Camera progress lags the gesture, so fine lettering stays hidden while the view changes scale.
     constexpr double HideTitlesAt = .10;
-    constexpr double UseDistantRackAt = .88;
+    constexpr double DistantDetailAt = .88;
     const double overview = archiveLayout() && m_mode == "archive" ? m_archiveOverviewCamera : 0.;
     const bool useCoarseSpines = overview >= HideTitlesAt;
-    const bool distant = overview >= UseDistantRackAt;
+    const bool distant = overview >= DistantDetailAt;
     const bool showSpineTitles = showsArchiveSpineTitles() && (!useCoarseSpines || distant);
     const bool useDistantRack = distant && !m_appearance.distantRack.isEmpty();
     // Freeze the near-to-far source before assigning any per-material draw buffers.
@@ -140,18 +140,16 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                 m_glassSortedIds[i] = instanceBytes.ids.at(m_glassInstanceOrder.at(i));
             }
         }
-        if (!useDistantRack) {
-            glassInstances.matrices.resizeForOverwrite(instanceBytes.matrices.size());
-            glassInstances.themes.resizeForOverwrite(instanceBytes.themes.size());
-            glassInstances.ids = m_glassSortedIds;
-            auto *matrices = glassInstances.matrices.data();
-            auto *themes = glassInstances.themes.data();
-            for (qsizetype i = 0; i < m_glassInstanceOrder.size(); ++i) {
-                const qsizetype source = m_glassInstanceOrder.at(i);
-                std::memcpy(matrices + i * 64, instanceBytes.matrices.constData() + source * 64, 64);
-                std::memcpy(themes + i * sizeof(float),
-                            instanceBytes.themes.constData() + source * sizeof(float), sizeof(float));
-            }
+        glassInstances.matrices.resizeForOverwrite(instanceBytes.matrices.size());
+        glassInstances.themes.resizeForOverwrite(instanceBytes.themes.size());
+        glassInstances.ids = m_glassSortedIds;
+        auto *matrices = glassInstances.matrices.data();
+        auto *themes = glassInstances.themes.data();
+        for (qsizetype i = 0; i < m_glassInstanceOrder.size(); ++i) {
+            const qsizetype source = m_glassInstanceOrder.at(i);
+            std::memcpy(matrices + i * 64, instanceBytes.matrices.constData() + source * 64, 64);
+            std::memcpy(themes + i * sizeof(float), instanceBytes.themes.constData() + source * sizeof(float),
+                        sizeof(float));
         }
     }
     const auto rackDraws = useDistantRack ? QJsonArray{m_appearance.distantRack} : m_appearance.instances;

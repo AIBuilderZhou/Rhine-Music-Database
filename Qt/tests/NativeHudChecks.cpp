@@ -2573,19 +2573,25 @@ bool checkArchiveOverviewDetail(const QString &root) {
         bool farShown = false;
         for (int tick = 61; tick <= 180; ++tick) {
             const auto frame = scene.sample(tick / 60.);
-            if (rackProxy(frame)) {
-                farShown = hiddenDuringZoom && hasTitle(frame) && frame["archiveSpineLowDetail"].toBool() &&
-                           !frame["archiveHudLabels"].toArray().isEmpty();
+            const bool lowDetail = frame["archiveSpineLowDetail"].toBool();
+            const bool titled = hasTitle(frame);
+            const bool proxy = rackProxy(frame);
+            if (proxy && (glass || !lowDetail || !titled)) {
+                qCritical() << "Unexpected rack proxy during zoom-out" << glass << tick;
+                return false;
+            }
+            if (lowDetail && titled) {
+                farShown = hiddenDuringZoom && (proxy == !glass) && !frame["archiveHudLabels"].toArray().isEmpty();
                 break;
             }
             const auto spines = frame["archiveSpines"].toArray();
             const bool hasCover = std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
                 return !spine.toObject()["cover"].toString().isEmpty();
             });
-            hiddenDuringZoom |= frame["archiveSpineLowDetail"].toBool() && !hasTitle(frame) && hasCover;
+            hiddenDuringZoom |= lowDetail && !titled && hasCover;
         }
         if (!farShown) {
-            qCritical() << "Zoom-out must hide spine titles before showing the distant rack and coarse titles"
+            qCritical() << "Zoom-out must hide spine titles before showing coarse titles"
                         << glass << hiddenDuringZoom;
             return false;
         }
@@ -2646,17 +2652,24 @@ bool checkGlassArchiveScene(const QString &root) {
     for (int tick = 1; tick <= 180; ++tick) {
         frame = scene.sample(tick / 60.);
     }
-    int glassId = -1;
-    for (const auto &entry : frame["draws"].toArray()) {
-        const auto draw = entry.toObject();
-        if (draw["name"] == "Glass_RackGlass") {
-            glassId = draw["id"].toInt();
-            break;
+    const auto rackDraw = [](const QJsonObject &current, const QString &name) {
+        for (const auto &entry : current["draws"].toArray()) {
+            auto draw = entry.toObject();
+            if (draw["name"] == name && draw["instanced"].toBool() && draw["count"].toInt() > 0) {
+                draw.remove("count");
+                return draw;
+            }
         }
-    }
-    if (glassId < 0) {
+        return QJsonObject{};
+    };
+    const auto nearShell = rackDraw(frame, "Glass_RackGlass");
+    const auto nearDisc = rackDraw(frame, "Glass_Rack");
+    if (nearShell.isEmpty() || nearDisc.isEmpty() || !nearShell["transparent"].toBool() ||
+        nearShell["depthWrite"].toBool() || nearDisc["transparent"].toBool() || !nearDisc["depthWrite"].toBool()) {
         return false;
     }
+    const int glassId = nearShell["id"].toInt();
+    const int discId = nearDisc["id"].toInt();
     const auto viewProjection =
         matrixFromJson(frame["projection"].toArray()) * matrixFromJson(frame["view"].toArray());
     const auto selected = frame["stats"].toObject()["selectedCell"].toObject();
@@ -2705,14 +2718,19 @@ bool checkGlassArchiveScene(const QString &root) {
         return false;
     }
 
+    bool checkedOverview = false;
     scene.setArchiveGesture(true);
-    bool checkedTransition = false;
-    for (int tick = 184; tick <= 540; ++tick) {
-        frame = scene.sample(tick / 60.);
-        if (!scene.drawBuffers.contains(glassId)) {
-            continue;
+    for (int tick = 184; tick <= 660; ++tick) {
+        if (tick == 540) {
+            checkedOverview = frame["archiveOverview"].toDouble() >= .99;
+            scene.setArchiveGesture(false);
         }
-        checkedTransition |= frame["archiveOverview"].toDouble() > .10;
+        frame = scene.sample(tick / 60.);
+        if (rackDraw(frame, "Glass_RackGlass") != nearShell || rackDraw(frame, "Glass_Rack") != nearDisc ||
+            !scene.drawBuffers.contains(glassId) || !scene.drawBuffers.contains(discId)) {
+            qCritical() << "缩放时透明外盖和盘片必须保持相同的网格及材质" << tick;
+            return false;
+        }
         const auto glass = scene.drawBuffers.value(glassId);
         const bool ordered = std::is_sorted(glass.ids.cbegin(), glass.ids.cend(), [](quint32 left, quint32 right) {
             const auto leftLane = qint16(left >> 16);
@@ -2726,7 +2744,7 @@ bool checkGlassArchiveScene(const QString &root) {
             qCritical() << "拉远期间的玻璃混合顺序必须保持由远到近" << tick;
             return false;
         }
-        const auto solid = scene.drawBuffers.value(10);
+        const auto solid = scene.drawBuffers.value(discId);
         for (qsizetype i = 0; i < glass.ids.size(); ++i) {
             const auto solidIndex = solid.ids.indexOf(glass.ids.at(i));
             if (solidIndex < 0 || glass.matrices.mid(i * 64, 64) != solid.matrices.mid(solidIndex * 64, 64) ||
@@ -2736,8 +2754,7 @@ bool checkGlassArchiveScene(const QString &root) {
             }
         }
     }
-    return checkedTransition && frame["archiveOverview"].toDouble() >= .99 &&
-           !scene.drawBuffers.contains(glassId);
+    return checkedOverview && frame["archiveOverview"].toDouble() <= .01;
 }
 
 bool checkDesktopArchiveScene(const QString &root) {
