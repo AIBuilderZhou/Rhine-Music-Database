@@ -1131,6 +1131,12 @@ void Engine::resize(double width, double height) {
     }
     m_width = width;
     m_height = height;
+    // 竖屏/紧凑布局下关闭桌面版档案列：它那套换页路径与竖屏导航不是同一套状态机，
+    // 快速点击（返回打断动画未结束就点页签）会出现「点了页签但页面没换」（issue #134）。
+    // 竖屏改用移动端同一套处理，和平台上其它桌面档案功能的门控保持一致。
+    if (app && !PlatformFeatures::isIPad()) {
+        app->music.setDesktopArchiveEnabled(m_width >= m_height);
+    }
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
     const bool nextCompact = (width / (height / 1080.)) < 1080.;
