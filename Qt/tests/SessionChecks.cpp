@@ -177,7 +177,8 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
-            ok &= check(firstScene.mode() == "boot" && startupHost.preference("startup-animation") == "off",
+            ok &= check(firstScene.mode() == "boot" &&
+                            startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
