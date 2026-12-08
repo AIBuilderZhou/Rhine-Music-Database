@@ -13,6 +13,7 @@
 #include "render/SceneSyncCache.h"
 #include "render/FrameGenerationHistory.h"
 
+#include <QList>
 #include <QString>
 #include <cstdio>
 
@@ -405,6 +406,42 @@ bool normalAtlasFormatTable() {
     return ok;
 }
 
+bool spineAtlasAllocationFallback() {
+    struct TestCase {
+        const char *name;
+        int requested;
+        int current;
+        int allocationLimit;
+        int expected;
+        QList<int> attempts;
+    };
+    const TestCase cases[] = {
+        {"requested tier succeeds", 8, 4, 8, 8, {8}},
+        {"cold start falls back", 8, 0, 4, 4, {8, 7, 6, 5, 4}},
+        {"higher fallback replaces current atlas", 8, 4, 6, 6, {8, 7, 6}},
+        {"failed upgrade keeps current atlas", 8, 4, 3, 4, {8, 7, 6, 5}},
+        {"failed downgrade keeps current atlas", 4, 8, 3, 8, {4}},
+        {"successful downgrade replaces current atlas", 4, 8, 4, 4, {4}},
+        {"no atlas available", 4, 0, 0, 0, {4, 3, 2, 1}},
+        {"current tier needs no allocation", 4, 4, 0, 4, {}},
+        {"unsupported atlas stays disabled", 0, 0, 0, 0, {}},
+    };
+    bool ok = true;
+    for (const auto &test : cases) {
+        QList<int> attempts;
+        const int scale = RhineRender::allocateSpineAtlasScale(
+            test.requested, test.current, [&](int tier) {
+                attempts.append(tier);
+                return tier <= test.allocationLimit;
+            });
+        const auto name = QString::fromLatin1(test.name);
+        ok &= check(scale == test.expected, name, QString::number(test.expected), QString::number(scale));
+        ok &= check(attempts == test.attempts, name + " (allocation order)", "true",
+                    boolText(attempts == test.attempts));
+    }
+    return ok;
+}
+
 } // namespace
 
 int main()
@@ -415,6 +452,7 @@ int main()
     ok &= timingStatusNames();
     ok &= motionModeTable();
     ok &= normalAtlasFormatTable();
+    ok &= spineAtlasAllocationFallback();
     ok &= materialSlotKeys();
     ok &= sceneSyncCache();
     ok &= frameGenerationHistory();

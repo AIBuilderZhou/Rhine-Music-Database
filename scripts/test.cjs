@@ -55,7 +55,7 @@ run(
               'output/qt-build',
               '--output-on-failure',
               '-R',
-              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|windows_bridge_proxy_regression|global_shortcut_regression|mac_menu_bar_regression|hud_glass_regression|archive_overview_detail_regression)$',
+              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|windows_bridge_proxy_regression|global_shortcut_regression|mac_menu_bar_regression|render_policy_regression|hud_glass_regression|archive_overview_detail_regression)$',
           ]
         : ['--test-dir', 'output/qt-build', '--output-on-failure'],
 );

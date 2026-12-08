@@ -400,6 +400,7 @@ class Renderer {
     float selectedEmission = 1.f;
     QRhiTexture *archiveSpineAtlas = nullptr;
     int archiveSpineScale = 0;
+    int archiveSpineRequestedScale = 0;
     QHash<QString, int> archiveSpineIndices;
     QColor defaultSpineColor{0x71, 0x60, 0x4f};
     int defaultSpineRgb = packSealRgb(defaultSpineColor);
@@ -1342,9 +1343,29 @@ class Renderer {
     }
 
     void initializeArchiveSpines(bool lowDetail) {
-        const int scale = ArchiveTextureWorker::spineScaleQuarter(
+        const int requested = ArchiveTextureWorker::spineScaleQuarter(
             size, viewSize, rhi->resourceLimit(QRhi::TextureSizeMax), lowDetail);
-        if (archiveSpineScale == scale) {
+        // Retry after a change of tier, rather than requesting the failed allocation every frame.
+        if (std::exchange(archiveSpineRequestedScale, requested) == requested) {
+            return;
+        }
+        std::unique_ptr<QRhiTexture> replacement;
+        const int scale = RhineRender::allocateSpineAtlasScale(
+            requested, archiveSpineScale, [&](int tier) {
+                const auto tile = ArchiveTextureWorker::spineTileSize(tier);
+                const QSize extent(tile.width() * SpineColumns, tile.height() * SpineRows);
+                auto candidate = std::unique_ptr<QRhiTexture>(rhi->newTexture(QRhiTexture::RGBA8, extent));
+                if (!candidate->create()) {
+                    return false;
+                }
+                replacement = std::move(candidate);
+                return true;
+            });
+        if (scale != requested && requested > 0) {
+            qWarning("Could not allocate the %d%% spine atlas; using tier %d%% (0 = disabled)",
+                     requested * 25, scale * 25);
+        }
+        if (!replacement) {
             return;
         }
         if (archiveSpineAtlas) {
@@ -1364,12 +1385,8 @@ class Renderer {
         archiveSpineOpacity.clear();
         revealingSpineText.clear();
         archiveSpineRevealing = false;
-        archiveSpinePending = scale > 0;
-        if (!scale) {
-            return;
-        }
-        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
-        archiveSpineAtlas = texture({tile.width() * SpineColumns, tile.height() * SpineRows}, QRhiTexture::RGBA8);
+        archiveSpinePending = true;
+        archiveSpineAtlas = own(replacement.release());
         archiveSpineTiles.resize(SpineColumns * SpineRows);
         const auto paper =
             ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor, scale});
