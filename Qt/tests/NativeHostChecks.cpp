@@ -250,7 +250,8 @@ bool runNativeHostChecks(const QString &root) {
     };
     const QByteArray javascript = "module.exports = { create() { return { dispatchNative() {} }; } };\n";
     const auto indexPath = market.filePath("files.json");
-    const auto writeMarket = [&](const QString &version, const QByteArray &script, bool badDigest = false) {
+    const auto writeMarket = [&](const QString &version, const QByteArray &script, bool badDigest = false,
+                                 bool includeMarketIndex = false) {
         auto manifest = fixtureManifest;
         manifest["version"] = version;
         const auto name = "fixture-" + version + ".rhineplugin";
@@ -259,11 +260,32 @@ bool runNativeHostChecks(const QString &root) {
         if (badDigest) {
             listing["digest"] = "sha256:" + QString(64, '0');
         }
-        const QJsonArray files{listing, QJsonObject{{"name", "index.json"}}};
+        QJsonArray files{listing};
+        if (includeMarketIndex) {
+            const auto sha256 =
+                QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+            const QJsonObject marketIndex{
+                {"plugins",
+                 QJsonArray{QJsonObject{
+                     {"id", "fixture"},
+                     {"name", "测试插件"},
+                     {"version", version},
+                     {"package",
+                      QJsonObject{{"url", name},
+                                  {"size", bytes.size()},
+                                  {"sha256", badDigest ? QString(64, '0') : sha256}}}}}}};
+            const auto indexBytes = QJsonDocument(marketIndex).toJson();
+            if (!PluginTestPackage::write(market.filePath("index.json"), indexBytes)) {
+                return false;
+            }
+            files.append(marketAsset("index.json", indexBytes));
+        } else {
+            files.append(QJsonObject{{"name", "index.json"}});
+        }
         return PluginTestPackage::write(market.filePath(name), bytes) &&
                PluginTestPackage::write(indexPath, QJsonDocument(QJsonObject{{"body", "Minimum client version: v0.0.0"}, {"files", files}}).toJson());
     };
-    ok &= writeMarket("1.0.0", javascript);
+    ok &= writeMarket("1.0.0", javascript, false, true);
     qputenv("RHINE_PLUGIN_MARKETPLACE_URL", QUrl::fromLocalFile(indexPath).toString().toUtf8());
     Host marketplaceHost(root, true);
     int pluginReloads = 0;
@@ -279,6 +301,7 @@ bool runNativeHostChecks(const QString &root) {
         const auto state = marketplaceHost.pluginMarketplaceState();
         return !state["loading"].toBool() && state["plugins"].toArray().size() == 1;
     });
+    ok &= marketplaceHost.pluginMarketplaceState()["plugins"].toArray().first().toObject()["name"] == "测试插件";
     ok &= marketplaceHost.installMarketplacePlugin("fixture").isEmpty();
     ok &= waitFor([&] { return !installPreview.isEmpty(); });
     ok &= installPreview["action"] == "新安装";
