@@ -65,6 +65,10 @@ void main() {
     // 在丢弃片元前求出面内 UV 梯度；昼夜图块只相差半张图集的固定偏移，共用同一 mip 梯度。
     vec2 surfaceUvDx = dFdx(v_surfaceUv);
     vec2 surfaceUvDy = dFdy(v_surfaceUv);
+    if (m.flags.x == 17.0) {
+        fragColor = archiveDistantRackColor(m, v_normal, v_theme, v_viewZ);
+        return;
+    }
     if (m.flags.x == 12.0) {
         vec2 indexUvFw = fwidth(v_uv);
         vec2 digitBaseUv = vec2((v_uv.x - 0.26) / (0.18 * 10.0), 1.0 - (v_uv.y - 0.24) / 0.52);

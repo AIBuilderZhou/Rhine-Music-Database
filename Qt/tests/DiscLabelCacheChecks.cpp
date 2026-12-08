@@ -157,6 +157,12 @@ bool checkArchiveTextureWorker(Glyphs &glyphs) {
             return false;
         }
     }
+    const auto distant = ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 4096, true);
+    if (ArchiveTextureWorker::spineTileSize(distant) != QSize(24, 256) ||
+        ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 1024, true) != 2) {
+        qCritical() << "Distant spine titles must use the lowest supported tier";
+        return false;
+    }
     // Use dimensions that put each rounding boundary on a whole pixel on either axis.
     constexpr QSize boundaryDisplay(1600, 800);
     for (const int upperScale : {5, 6, 7, 8}) {

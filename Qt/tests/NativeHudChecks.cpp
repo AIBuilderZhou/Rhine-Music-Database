@@ -2534,6 +2534,74 @@ bool checkArchivePickBoundary(const QString &root) {
     return true;
 }
 
+bool checkArchiveOverviewDetail(const QString &root) {
+    for (const bool glass : {false, true}) {
+        NativeScene scene(root);
+        scene.resize(1280, 720);
+        scene.theme(true);
+        scene.setGlassCase(glass);
+        scene.setMode("archive");
+        QJsonArray tracks;
+        for (int i = 1; i <= 12; ++i) {
+            auto track = song(i);
+            track["cover"] = QStringLiteral("test-cover-%1").arg(i);
+            tracks.append(track);
+        }
+        scene.setArchiveColumns(
+            {QJsonObject{{"position", 0}, {"key", "rack"}, {"title", "Rack"}, {"songs", tracks}}}, 0, 5);
+        const auto hasTitle = [](const QJsonObject &frame) {
+            const auto spines = frame["archiveSpines"].toArray();
+            return std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
+                return !spine.toObject()["title"].toString().isEmpty();
+            });
+        };
+        const auto rackProxy = [](const QJsonObject &frame) {
+            const auto draws = frame["draws"].toArray();
+            return std::any_of(draws.cbegin(), draws.cend(), [](const auto &entry) {
+                const auto draw = entry.toObject();
+                return draw["distantRack"].toBool() && draw["count"].toInt() > 0 &&
+                       draw["depthWrite"].toBool();
+            });
+        };
+        const auto near = scene.sample(1.);
+        if (!hasTitle(near) || rackProxy(near) || near["archiveSpineLowDetail"].toBool()) {
+            qCritical() << "Near archive must keep full-detail titles and geometry" << glass;
+            return false;
+        }
+        scene.setArchiveGesture(true);
+        bool hiddenDuringZoom = false;
+        bool farShown = false;
+        for (int tick = 61; tick <= 180; ++tick) {
+            const auto frame = scene.sample(tick / 60.);
+            if (rackProxy(frame)) {
+                farShown = hiddenDuringZoom && hasTitle(frame) && frame["archiveSpineLowDetail"].toBool() &&
+                           !frame["archiveHudLabels"].toArray().isEmpty();
+                break;
+            }
+            const auto spines = frame["archiveSpines"].toArray();
+            const bool hasCover = std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
+                return !spine.toObject()["cover"].toString().isEmpty();
+            });
+            hiddenDuringZoom |= frame["archiveSpineLowDetail"].toBool() && !hasTitle(frame) && hasCover;
+        }
+        if (!farShown) {
+            qCritical() << "Zoom-out must hide spine titles before showing the distant rack and coarse titles"
+                        << glass << hiddenDuringZoom;
+            return false;
+        }
+        scene.setArchiveGesture(false);
+        QJsonObject returned;
+        for (int tick = 181; tick <= 320; ++tick) {
+            returned = scene.sample(tick / 60.);
+        }
+        if (!hasTitle(returned) || rackProxy(returned) || returned["archiveSpineLowDetail"].toBool()) {
+            qCritical() << "Zoom-in must restore full-detail titles and geometry" << glass;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -2638,11 +2706,13 @@ bool checkGlassArchiveScene(const QString &root) {
     }
 
     scene.setArchiveGesture(true);
+    bool checkedTransition = false;
     for (int tick = 184; tick <= 540; ++tick) {
         frame = scene.sample(tick / 60.);
-        if (frame["archiveOverview"].toDouble() < 0.99) {
+        if (!scene.drawBuffers.contains(glassId)) {
             continue;
         }
+        checkedTransition |= frame["archiveOverview"].toDouble() > .10;
         const auto glass = scene.drawBuffers.value(glassId);
         const bool ordered = std::is_sorted(glass.ids.cbegin(), glass.ids.cend(), [](quint32 left, quint32 right) {
             const auto leftLane = qint16(left >> 16);
@@ -2653,24 +2723,21 @@ bool checkGlassArchiveScene(const QString &root) {
             return qint16(left) < qint16(right);
         });
         if (glass.ids.size() < 2 || !ordered) {
-            qCritical() << "俯瞰呼吸期间玻璃混合顺序必须保持由远到近" << tick;
+            qCritical() << "拉远期间的玻璃混合顺序必须保持由远到近" << tick;
             return false;
         }
-    }
-    if (frame["archiveOverview"].toDouble() < 0.99) {
-        return false;
-    }
-    const auto glass = scene.drawBuffers.value(glassId);
-    const auto solid = scene.drawBuffers.value(10);
-    for (qsizetype i = 0; i < glass.ids.size(); ++i) {
-        const auto solidIndex = solid.ids.indexOf(glass.ids.at(i));
-        if (solidIndex < 0 || glass.matrices.mid(i * 64, 64) != solid.matrices.mid(solidIndex * 64, 64) ||
-            glass.themes.mid(i * 4, 4) != solid.themes.mid(solidIndex * 4, 4)) {
-            qCritical() << "复用的玻璃实例缓冲没有保留同一架位的矩阵与主题数据";
-            return false;
+        const auto solid = scene.drawBuffers.value(10);
+        for (qsizetype i = 0; i < glass.ids.size(); ++i) {
+            const auto solidIndex = solid.ids.indexOf(glass.ids.at(i));
+            if (solidIndex < 0 || glass.matrices.mid(i * 64, 64) != solid.matrices.mid(solidIndex * 64, 64) ||
+                glass.themes.mid(i * 4, 4) != solid.themes.mid(solidIndex * 4, 4)) {
+                qCritical() << "复用的玻璃实例缓冲没有保留同一架位的矩阵与主题数据";
+                return false;
+            }
         }
     }
-    return true;
+    return checkedTransition && frame["archiveOverview"].toDouble() >= .99 &&
+           !scene.drawBuffers.contains(glassId);
 }
 
 bool checkDesktopArchiveScene(const QString &root) {
@@ -7958,6 +8025,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
+    ok &= record("archive overview detail levels", checkArchiveOverviewDetail(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
     ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
@@ -9124,6 +9192,9 @@ int main(int argc, char **argv) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         return checkHudGlassMaterials(host, glyphs, content) && checkResponsiveTransitions() ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-overview-detail")) {
+        return checkArchiveOverviewDetail(root) && checkGlassArchiveScene(root) ? 0 : 1;
     }
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;

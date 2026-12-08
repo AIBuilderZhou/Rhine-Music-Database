@@ -45,7 +45,8 @@ class ArchiveTextureWorker {
     QList<QImage> hud(const ArchiveHudLabel::Content &request);
 
     // Returns zero when the texture limit is smaller than the minimum atlas.
-    static int spineScaleQuarter(QSize renderSize, QSize displaySize, int maxTextureDimension);
+    static int spineScaleQuarter(QSize renderSize, QSize displaySize, int maxTextureDimension,
+                                 bool lowDetail = false);
     static QSize spineTileSize(int scaleQuarter);
     static QImage paintSpine(Glyphs &glyphs, bool glass, const SpineRequest &request);
     static QList<QImage> paintHud(const ArchiveHudLabel::Content &request);

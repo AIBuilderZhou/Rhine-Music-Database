@@ -132,9 +132,9 @@ QList<QImage> ArchiveTextureWorker::paintHud(const ArchiveHudLabel::Content &req
     return levels;
 }
 
-
-int ArchiveTextureWorker::spineScaleQuarter(QSize renderSize, QSize displaySize, int maxTextureDimension) {
-    const double scale = renderSize.isEmpty() || displaySize.isEmpty()
+int ArchiveTextureWorker::spineScaleQuarter(QSize renderSize, QSize displaySize, int maxTextureDimension,
+                                            bool lowDetail) {
+    const double scale = lowDetail || renderSize.isEmpty() || displaySize.isEmpty()
                              ? 1.
                              : std::min(double(renderSize.width()) / displaySize.width(),
                                         double(renderSize.height()) / displaySize.height());

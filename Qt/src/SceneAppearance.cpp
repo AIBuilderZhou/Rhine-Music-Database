@@ -179,6 +179,17 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
             draw["subdued"] = 0;
             draw["theme"] = 0;
             instances.append(draw);
+            if (name == "Ivory_Edges" || shelfGlass) {
+                distantRack = draw;
+                distantRack["id"] = 10;
+                distantRack["distantRack"] = true;
+                distantRack["color"] = color(shelfGlass ? "#a5afbf" : "#dfd5c9");
+                distantRack["darkColor"] = color(shelfGlass ? "#3c4552" : "#343d42");
+                distantRack["opacity"] = 1.;
+                distantRack["transparent"] = false;
+                distantRack["depthWrite"] = true;
+                distantRack["side"] = 0;
+            }
         }
     }
     if (maximum.x >= minimum.x) {
