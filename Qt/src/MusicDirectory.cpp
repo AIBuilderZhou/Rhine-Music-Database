@@ -387,6 +387,22 @@ void MusicLibrary::openSongArtist(int index) {
     }
 }
 
+/** 切回竖屏槽位时沿用当前目录曲目，避免物理槽位被当成用户翻页。 */
+void MusicLibrary::anchorDirectorySelectionToSlot(int physical) {
+    if (!directory || directoryInfo || directory->index < 0 || directory->index >= directory->songs.size()) {
+        return;
+    }
+    for (int lane = 0; lane < int(physicalSlots.size()); ++lane) {
+        const auto row = int(physicalSlots[lane].indexOf(physical));
+        if (row >= 0) {
+            directory->anchor = (lane * 8 + row - directory->index % 40 + 40) % 40;
+            selectedLane = lane;
+            selectedPhysical = physical;
+            return;
+        }
+    }
+}
+
 void MusicLibrary::observeDirectory(int physical) {
     const auto folder = directory;
     if (!folder || directoryInfo || selectedPhysical == physical) {

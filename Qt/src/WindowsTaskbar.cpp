@@ -487,17 +487,18 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
     if (event->hwnd == m_handle && m_window->flags().testFlag(Qt::FramelessWindowHint)) {
         if (event->message == WM_NCCALCSIZE && event->wParam) {
             // Retain the custom title bar; maximized client geometry must exclude
-            // the taskbar rather than extending to the entire monitor.
-            if (IsZoomed(m_handle)) {
+            // the taskbar. In fullscreen, keep the rectangle proposed by Qt.
+            if (!m_engine->nativeFullscreenRequested() && IsZoomed(m_handle)) {
+                auto &client = reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0];
                 MONITORINFO monitor{sizeof(MONITORINFO)};
-                if (GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor)) {
-                    reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
+                if (GetMonitorInfoW(MonitorFromRect(&client, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    client = monitor.rcWork;
                 }
             }
             *result = 0;
             return true;
         }
-        if (event->message == WM_NCHITTEST && m_window->visibility() != QWindow::FullScreen) {
+        if (event->message == WM_NCHITTEST && !m_engine->nativeFullscreenRequested()) {
             POINT point{short(LOWORD(event->lParam)), short(HIWORD(event->lParam))};
             ScreenToClient(m_handle, &point);
             const auto dpr = m_window->devicePixelRatio();
