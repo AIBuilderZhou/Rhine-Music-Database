@@ -147,6 +147,17 @@ WindowsWindowSize::Placement WindowsWindowSize::restore(QSize defaultSize) {
             maximized};
 }
 
-void WindowsWindowSize::track(QWindow *window) {
+void WindowsWindowSize::track(QWindow *window, bool startMaximized) {
     new WindowSizeTracker(window);
+    if (startMaximized) {
+        window->showMaximized();
+    }
+}
+
+QSize WindowsWindowSize::logicalClientSize(const QWindow &window) {
+    RECT client{};
+    if (!window.handle() || !GetClientRect(reinterpret_cast<HWND>(window.winId()), &client)) {
+        return {};
+    }
+    return QSize(client.right - client.left, client.bottom - client.top) / window.devicePixelRatio();
 }

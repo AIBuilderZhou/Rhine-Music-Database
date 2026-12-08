@@ -36,6 +36,10 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#ifdef Q_OS_WIN
+#include "../WindowsWindowSize.h"
+#endif
+
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -442,7 +446,15 @@ void PresentationShell::syncSizes() {
                               << pixelSize();
         }
     }
-    const QSize windowSize = m_window->size();
+    QSize windowSize = m_window->size();
+#ifdef Q_OS_WIN
+    // Qt geometry can lag behind the native client area during window state changes.
+    const QSize clientSize = WindowsWindowSize::logicalClientSize(*m_window);
+    if (!clientSize.isEmpty() && (std::abs(clientSize.width() - windowSize.width()) > 1 ||
+                                  std::abs(clientSize.height() - windowSize.height()) > 1)) {
+        windowSize = clientSize;
+    }
+#endif
     if (windowSize.isEmpty()) {
         return;
     }

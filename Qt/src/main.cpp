@@ -1212,10 +1212,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_WIN
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
-                WindowsWindowSize::track(shell->window());
-                if (startupMaximized) {
-                    shell->window()->showMaximized();
-                }
+                WindowsWindowSize::track(shell->window(), startupMaximized);
             }
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1280,10 +1277,7 @@ int main(int argc, char **argv) {
     }
     window->show();
     if (rememberWindowSize) {
-        WindowsWindowSize::track(window);
-        if (startupMaximized) {
-            window->showMaximized();
-        }
+        WindowsWindowSize::track(window, startupMaximized);
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);
