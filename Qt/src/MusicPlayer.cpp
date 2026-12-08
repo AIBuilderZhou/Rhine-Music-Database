@@ -1080,12 +1080,12 @@ void MusicPlayer::volume(double value) {
     m_host->setPreference("volume", QString::number(volume));
 }
 
-void MusicPlayer::next(int direction, bool ended, bool paused) {
+bool MusicPlayer::next(int direction, bool ended, bool paused) {
     if (remoteCommand("next", {{"direction", direction}, {"ended", ended}, {"paused", paused}})) {
-        return;
+        return true;
     }
     if (queue.isEmpty()) {
-        return;
+        return false;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition();
@@ -1096,7 +1096,7 @@ void MusicPlayer::next(int direction, bool ended, bool paused) {
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
         emit changed();
-        return;
+        return false;
     }
 #if RHINE_SENTRY
     if (!ended) {
@@ -1110,6 +1110,7 @@ void MusicPlayer::next(int direction, bool ended, bool paused) {
     } else {
         play(queue.at(selected), std::nullopt, selected);
     }
+    return true;
 }
 
 void MusicPlayer::remove(int selected) {

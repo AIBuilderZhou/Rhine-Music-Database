@@ -215,7 +215,11 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         } else if (action == "prev" || action == "previous" || action == "next") {
             // 规范：暂停或停止时切歌，保持原状态；交给播放核心以暂停姿态装载新曲目。
             const bool keepPaused = mediaStatus() != QLatin1String("Playing");
-            m_player.next(action == "next" ? 1 : -1, false, keepPaused);
+            const bool isNext = action == "next";
+            if (!m_player.next(isNext ? 1 : -1, false, keepPaused) && isNext) {
+                // MPRIS：没有下一首时 Next 等同于 Stop。
+                stopMedia();
+            }
         } else if (action == "raise") {
             m_interfaceSession.show();
         } else if (action == "quit") {
