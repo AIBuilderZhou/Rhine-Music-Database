@@ -193,6 +193,9 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     connect(&music, &MusicLibrary::selectionRequested, this,
             [this, scene](int index, QJsonObject navigation) {
                 if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                    if (index >= 0) {
+                        m_pendingSelection = PendingSelection{index, scene->selection(), navigation};
+                    }
                     scene->select(index, navigation);
                 }
             });
@@ -318,7 +321,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         completeProtectedStartup();
         reuseScene = false;
     }
-    const auto frame = reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
+    auto frame = reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacSampleMs = double(nacTimer.nsecsElapsed()) / 1e6;
 #endif
@@ -331,7 +334,25 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     nacObserveClock.start();
 #endif
     if (!music.desktopArchiveViewing()) {
-        music.observe(frame["selected"].toInt());
+        const int sceneSelection = frame["selected"].toInt();
+        if (m_pendingSelection) {
+            const auto pending = *m_pendingSelection;
+            if (sceneSelection == pending.index) {
+                m_pendingSelection.reset();
+                music.observe(sceneSelection);
+            } else if (sceneSelection == pending.previous) {
+                // 场景布局切换期间会拒绝 select；此时旧 selected 不能反向覆盖最后一次点击。
+                frame["selected"] = pending.index;
+                music.frame["selected"] = pending.index;
+                m_scene->select(pending.index, pending.navigation);
+            } else {
+                // 场景自身先完成了一次新导航，视为用户中断了此前待确认的页面选择。
+                m_pendingSelection.reset();
+                music.observe(sceneSelection);
+            }
+        } else {
+            music.observe(sceneSelection);
+        }
     }
     if (hud.tab != "overview" && music.wantsSongDetails && frame["mode"] == "detail") {
         music.sameAlbum();
@@ -512,6 +533,7 @@ void NativeApplication::pointer(QString type, double x, double y) {
                 hud.action("back");
             }
         } else if (isClick && hud.frame["mode"] == "archive" && picked) {
+            m_pendingSelection.reset();
             music.observe(m_scene->selection());
             if (!music.current.isEmpty() && music.current.value("kind") != "song") {
                 music.enterDirectory(music.current);

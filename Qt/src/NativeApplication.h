@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+
 #include "NativeHud.h"
 #include "GlobalShortcuts.h"
 #include "NativeScene.h"
@@ -33,6 +35,12 @@ class NativeApplication : public QObject {
     bool m_hudPointerSequence = false;
     bool m_moved = false;
     QPointF m_down;
+    struct PendingSelection {
+        int index = -1;
+        int previous = -1;
+        QJsonObject navigation;
+    };
+    std::optional<PendingSelection> m_pendingSelection;
     HudSceneActions sceneActions(NativeScene *scene);
     void setSceneMode(QString mode);
     void beginProtectedStartup(ProtectedStartup reason);
