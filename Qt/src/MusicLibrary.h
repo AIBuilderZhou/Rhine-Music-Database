@@ -209,6 +209,7 @@ class MusicLibrary : public QObject {
     bool openDaily();
     void loadArtistAlbums();
     void openSongArtist(int index = 0);
+    void anchorDirectorySelectionToSlot(int physical);
     void observeDirectory(int physical);
     void selectDirectory(int index, QString mode = "archive", QString axis = "row", int direction = 1,
                          bool explicitSelection = true);
