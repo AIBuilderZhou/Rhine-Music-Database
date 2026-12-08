@@ -890,6 +890,9 @@ if(WIN32)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_scaled_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml

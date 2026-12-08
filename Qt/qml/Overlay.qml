@@ -251,7 +251,9 @@ Item {
         onActivated: Qt.quit()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"]
+        // Windows binds F11 to the native main window in Engine.
+        sequences: overlay.windows ? []
+                                   : (Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"])
         context: overlay.shortcutContext
         enabled: overlay.hostShortcutsEnabled
         onActivated: rhine.toggleFullscreen()
