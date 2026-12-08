@@ -15,7 +15,7 @@
 
 namespace {
 const QString TAG = "v9.99.0";
-const QString BASE = "https://github.com/MikeQu223/Rhine-Music-Database/releases/";
+const QString BASE = "https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases/";
 
 QJsonObject release(const QString &platform) {
     const auto name = "RhineMusicDatabase-" + TAG + '-' + platform;
@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
     QDesktopServices::setUrlHandler("https", &page, "openUrl");
     updater.openRelease();
     QDesktopServices::unsetUrlHandler("https");
-    check(page.opened == QUrl("https://github.com/MikeQu223/Rhine-Music-Database/releases"),
+    check(page.opened == QUrl("https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases"),
           "update action opens the releases page");
     network.status = 403;
     updater.check();

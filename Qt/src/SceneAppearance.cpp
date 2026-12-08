@@ -182,6 +182,8 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
         }
     }
     if (maximum.x >= minimum.x) {
+        boundsMinimum = minimum;
+        boundsMaximum = maximum;
         boundsCenter = (minimum + maximum) * 0.5;
         boundsTopCenter = {boundsCenter.x, maximum.y, boundsCenter.z};
         boundsRadius = (maximum - minimum).length() * 0.5;

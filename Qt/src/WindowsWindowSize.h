@@ -13,5 +13,6 @@ struct Placement {
     bool maximized;
 };
 Placement restore(QSize defaultSize);
-void track(QWindow *window);
+void track(QWindow *window, bool startMaximized = false);
+QSize logicalClientSize(const QWindow &window);
 }

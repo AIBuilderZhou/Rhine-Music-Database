@@ -8,7 +8,6 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
-#include <QTimer>
 #include <algorithm>
 #include <cmath>
 
@@ -241,7 +240,10 @@ void NativeApplication::initialize() {
     if (!m_host->offline) {
         QFile file(AppStorage::dataDirectory() + "/session.json");
         if (file.open(QIODevice::ReadOnly) && file.size() <= 64 * 1024 * 1024) {
-            restoreSessionState(QJsonDocument::fromJson(file.readAll()).object());
+            const auto raw = file.readAll();
+            if (restoreSessionState(QJsonDocument::fromJson(raw).object())) {
+                m_lastSavedSession = raw;
+            }
         }
     }
     if (PlatformFeatures::desktopHudAvailable()) {
@@ -269,13 +271,11 @@ void NativeApplication::initialize() {
         m_host->checkPluginUpdates();
     }
 #if RHINE_MOBILE
-    // 移动端没有"干净退出"：滑掉应用是 SIGKILL，aboutToQuit 永远不触发，桌面那套
-    // 「退出时写 session.json」在这里一次都不会发生，表现为重启后不恢复上次状态。
-    // 改成周期落盘 + 退后台立即落盘，与桌面恢复逻辑共用同一个文件与格式。
-    auto *sessionSaver = new QTimer(this);
-    sessionSaver->setInterval(15 * 1000);
-    connect(sessionSaver, &QTimer::timeout, this, [this] { saveSession(); });
-    sessionSaver->start();
+    // 移动端上滑关闭会直接收到 SIGKILL，aboutToQuit 不会触发；
+    // 仅在切歌与失活/退后台时落盘，避免周期定时器在静止时反复写盘。
+    connect(
+        &music.player, &MusicPlayer::trackSelected, this, [this](QJsonObject) { saveSession(); },
+        Qt::UniqueConnection);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
             saveSession();
@@ -479,7 +479,7 @@ void NativeApplication::pointer(QString type, double x, double y) {
         } else if (type == "pointermove" && m_dragging && std::hypot(x - m_down.x(), y - m_down.y()) > 6) {
             m_moved = true;
         } else if (type == "pointerup") {
-            const auto bounds = hud.modalBounds(hud.width).translated(0, hud.modalOffset());
+            const auto bounds = hud.modalInputBounds();
             const bool isClick = !m_moved && std::hypot(x - m_down.x(), y - m_down.y()) <= 6;
             if (m_dragging && isClick && !bounds.contains(m_down) && !bounds.contains(x, y) && !hud.closing) {
                 hud.closeModal();

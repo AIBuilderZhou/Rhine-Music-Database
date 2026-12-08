@@ -27,12 +27,15 @@ Item {
     // 受控呈现使用原生 QWindow；默认路径由 Main.qml 注入 QML Window。
     readonly property bool controlledHost: typeof rhineHostWindow !== "undefined" && rhineHostWindow !== null
     readonly property bool windows: Qt.platform.os === "windows"
-    readonly property bool controlledMetalHost: Qt.platform.os === "osx" && controlledHost
+    readonly property bool macos: Qt.platform.os === "osx"
+    readonly property bool controlledMetalHost: macos && controlledHost
     property Window hostWindow: null
     readonly property var chromeHostWindow: windows && controlledHost ? rhineHostWindow : hostWindow
+    readonly property var macHostWindow: controlledMetalHost ? rhineHostWindow : hostWindow
     property bool frameless: controlledHost && Qt.platform.os === "windows"
     readonly property bool ios: Qt.platform.os === "ios"
     readonly property bool compactLayout: rhine.state.compactLayout === true
+    readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: width > height && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
@@ -155,6 +158,7 @@ Item {
         playbackActive: rhine.state.playbackActive === true
         reducedMotion: rhine.state.reduced === true
         darkTheme: rhine.state.dark === true
+        glassTheme: rhine.state.glassCase === true
         controlsOpacity: {
             const value = rhine.state.lyricsControlsOpacity;
             return value === undefined ? 1 : value;
@@ -247,7 +251,9 @@ Item {
         onActivated: Qt.quit()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"]
+        // Windows binds F11 to the native main window in Engine.
+        sequences: overlay.windows ? []
+                                   : (Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"])
         context: overlay.shortcutContext
         enabled: overlay.hostShortcutsEnabled
         onActivated: rhine.toggleFullscreen()
@@ -289,7 +295,12 @@ Item {
                         readonly property real unit: rhine.state.compactUnit || 1
                         Controls.RadioDelegate {
                             id: option
-                            readonly property color accent: rhine.state.dark ? "#f2ac29" : "#805600"
+                            readonly property color accent: {
+                                if (overlay.compactGlass) {
+                                    return "#6eb4ff";
+                                }
+                                return rhine.state.dark ? "#f2ac29" : "#805600";
+                            }
                             y: hitItem.modelData.fullTop - hitItem.area.y
                             width: hitItem.width / parent.unit
                             height: hitItem.modelData.fullHeight / parent.unit
@@ -303,7 +314,12 @@ Item {
                             font.pixelSize: 14
                             font.weight: checked ? Font.DemiBold : Font.Normal
                             focusPolicy: Qt.NoFocus
-                            palette.text: rhine.state.dark ? "#eceee2" : "#121314"
+                            palette.text: {
+                                if (overlay.compactGlass) {
+                                    return "#ecf1f8";
+                                }
+                                return rhine.state.dark ? "#eceee2" : "#121314";
+                            }
                             indicator: Text {
                                 x: option.mirrored ? option.leftPadding : option.width - width - option.rightPadding
                                 y: (option.height - height) / 2
@@ -528,9 +544,22 @@ Item {
             y: formFields.accountTop * overlay.stageScale
             width: rhine.state.modal === "login" ? parent.width - 180 * overlay.stageScale : parent.width
             height: 55 * overlay.stageScale
-            color: rhine.state.dark ? "#30312b" : "#d9d8ce"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#182132";
+                }
+                return rhine.state.dark ? "#30312b" : "#d9d8ce";
+            }
             border.width: 1
-            border.color: accountField.activeFocus ? "#929876" : (rhine.state.dark ? "#66675e" : "#a29f92")
+            border.color: {
+                if (overlay.compactGlass) {
+                    return accountField.activeFocus ? "#6eb4ff" : "#32425e";
+                }
+                if (accountField.activeFocus) {
+                    return "#929876";
+                }
+                return rhine.state.dark ? "#66675e" : "#a29f92";
+            }
         }
         TextInput {
             id: accountField
@@ -540,7 +569,12 @@ Item {
             leftPadding: 14 * overlay.stageScale
             rightPadding: leftPadding
             verticalAlignment: TextInput.AlignVCenter
-            color: rhine.state.dark ? "#eeeeeb" : "#161914"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                return rhine.state.dark ? "#eeeeeb" : "#161914";
+            }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus && !rhine.performance.idle
             maximumLength: rhine.state.modal === "login" ? 11 : 100
@@ -564,12 +598,12 @@ Item {
             width: 170 * overlay.stageScale
             height: 55 * overlay.stageScale
             enabled: !rhine.state.loginBusy && rhine.state.smsRetrySeconds === 0 && accountField.text.length === 11
-            color: "#777b60"
+            color: overlay.compactGlass ? "#6eb4ff" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
                 text: rhine.state.smsRetrySeconds > 0 ? rhine.state.smsRetrySeconds + " 秒后重发" : "发送验证码"
-                color: "#f0eee5"
+                color: overlay.compactGlass ? "#0e1420" : "#f0eee5"
                 font.pixelSize: 14 * overlay.stageScale * overlay.textScale
             }
             Accessible.role: Accessible.Button
@@ -591,9 +625,22 @@ Item {
             y: formFields.captchaTop * overlay.stageScale
             width: parent.width
             height: 55 * overlay.stageScale
-            color: rhine.state.dark ? "#30312b" : "#d9d8ce"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#182132";
+                }
+                return rhine.state.dark ? "#30312b" : "#d9d8ce";
+            }
             border.width: 1
-            border.color: captchaField.activeFocus ? "#929876" : (rhine.state.dark ? "#66675e" : "#a29f92")
+            border.color: {
+                if (overlay.compactGlass) {
+                    return captchaField.activeFocus ? "#6eb4ff" : "#32425e";
+                }
+                if (captchaField.activeFocus) {
+                    return "#929876";
+                }
+                return rhine.state.dark ? "#66675e" : "#a29f92";
+            }
         }
         TextInput {
             id: captchaField
@@ -603,7 +650,12 @@ Item {
             leftPadding: 14 * overlay.stageScale
             rightPadding: leftPadding
             verticalAlignment: TextInput.AlignVCenter
-            color: rhine.state.dark ? "#eeeeeb" : "#161914"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                return rhine.state.dark ? "#eeeeeb" : "#161914";
+            }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus && !rhine.performance.idle
             maximumLength: 8
@@ -621,12 +673,12 @@ Item {
             enabled: rhine.state.modal !== "login" || !rhine.state.loginBusy
             width: 170 * overlay.stageScale
             height: 36 * overlay.stageScale
-            color: "#777b60"
+            color: overlay.compactGlass ? "#6eb4ff" : "#777b60"
             opacity: enabled ? 1 : 0.5
             Text {
                 anchors.centerIn: parent
                 text: rhine.state.modal === "login" ? "登录 →" : "保存 →"
-                color: "#f0eee5"
+                color: overlay.compactGlass ? "#0e1420" : "#f0eee5"
                 font.pixelSize: 14 * overlay.stageScale * overlay.textScale
             }
             Accessible.role: Accessible.Button
@@ -711,6 +763,9 @@ Item {
             return "搜索歌曲、歌手、专辑或歌单";
         }
         readonly property color searchTextColor: {
+            if (overlay.compactGlass) {
+                return "#ecf1f8";
+            }
             if (modalSearch || playlistSearch) {
                 return rhine.state.dark ? "#e9e7da" : "#222a25";
             }
@@ -787,7 +842,15 @@ Item {
             font: searchInput.font
             leftPadding: searchInput.leftPadding
             verticalAlignment: Text.AlignVCenter
-            color: (rhine.state.modal === "search" || rhine.state.modal === "saved") ? (rhine.state.dark ? "#a2aa9d" : "#626b60") : "#777777"
+            color: {
+                if (overlay.compactGlass) {
+                    return "#9aa8be";
+                }
+                if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
+                    return rhine.state.dark ? "#a2aa9d" : "#626b60";
+                }
+                return "#777777";
+            }
         }
     }
     Rectangle {
@@ -796,8 +859,9 @@ Item {
         readonly property real designUnit: overlay.compactLayout
             ? (rhine.state.compactUnit || 1) * overlay.stageScale : overlay.stageScale
         visible: !!region
-        opacity: overlay.compactLayout ? 1 : (rhine.state.modalOpacity ?? 0)
-        enabled: !rhine.state.closing
+        opacity: (overlay.compactLayout ? 1 : (rhine.state.modalOpacity ?? 0))
+            * (1 - (rhine.state.shortcutSettingsOpacity ?? 0))
+        enabled: !rhine.state.closing && !rhine.state.shortcutSettingsVisible
         x: region ? region.x * overlay.stageScale : 0
         y: region ? region.y * overlay.stageScale : 0
         width: region ? region.width * overlay.stageScale : 0
@@ -806,15 +870,27 @@ Item {
             : overlay.glassPage && rhine.state.glassInsetColor ? rhine.state.glassInsetColor
             : (rhine.state.dark ? "#222924" : "#f0efe5")
         border.width: overlay.compactLayout ? 0 : Math.max(1, overlay.stageScale)
-        border.color: settingsSearchInput.activeFocus ? "#d5a348" : rhine.state.dark ? "#596052" : "#a4aa9a"
+        border.color: {
+            if (settingsSearchInput.activeFocus) {
+                return (overlay.compactGlass || overlay.glassPage) ? "#6eb4ff" : "#d5a348";
+            }
+            return rhine.state.dark ? "#596052" : "#a4aa9a";
+        }
         Text {
             objectName: "settingsSearchPlaceholder"
             anchors.fill: settingsSearchInput
             verticalAlignment: Text.AlignVCenter
             visible: settingsSearchInput.text.length === 0 && !settingsSearchInput.preeditText
             font: settingsSearchInput.font
-            color: overlay.compactLayout ? (rhine.state.dark ? "#a1ad99" : "#525654")
-                                         : (rhine.state.dark ? "#aeb6a5" : "#60685a")
+            color: {
+                if (overlay.compactGlass) {
+                    return "#9aa8be";
+                }
+                if (overlay.compactLayout) {
+                    return rhine.state.dark ? "#a1ad99" : "#525654";
+                }
+                return rhine.state.dark ? "#aeb6a5" : "#60685a";
+            }
             text: "搜索设置"
         }
         TapHandler {
@@ -836,8 +912,15 @@ Item {
             font.family: rhineFontFamily
             font.pixelSize: (overlay.compactLayout ? 14 : 16) * settingsSearchBackground.designUnit *
                 overlay.textScale
-            color: overlay.compactLayout ? (rhine.state.dark ? "#eceee2" : "#121314")
-                                         : (rhine.state.dark ? "#e9e7da" : "#222a25")
+            color: {
+                if (overlay.compactGlass) {
+                    return "#ecf1f8";
+                }
+                if (overlay.compactLayout) {
+                    return rhine.state.dark ? "#eceee2" : "#121314";
+                }
+                return rhine.state.dark ? "#e9e7da" : "#222a25";
+            }
             clip: true
             selectByMouse: true
             maximumLength: 200
@@ -880,6 +963,41 @@ Item {
         }
     }
 
+    // macOS 沉浸式透明顶栏
+    Item {
+        id: macTitleBarDragArea
+        objectName: "macTitleBarDragArea"
+        x: 78
+        y: 0
+        width: Math.max(0, parent.width - 78)
+        height: 28
+        z: 999
+        visible: overlay.macos && overlay.macHostWindow !== null && overlay.macHostWindow.visibility !== Window.FullScreen
+        enabled: visible
+
+        TapHandler {
+            acceptedButtons: Qt.LeftButton
+            onDoubleTapped: {
+                if (!overlay.macHostWindow) {
+                    return;
+                }
+                if (overlay.macHostWindow.visibility === Window.Maximized) {
+                    overlay.macHostWindow.showNormal();
+                } else {
+                    overlay.macHostWindow.showMaximized();
+                }
+            }
+        }
+        DragHandler {
+            target: null
+            acceptedButtons: Qt.LeftButton
+            onActiveChanged: {
+                if (active && overlay.macHostWindow) {
+                    overlay.macHostWindow.startSystemMove();
+                }
+            }
+        }
+    }
     // 两条呈现路径共用真实宿主的窗口按钮、拖动与边缘缩放。
     Loader {
         id: chromeLoader

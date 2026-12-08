@@ -80,6 +80,8 @@ class NativeScene {
     QPointF archiveColumnAxis() const;
     double archiveColumnPitch() const;
     std::optional<QPoint> archivePick(double x, double y);
+    /// 拾取到的格子（lane/row）对应的曲目，供点击按身份选中，避免列内序号与目录序号错位。
+    QJsonObject archiveSongAt(int lane, int row) const;
     struct ArchiveIndexTarget { int position; int laneOffset; };
     std::optional<ArchiveIndexTarget> archiveIndexPick(double x, double y) const;
     void setArchiveIndexHover(std::optional<QPointF> point);

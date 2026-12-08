@@ -51,25 +51,122 @@ struct MarketPackage {
     qint64 size;
 };
 
+struct MarketIndexAsset {
+    QList<QUrl> urls;
+    QByteArray sha256;
+};
+
+QByteArray readSha256Digest(const QString &value) {
+    static const QRegularExpression digest(QStringLiteral(R"(\Asha256:([0-9a-f]{64})\z)"));
+    const auto match = digest.match(value);
+    return match.hasMatch() ? match.captured(1).toLatin1() : QByteArray();
+}
+
+bool isSameMarketSite(const QUrl &index, const QUrl &target) {
+    if (index.isLocalFile()) {
+        return target.isLocalFile();
+    }
+    return target.scheme() == "https" && target.host() == index.host() &&
+           target.port(443) == index.port(443);
+}
+
 MarketPackage readMarketPackage(const QJsonObject &file) {
     // 发布包以 <id>-<SemVer>.rhineplugin 命名，文件名中的下划线表示构建元数据的加号。
     static const QRegularExpression filename(QStringLiteral(
         R"(\A([a-z0-9-]{1,40}?)-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"
         R"((?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:_[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))"
         R"(\.rhineplugin\z)"));
-    static const QRegularExpression digest(QStringLiteral(R"(\Asha256:([0-9a-f]{64})\z)"));
     const auto name = file["name"].toString();
     const auto identity = filename.match(name);
-    const auto hash = digest.match(file["digest"].toString());
+    const auto hash = readSha256Digest(file["digest"].toString());
     const auto id = identity.captured(1);
     const auto size = file["size"].toInteger();
-    if (!PluginInstaller::validId(id) || !hash.hasMatch() ||
+    if (!PluginInstaller::validId(id) || hash.isEmpty() ||
         size <= 0 || size > PluginInstaller::MaxPackageBytes) {
         return {};
     }
     auto version = identity.captured(2);
     version.replace('_', '+');
-    return {id, name, version, hash.captured(1), size};
+    return {id, name, version, QString::fromLatin1(hash), size};
+}
+
+MarketIndexAsset findMarketIndexAsset(const QJsonArray &files, const QUrl &index, const QString &tag,
+                                      bool useMirrors, bool isOfficialMarket) {
+    for (const auto &entry : files) {
+        const auto file = entry.toObject();
+        if (file["name"].toString() != "index.json") {
+            continue;
+        }
+        const auto sha256 = readSha256Digest(file["digest"].toString());
+        if (useMirrors) {
+            if (PluginMarketRelease::version(tag).isNull() || !tag.startsWith('v')) {
+                return {};
+            }
+            const auto path = QStringLiteral("/releases/download/") + tag + "/index.json";
+            return {marketMirrors(QUrl(MarketDownloads + tag + "/index.json"), path), sha256};
+        }
+        const auto download = file["download_url"].toString(file["browser_download_url"].toString());
+        const auto assetUrl = index.resolved(QUrl(download));
+        const auto releasePath = QStringLiteral("/releases/download/") + tag + "/index.json";
+        if (download.isEmpty() || !assetUrl.isValid() || !isSameMarketSite(index, assetUrl) ||
+            !assetUrl.userInfo().isEmpty() || assetUrl.fileName() != "index.json" ||
+            (isOfficialMarket && assetUrl.path() != releasePath)) {
+            return {};
+        }
+        return {{assetUrl}, sha256};
+    }
+    return {};
+}
+
+QJsonArray readMarketIndex(const QJsonDocument &document, const QUrl &index, const QString &tag,
+                           bool useMirrors, bool isOfficialMarket) {
+    static const QRegularExpression sha256Pattern(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
+    QJsonArray plugins;
+    QSet<QString> seen;
+    const auto releasePrefix = MarketDownloads + tag + "/";
+    const auto officialPathPrefix = QStringLiteral("/releases/download/") + tag + "/";
+    for (const auto &entry : document.object()["plugins"].toArray()) {
+        const auto value = entry.toObject();
+        const auto id = value["id"].toString();
+        const auto version = value["version"].toString();
+        const auto package = value["package"].toObject();
+        const auto rawUrl = package["url"].toString();
+        const auto size = package["size"].toInteger();
+        const auto sha256 = package["sha256"].toString();
+        if (!PluginInstaller::validId(id) || seen.contains(id) || version.isEmpty() ||
+            size <= 0 || size > PluginInstaller::MaxPackageBytes || !sha256Pattern.match(sha256).hasMatch()) {
+            continue;
+        }
+        QUrl packageUrl;
+        if (useMirrors) {
+            if (!rawUrl.startsWith(releasePrefix)) {
+                continue;
+            }
+            packageUrl = QUrl(rawUrl);
+            const auto fileName = rawUrl.sliced(releasePrefix.size());
+            if (!packageUrl.isValid() || !packageUrl.userInfo().isEmpty() || fileName.isEmpty() ||
+                fileName.contains('/') || !fileName.endsWith(".rhineplugin")) {
+                continue;
+            }
+        } else {
+            packageUrl = index.resolved(QUrl(rawUrl));
+            const auto fileName = packageUrl.fileName();
+            if (rawUrl.isEmpty() || !packageUrl.isValid() || !isSameMarketSite(index, packageUrl) ||
+                !packageUrl.userInfo().isEmpty() || !fileName.endsWith(".rhineplugin") ||
+                (isOfficialMarket && packageUrl.path() != officialPathPrefix + fileName)) {
+                continue;
+            }
+        }
+        seen.insert(id);
+        const auto displayName = value["name"].toString();
+        plugins.append(QJsonObject{{"id", id},
+                                   {"name", displayName.isEmpty() ? id : displayName},
+                                   {"version", version},
+                                   {"package", QJsonObject{{"url", packageUrl.toString()},
+                                                           {"size", size},
+                                                           {"sha256", sha256}}}});
+    }
+    return plugins;
 }
 
 struct PackageTransfer {
@@ -389,10 +486,12 @@ QJsonObject Host::pluginMarketplaceState() const {
         const auto id = value["id"].toString();
         const auto installedVersion = installedVersions.value(id);
         const auto updateAvailable = m_marketComparisons[id].toInt() > 0;
-        value["name"] = installedNames.value(id, id);
-        if (value["name"].toString().isEmpty()) {
-            value["name"] = id;
+        const auto marketName = value["name"].toString();
+        auto displayName = installedNames.value(id);
+        if (displayName.isEmpty()) {
+            displayName = marketName.isEmpty() ? id : marketName;
         }
+        value["name"] = displayName;
         value["installedVersion"] = installedVersion;
         value["canLogin"] = pluginSupportsLogin(id);
         value["updateAvailable"] = updateAvailable;
@@ -533,8 +632,63 @@ void Host::refreshPluginMarketplace() {
         marketplaceLoading = false;
         emit invalidated();
     };
-    readMarketplaceJson(index, [this, index, client, useMirrors, isOfficialMarket, pluginsForRelease, apply, finishError](
-                                  const QJsonDocument &document, const QString &error) {
+    const auto resolveRelease = [this, index, useMirrors, isOfficialMarket, pluginsForRelease, apply,
+                                 finishError](const QJsonArray &files, const QString &tag, bool olderRelease) {
+        const auto fallback = pluginsForRelease(files, tag);
+        const auto indexAsset = findMarketIndexAsset(files, index, tag, useMirrors, isOfficialMarket);
+        if (indexAsset.urls.isEmpty()) {
+            apply(fallback, olderRelease);
+            return;
+        }
+        const auto finishFromBytes = [index, tag, useMirrors, isOfficialMarket, indexAsset, fallback,
+                                      olderRelease, apply, finishError](const QByteArray &bytes) {
+            if (!bytes.isEmpty() &&
+                (indexAsset.sha256.isEmpty() ||
+                 QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == indexAsset.sha256)) {
+                const auto parsed =
+                    readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket);
+                if (!parsed.isEmpty()) {
+                    apply(parsed, olderRelease);
+                    return;
+                }
+            }
+            if (!fallback.isEmpty()) {
+                apply(fallback, olderRelease);
+                return;
+            }
+            finishError(QStringLiteral("插件市场读取失败"));
+        };
+        if (indexAsset.urls.first().isLocalFile()) {
+            QFile file(indexAsset.urls.first().toLocalFile());
+            const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(MarketIndexLimit) : QByteArray();
+            finishFromBytes(bytes.size() < MarketIndexLimit ? bytes : QByteArray());
+            return;
+        }
+        const auto accepts = [index, tag, useMirrors, isOfficialMarket, indexAsset](QNetworkReply *reply) {
+            if (reply->bytesAvailable() >= MarketIndexLimit) {
+                return false;
+            }
+            const auto bytes = reply->peek(reply->bytesAvailable());
+            if (!indexAsset.sha256.isEmpty() &&
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != indexAsset.sha256) {
+                return false;
+            }
+            return !readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket)
+                        .isEmpty();
+        };
+        raceMarketReplies(network, this, indexAsset.urls, 20000, MarketIndexLimit, true, useMirrors, accepts,
+                          [finishFromBytes](QNetworkReply *reply, const QUrl &) {
+                              if (!reply) {
+                                  finishFromBytes({});
+                                  return;
+                              }
+                              const auto bytes = reply->readAll();
+                              reply->deleteLater();
+                              finishFromBytes(bytes);
+                          });
+    };
+    readMarketplaceJson(index, [this, index, client, useMirrors, isOfficialMarket, pluginsForRelease,
+                                resolveRelease, finishError](const QJsonDocument &document, const QString &error) {
         if (!error.isEmpty()) {
             finishError(error);
             return;
@@ -547,7 +701,7 @@ void Host::refreshPluginMarketplace() {
         }
         const auto latestTag = PluginMarketRelease::latestTag(latest);
         if (PluginMarketRelease::canUseLatest(latest, client, isOfficialMarket)) {
-            apply(pluginsForRelease(files.toArray(), latestTag), false);
+            resolveRelease(files.toArray(), latestTag, false);
             return;
         }
 
@@ -564,7 +718,7 @@ void Host::refreshPluginMarketplace() {
         };
         readMarketplaceJson(
             history,
-            [this, latestTag, pluginsForRelease, selectRelease, apply, finishError](
+            [this, latestTag, selectRelease, resolveRelease, finishError](
                 const QJsonDocument &document, const QString &historyError) {
                 if (!historyError.isEmpty() || !document.isArray()) {
                     finishError(historyError.isEmpty() ? QStringLiteral("插件市场历史发布列表格式无效") : historyError);
@@ -579,7 +733,7 @@ void Host::refreshPluginMarketplace() {
                     return;
                 }
                 const auto tag = release["tag_name"].toString();
-                apply(pluginsForRelease(release["assets"].toArray(), tag), tag != latestTag);
+                resolveRelease(release["assets"].toArray(), tag, tag != latestTag);
             },
             [selectRelease](const QJsonDocument &document) {
                 return !selectRelease(document).isEmpty();

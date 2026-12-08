@@ -1,13 +1,22 @@
 #include "WindowsTaskbar.h"
+#include "AppIdentity.h"
+#include "Engine.h"
+#include "WindowsWindowSize.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
 #include <functional>
 
 namespace {
+QString caption(HWND window) {
+    wchar_t title[512]{};
+    return QString::fromWCharArray(title, GetWindowTextW(window, title, 512));
+}
+
 bool waitFor(const std::function<bool()> &ready) {
     QElapsedTimer elapsed;
     elapsed.start();
@@ -32,6 +41,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
     window.setFlags(Qt::Window | Qt::FramelessWindowHint);
     window.resize(480, 320);
+    engine.setWindow(&window);
     window.show();
     check(waitFor([&] { return taskbar.m_readyWindows.contains(quintptr(window.winId())); }),
           "readiness arrives before window binding");
@@ -43,6 +53,38 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(tab && tab != hwnd && taskbar.toolbarHandle() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
               !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
           "taskbar cover and buttons use a hidden owned tab");
+    {
+        QScopedValueRollback<bool> preferences(engine.host.offline, false);
+        check(engine.host.preference("taskbar-title").isEmpty(), "taskbar test starts with an empty preference");
+        const auto appCaption = caption(hwnd);
+        const auto tabCaption = caption(tab);
+        const auto softwareSuffix = QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
+        const auto trackTitle = QStringLiteral("测试歌曲 - 测试歌手") + softwareSuffix;
+        auto &player = engine.app->music.player;
+        player.current = {{"kind", "song"}, {"title", QStringLiteral("测试歌曲")},
+                          {"artist", QStringLiteral("测试歌手")}};
+        emit player.changed();
+        check(caption(hwnd) == trackTitle && caption(tab) == trackTitle,
+              "track title with the application name is selected by default");
+
+        engine.app->hud.action("setting:taskbar-title:app");
+        check(caption(hwnd) == appCaption && caption(tab) == tabCaption &&
+                  engine.host.preference("taskbar-title") == "app",
+              "selecting the application title takes effect during playback");
+        engine.app->hud.action("setting:taskbar-title:track");
+        check(caption(hwnd) == trackTitle && caption(tab) == trackTitle &&
+                  engine.host.preference("taskbar-title") == "track",
+              "track title updates the native taskbar captions and saves the preference");
+
+        player.current = {{"kind", "song"}, {"title", QStringLiteral("另一首歌")}};
+        emit player.changed();
+        check(caption(hwnd) == QStringLiteral("另一首歌") + softwareSuffix && caption(tab) == caption(hwnd),
+              "track changes update both captions and omit missing artist metadata");
+        player.current = {};
+        emit player.changed();
+        check(caption(hwnd) == appCaption && caption(tab) == tabCaption,
+              "clearing playback restores the original captions");
+    }
     MSG preview{};
     preview.hwnd = hwnd;
     qintptr result = 0;
@@ -65,9 +107,55 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
-    const QPoint title = window.mapToGlobal(QPoint(20, 16)) * window.devicePixelRatio();
-    check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(title.x(), title.y())) == HTCAPTION,
-          "custom title bar uses native window movement");
+    const auto titleHit = [&] {
+        const auto dpr = window.devicePixelRatio();
+        POINT point{qRound(20 * dpr), qRound(16 * dpr)};
+        ClientToScreen(hwnd, &point);
+        return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+    };
+    check(titleHit() == HTCAPTION, "custom title bar uses native window movement");
+
+    const auto normalGeometry = window.geometry();
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    const bool knownMonitor = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+    check(knownMonitor, "fullscreen regression resolves the active monitor");
+    if (knownMonitor) {
+        const auto clientMatches = [&](const RECT &expected) {
+            RECT client{};
+            return GetClientRect(hwnd, &client) && client.right == expected.right - expected.left &&
+                   client.bottom == expected.bottom - expected.top &&
+                   WindowsWindowSize::logicalClientSize(window) == window.size();
+        };
+        for (const bool maximized : {false, true}) {
+            if (maximized) {
+                window.showMaximized();
+                check(waitFor([&] { return IsZoomed(hwnd) && clientMatches(monitor.rcWork); }),
+                      "maximized client area excludes the taskbar");
+            }
+            engine.toggleFullscreen();
+            check(waitFor([&] {
+                      return engine.nativeFullscreenRequested() && clientMatches(monitor.rcMonitor);
+                  }),
+                  maximized ? "fullscreen from maximized covers the monitor"
+                            : "fullscreen from a normal window covers the monitor");
+            check(titleHit() != HTCAPTION, "fullscreen client area does not act as a title bar");
+            engine.toggleFullscreen();
+            check(waitFor([&] {
+                      if (engine.nativeFullscreenRequested()) {
+                          return false;
+                      }
+                      if (maximized) {
+                          return IsZoomed(hwnd) && clientMatches(monitor.rcWork);
+                      }
+                      return window.geometry() == normalGeometry &&
+                             WindowsWindowSize::logicalClientSize(window) == normalGeometry.size();
+                  }),
+                  maximized ? "exiting fullscreen restores the maximized client area"
+                            : "exiting fullscreen restores the normal client area");
+            check(titleHit() == HTCAPTION, "exiting fullscreen restores title bar hit testing");
+        }
+        window.showNormal();
+    }
     const auto handle = window.winId();
     window.hide();
     window.show();
@@ -85,6 +173,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           }),
           "new native handle registers thumbnail buttons");
     taskbar.bindWindow(nullptr);
+    engine.setWindow(nullptr);
     window.hide();
     return passed;
 }

@@ -59,7 +59,9 @@ void paint(const Model &model, const Canvas &canvas) {
         model.dark ? QJsonArray{0.24, 0.28, 0.22, 1} : QJsonArray{0.898, 0.906, 0.855, 1};
     const QJsonArray inverse =
         model.dark ? QJsonArray{0.133, 0.161, 0.137, 1} : QJsonArray{0.973, 0.969, 0.933, 1};
-    const QJsonArray amber{0.835, 0.639, 0.282, 1};
+    const QJsonArray amber = model.glass && model.dark
+                                 ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
+                                 : QJsonArray{0.835, 0.639, 0.282, 1};
     const QJsonArray danger =
         model.dark ? QJsonArray{0.86, 0.45, 0.32, 1} : QJsonArray{0.600, 0.263, 0.125, 1};
 

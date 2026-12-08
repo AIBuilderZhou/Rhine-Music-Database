@@ -220,6 +220,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto title = music.keyword.isEmpty() ? QStringLiteral("检索")
                                                        : QStringLiteral("检索 · %1").arg(music.keyword);
             if (music.openArchiveSnapshot(title, songs, selected, name == "search-play")) {
+                music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
                 closeModal();
             }
             return;
@@ -352,7 +353,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "artist-more") {
         music.loadArtistAlbums();
     } else if (name == "collection") {
-        if (last < 0 || last >= 5) {
+        if (last < 0 || last >= 5 || !music.laneVisible(last)) {
             return;
         }
         activeGroup.clear();
@@ -457,7 +458,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name.startsWith("project-")) {
         static const QHash<QString, QString> links{
-            {"project-home", "https://github.com/MikeQu223/Rhine-Music-Database"},
+            {"project-home", "https://github.com/Rhine-Music-Database/Rhine-Music-Database"},
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},
             {"project-lyricskit", "https://github.com/MxIris-LyricsX-Project/LyricsKit"},

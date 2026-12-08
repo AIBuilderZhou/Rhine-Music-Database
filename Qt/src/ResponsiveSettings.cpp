@@ -45,22 +45,26 @@ QString settingNote(const SettingsSchema::SettingDescriptor &descriptor) {
 void acousticAperture(ResponsiveHudCanvas &c, const QRectF &face) {
     const double x = face.right() - 80.;
     const double y = face.center().y() - 3.;
+    const bool glass = c.glass();
     const auto oval = [&](double w, double h, double dy, const QJsonArray &color) {
         c.commands.append(QJsonArray{"ellipse", color, x - w / 2., y + dy - h / 2., w, h});
     };
     c.save();
     c.clip(face);
-    c.fill({face.left() + 194., y, face.width() - 194., .8}, {.67, .73, .69, .37});
-    oval(110., 66., 8., {.04, .05, .05, .55});
-    oval(110., 66., 4., {.19, .23, .22, 1.});
-    oval(110., 66., 0., {.30, .35, .32, 1});
-    c.ellipseOutline({x - 55., y - 33., 110., 66.}, {.73, .77, .71, .66}, 1.);
-    oval(96., 54., 0., {.10, .13, .12, 1});
-    oval(84., 43., -1., {.42, .45, .40, 1});
-    oval(75., 37., 1., {.085, .10, .10, 1});
-    c.fill({x - 50., y, 100., .8}, {.80, .82, .76, .49});
-    c.fill({x - .4, y - 37., .8, 72.}, {.80, .82, .76, .34});
-    c.fill({x - 3., y - 2.5, 6., 6.}, {0.949, 0.675, 0.161, 1.});
+    c.fill({face.left() + 194., y, face.width() - 194., .8},
+           glass ? QJsonArray{.58, .67, .82, .37} : QJsonArray{.67, .73, .69, .37});
+    oval(110., 66., 8., glass ? QJsonArray{.03, .05, .09, .55} : QJsonArray{.04, .05, .05, .55});
+    oval(110., 66., 4., glass ? QJsonArray{.14, .20, .30, 1.} : QJsonArray{.19, .23, .22, 1.});
+    oval(110., 66., 0., glass ? QJsonArray{.23, .31, .44, 1.} : QJsonArray{.30, .35, .32, 1.});
+    c.ellipseOutline({x - 55., y - 33., 110., 66.},
+                     glass ? QJsonArray{.65, .74, .88, .66} : QJsonArray{.73, .77, .71, .66}, 1.);
+    oval(96., 54., 0., glass ? QJsonArray{.08, .12, .19, 1.} : QJsonArray{.10, .13, .12, 1.});
+    oval(84., 43., -1., glass ? QJsonArray{.34, .42, .56, 1.} : QJsonArray{.42, .45, .40, 1.});
+    oval(75., 37., 1., glass ? QJsonArray{.06, .09, .15, 1.} : QJsonArray{.085, .10, .10, 1.});
+    c.fill({x - 50., y, 100., .8}, glass ? QJsonArray{.74, .81, .92, .49} : QJsonArray{.80, .82, .76, .49});
+    c.fill({x - .4, y - 37., .8, 72.},
+           glass ? QJsonArray{.74, .81, .92, .34} : QJsonArray{.80, .82, .76, .34});
+    c.fill({x - 3., y - 2.5, 6., 6.}, glass ? c.amber : QJsonArray{0.949, 0.675, 0.161, 1.});
     c.restore();
 }
 
@@ -74,14 +78,16 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         }
         const auto route = "settings:category:" + category->id;
         if (featured) {
-            const QJsonArray face{.105, .135, .123, 1.};
-            const QJsonArray label{.965, .96, .935, 1.};
+            const bool glass = c.glass();
+            const QJsonArray face = glass ? c.surface : QJsonArray{.105, .135, .123, 1.};
+            const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
+            const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
             c.fill(rect, face);
             acousticAperture(c, rect);
-            c.fill({rect.left() + 14., rect.top() + 15., 16., 2.}, {.949, .675, .161, 1.});
+            c.fill({rect.left() + 14., rect.top() + 15., 16., 2.},
+                   glass ? c.amber : QJsonArray{.949, .675, .161, 1.});
             c.text(category->name, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
-            c.text("音质 · 输出设备", rect.left() + 15., rect.top() + 58., 12., 164., "regular",
-                   {.76, .80, .74, 1.});
+            c.text("音质 · 输出设备", rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
             c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
         } else {
             const double y = rect.center().y();
@@ -191,8 +197,11 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         if (!on || !row.enabled) {
             c.border(track, c.muted);
         }
-        c.fill({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.},
-               on && row.enabled ? QJsonArray{.074, .075, .078, 1.} : c.muted);
+        QJsonArray knobColor = c.muted;
+        if (on && row.enabled) {
+            knobColor = c.glass() ? c.paper : QJsonArray{.074, .075, .078, 1.};
+        }
+        c.fill({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
         c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         if (row.enabled) {
             if (focus == route) {
@@ -209,7 +218,7 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
             const QRectF target{x, control.top(), touchSize, touchSize};
             const QRectF button{x + (touchSize - 28.) / 2., cy - 14., 28., 28.};
             const auto action = descriptor.binding.actionPrefix + value;
-            c.border(button, focus == action ? c.amber : c.line);
+            c.border(button, c.line);
             c.centered(sign, target.center().x(), cy, 17., "regular",
                        row.enabled && !value.isEmpty() ? c.ink : c.muted);
             if (row.enabled && !value.isEmpty()) {
@@ -218,6 +227,11 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         };
         step(control.right() - 2 * touchSize, "−", row.decrementValue, "减小");
         step(control.right() - touchSize, "+", row.incrementValue, "增大");
+        // 数值控件只要获得焦点，就框住整块控制区；不再只高亮单个加减按钮。
+        const auto prefix = descriptor.binding.actionPrefix;
+        if (row.enabled && !prefix.isEmpty() && focus.startsWith(prefix)) {
+            c.border(control, c.amber);
+        }
         return;
     }
     const bool choice = isChoice(kind);
@@ -263,8 +277,9 @@ double ResponsiveHudLayout::settingsContentTop() const {
 
 QRectF ResponsiveHudLayout::settingsViewport() const {
     const double top = settingsContentTop();
-    return {0., top * m_unit, 393. * m_unit,
-            std::max(0., m_height - BottomGestureInset - MiniPlayerNavigationHeight - top) * m_unit};
+    const double bottomInset =
+        m_appleGlass ? glassFooterHeight() : BottomGestureInset + MiniPlayerNavigationHeight;
+    return {0., top * m_unit, 393. * m_unit, std::max(0., m_height - bottomInset - top) * m_unit};
 }
 
 void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &source) {
@@ -313,8 +328,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.hit(submit, "settings:search-submit", "打开第一项设置");
     }
 
-    const double viewportHeight = std::max(0., c.contentBottom - contentTop);
+    const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
+    const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
     const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
@@ -426,7 +442,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         qsizetype customIndex = 0;
         for (const auto &item : page.custom.value(section.meta->customRenderer)) {
             const auto bounds = layout.customBounds.at(customIndex++).translated(0., -offset);
-            if (bounds.intersects(viewport)) {
+            if (bounds.intersects(visualViewport)) {
                 if (item.card) {
                     sourceCard(c, bounds, item, page.focus == item.action);
                 } else if (item.action.isEmpty()) {
@@ -440,7 +456,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         qsizetype index = 0;
         for (const auto &row : section.rows) {
             const double height = layout.heights.at(index++);
-            if (y + height > contentTop && y < viewport.bottom()) {
+            if (y + height > contentTop && y < visualViewport.bottom()) {
                 const auto &descriptor = *row.descriptor;
                 const auto title = descriptor.actionLabel.isEmpty() ? row.label : descriptor.actionLabel;
                 double controlWidth = std::clamp(c.measure(title, 13.) + 30., std::max(70., touchSize), 154.);

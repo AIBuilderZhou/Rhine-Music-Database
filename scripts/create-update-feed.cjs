@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { buildVersion, distributionPlatforms } = require('./release-version.cjs');
 
 /** 从实际分发文件生成静态更新清单，客户端无需占用匿名 GitHub REST API 额度。 */
-function createUpdateFeed(directory, version, repository = 'MikeQu223/Rhine-Music-Database') {
+function createUpdateFeed(directory, version, repository = 'Rhine-Music-Database/Rhine-Music-Database') {
     const tag = 'v' + buildVersion(version).version;
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
         throw new Error('Invalid release repository');

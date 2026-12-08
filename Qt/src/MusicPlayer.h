@@ -16,6 +16,8 @@ class MusicPlayer : public QObject {
         QString key;
         QJsonArray ids;
         bool restart = false;
+        /// 来源是一次性视图（搜索 / 发现 / 播放队列）：重启后列不存在，不能当可恢复身份。
+        bool temporary = false;
     };
     void play(QJsonObject track, std::optional<QJsonArray> source = std::nullopt,
               std::optional<int> queueIndex = std::nullopt, bool preview = false,
@@ -31,6 +33,12 @@ class MusicPlayer : public QObject {
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);
+    /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。
+    static int recoveryDelayMs(int attempts, int retryAfterMs = 0);
+    /// 60 秒滑动窗口内的重连预算（防触发服务端风控）：窗口内最多 8 次。
+    static bool recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now);
+    static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+                                           const QJsonObject &track, int attempts);
     void remove(int index);
     void clearUpcoming();
     void stop();
@@ -85,6 +93,8 @@ class MusicPlayer : public QObject {
     bool m_resumePaused = false;
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
+    // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。
+    QVector<qint64> m_recoveryStamps;
     int m_selectionSerial = 0;
 #ifdef Q_OS_WIN
     qint64 m_servicePid = 0;
@@ -99,10 +109,7 @@ class MusicPlayer : public QObject {
 #endif
     bool remoteCommand(const QString &method, QJsonObject arguments = {});
     void setLoading(bool value);
-    void recoverPlayback(double position, bool paused);
-#ifdef Q_OS_WIN
-    bool tryRecoverPlayback(double position, bool requested);
-#endif
+    bool tryRecoverPlayback(double position, bool requested, int retryAfterMs = 0);
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {});

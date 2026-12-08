@@ -3,8 +3,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const readline = require('node:readline');
+const { spawn } = require('node:child_process');
 const { PluginRegistry } = require('../MusicBridge/core/registry.cjs');
-const { assertValid, normalizeLyricsRomanization } = require('../MusicBridge/plugins/sdk/models.cjs');
+const {
+    assertValid,
+    normalizeLyricsRomanization,
+    normalizePluginResult,
+} = require('../MusicBridge/plugins/sdk/models.cjs');
 const {
     checkCompatibility,
     compareVersions,
@@ -439,6 +445,172 @@ test('rejects unknown legacy contracts and skips their top-level code during dis
     );
     assert.equal(registry.catalog()[0].compatibility.legacy, true);
     assert.equal(globalThis.__legacyEntryEvaluated, false);
+});
+
+test('playlist details tolerate missing artist names without rejecting the page', () => {
+    const provider = 'netease';
+    const track = (index, artistName) => ({
+        provider,
+        kind: 'song',
+        id: String(index),
+        key: provider + ':song:' + index,
+        title: 'Track ' + index,
+        artist: artistName,
+        artists: [{ id: 'artist-' + index, name: artistName }],
+    });
+    const tracks = Array.from({ length: 769 }, (_, index) => track(index + 1, 'Artist'));
+    tracks[768] = track(769, '');
+    tracks[767] = track(768, '   ');
+    const playlist = {
+        provider,
+        kind: 'playlist',
+        id: 'playlist-166',
+        key: provider + ':playlist:playlist-166',
+        title: 'Issue 166',
+        artist: 'Creator',
+        artists: [],
+        trackCount: tracks.length,
+    };
+    const value = [playlist, tracks, tracks.map((item) => item.id)];
+    assert.throws(
+        () => assertValid('detail', value),
+        /detail\[1\]\.items\[768\]\.artists\[0\]\.name: too short/,
+    );
+    const normalized = normalizePluginResult('detail', value);
+
+    assert.equal(normalized[1][767].artists.length, 0);
+    assert.equal(normalized[1][768].artists.length, 0);
+    assert.equal(normalized[1][766].artists[0].name, 'Artist');
+    assert.equal(assertValid('detail', normalized), normalized);
+});
+
+test('error-like and command-like metadata stays literal playlist text', () => {
+    const provider = 'netease';
+    const value = [
+        {
+            provider,
+            kind: 'playlist',
+            id: 'playlist-metadata',
+            key: provider + ':playlist:playlist-metadata',
+            title: 'NULL',
+            artist: 'Creator',
+            artists: [],
+            trackCount: 1,
+        },
+        [
+            {
+                provider,
+                kind: 'song',
+                id: '502',
+                key: provider + ':song:502',
+                title: '502 ECONNRESET',
+                artist: 'exec("reboot now")',
+                artists: [{ id: 'artist-502', name: 'exec("reboot now")' }],
+            },
+        ],
+        ['502'],
+    ];
+    const normalized = normalizePluginResult('detail', value);
+
+    assert.equal(normalized[0].title, 'NULL');
+    assert.equal(normalized[1][0].title, '502 ECONNRESET');
+    assert.equal(normalized[1][0].artists[0].name, 'exec("reboot now")');
+    assert.equal(assertValid('detail', normalized), normalized);
+    assert.throws(
+        () => assertValid('detail', [{ ...normalized[0], title: null }, normalized[1], normalized[2]]),
+        /detail\[0\]\.title: expected string/,
+    );
+});
+
+test('worker accepts a 769-track playlist ending with an empty artist name', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-166-'));
+    const plugin = path.join(root, 'alpha');
+    fs.mkdirSync(plugin, { recursive: true });
+    const manifest = JSON.parse(
+        fs.readFileSync('MusicBridge/plugins/sdk/fixtures/plugins/alpha/manifest.json', 'utf8'),
+    );
+    fs.writeFileSync(path.join(plugin, 'manifest.json'), JSON.stringify(manifest));
+    fs.writeFileSync(
+        path.join(plugin, 'index.cjs'),
+        `module.exports = { create() { return { async dispatchNative(operation, args) {
+            const tracks = Array.from({ length: 769 }, (_, index) => ({
+                provider: 'alpha',
+                kind: 'song',
+                id: String(index + 1),
+                key: 'alpha:song:' + (index + 1),
+                title: index === 0 ? '502 ECONNRESET' : 'Track ' + (index + 1),
+                artist: index === 768 ? '' : index === 1 ? 'exec("reboot now")' : 'Artist',
+                artists: [{
+                    id: 'artist-' + (index + 1),
+                    name: index === 768 ? '' : index === 1 ? 'exec("reboot now")' : 'Artist',
+                }],
+            }));
+            return [args[0], tracks, tracks.map((track) => track.id)];
+        } }; } };`,
+    );
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    const child = spawn(process.execPath, ['MusicBridge/worker.cjs'], {
+        cwd: path.resolve(__dirname, '..'),
+        stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    t.after(() => {
+        if (!child.killed) {
+            child.kill();
+        }
+    });
+    const lines = readline.createInterface({ input: child.stdout });
+    const response = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('worker response timed out')), 5000);
+        lines.once('line', (line) => {
+            clearTimeout(timer);
+            try {
+                resolve(JSON.parse(line));
+            } catch (error) {
+                reject(error);
+            }
+        });
+    });
+
+    child.stdin.write(
+        JSON.stringify({
+            control: 'plugins.configure',
+            userRoot: root,
+            disabled: [],
+            clientVersion: '0.4.0',
+            platform: 'win32',
+        }) + '\n',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    child.stdin.write(
+        JSON.stringify({
+            id: 166,
+            route: '/plugin/alpha/detail',
+            params: {
+                args: [
+                    {
+                        provider: 'alpha',
+                        kind: 'playlist',
+                        id: 'playlist-166',
+                        key: 'alpha:playlist:playlist-166',
+                        title: 'NULL',
+                        artist: 'Creator',
+                        artists: [],
+                        trackCount: 769,
+                    },
+                ],
+            },
+        }) + '\n',
+    );
+    const body = await response;
+    child.stdin.end();
+
+    assert.equal(body.body.code, 200);
+    assert.equal(body.body.value[1].length, 769);
+    assert.equal(body.body.value[0].title, 'NULL');
+    assert.equal(body.body.value[1][0].title, '502 ECONNRESET');
+    assert.equal(body.body.value[1][1].artists[0].name, 'exec("reboot now")');
+    assert.deepEqual(body.body.value[1][768].artists, []);
 });
 
 test('lyrics plugins can supply line or word romanization for each track', () => {

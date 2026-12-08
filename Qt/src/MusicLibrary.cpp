@@ -113,6 +113,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
     discover = std::make_unique<MusicDiscover>(this);
     // 播放进度与歌词通知只刷新可见播放界面，不作废资源库场景。
     connect(&player, &MusicPlayer::changed, this, [this] {
+        refreshArchivePlaybackQueue();
         if (!archiveOverviewActive && followPlaybackForLyrics && current.value("kind") == "song" && !player.current.isEmpty() &&
             PlaybackQueue::identity(current) != PlaybackQueue::identity(player.current) &&
             player.queue.indexOfId(player.current["id"].toString()) >= 0) {
@@ -168,6 +169,11 @@ void MusicLibrary::changed() {
 
 void MusicLibrary::changed(Change change) {
     if (change == Change::General) {
+        if (!m_desktopArchiveEnabled && !directory && selectedLane == 1 && frame["mode"] == "archive" &&
+            !laneVisible(1) && laneVisible(2)) {
+            showSource(2);
+            return;
+        }
         invalidateSongLikedCache();
         refreshPlaybackLike();
     }
@@ -485,12 +491,30 @@ QString MusicLibrary::identityName() const {
 }
 
 QVector<int> MusicLibrary::sourceOrder() const {
-    const auto values = ProviderRegistry::instance().sourceOrder(provider);
-    return values.isEmpty() ? QVector<int>{1, 2, 3, 4, 0} : values;
+    auto values = ProviderRegistry::instance().sourceOrder(provider);
+    if (values.isEmpty()) {
+        values = {1, 2, 3, 4, 0};
+    }
+    if (!laneVisible(1)) {
+        values.removeAll(1);
+    }
+    return values;
 }
 
 bool MusicLibrary::laneVisible(int lane) const {
     const auto values = ProviderRegistry::instance().visibleLanes(provider);
+    if (m_desktopArchiveEnabled && lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
+        // 桌面资料库模式下插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
+        const auto &playlists = lists[2];
+        const bool hasNativeFavorites = std::any_of(playlists.cbegin(), playlists.cend(), [](const auto &value) {
+            const auto playlist = value.toObject();
+            return playlist["kind"] == "playlist" && !playlist["id"].toString().isEmpty() &&
+                   !playlist["virtual"].toBool() && (playlist["special"].toBool() || playlist["isFavorite"].toBool());
+        });
+        if (hasNativeFavorites) {
+            return false;
+        }
+    }
     return values.isEmpty() || values.contains(lane);
 }
 
@@ -1768,8 +1792,8 @@ void MusicLibrary::playCollection(QJsonObject value) {
             folder->cursor = MusicData::cursor(songs, ids);
             rememberArchivePlaybackSource(folder);
         }
-        player.play(songs.first().toObject(), songs);
-        player.loadQueue(ids, songs);
+        player.play(songs.first().toObject(), songs, std::nullopt, false, std::nullopt,
+                    MusicPlayer::CollectionSource{collectionPlaybackKey(value), ids, true});
     };
     // 标题播放不能作废当前详情请求，否则其 loading 状态可能无法收束。
     const auto token = ++m_collectionPlayGeneration;

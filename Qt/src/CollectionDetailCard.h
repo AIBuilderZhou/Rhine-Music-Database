@@ -12,6 +12,7 @@ struct Choice {
     QString label;
     QString action;
     bool selected = false;
+    bool enabled = true;
 };
 struct Fact {
     QString label;
@@ -20,6 +21,7 @@ struct Fact {
 struct Row {
     QString number;
     QString title;
+    QString titleNote;
     QString artist;
     QString stamp;
     QString image;
@@ -39,6 +41,7 @@ struct Model {
     double rowHeight = 54;
     int rowCount = 9;
     bool dark = false;
+    bool glass = false;
     QString kind;
     QString provider;
     QString title;

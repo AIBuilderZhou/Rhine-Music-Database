@@ -61,6 +61,9 @@ class Painter {
             ink = {0.93, 0.94, 0.88, 1};
             muted = {0.65, 0.69, 0.62, 1};
             soft = {0.16, 0.20, 0.16, 1};
+            if (model.glass) {
+                amber = {110. / 255., 180. / 255., 255. / 255., 1.};
+            }
         }
     }
 
@@ -98,7 +101,7 @@ class Painter {
     QJsonArray ink{0.133, 0.165, 0.145, 1};
     QJsonArray muted{0.39, 0.43, 0.38, 1};
     QJsonArray soft{0.89, 0.90, 0.85, 1};
-    const QJsonArray amber{0.835, 0.639, 0.282, 1};
+    QJsonArray amber{0.835, 0.639, 0.282, 1};
     const QJsonArray night{0.133, 0.165, 0.145, 1};
     const QJsonArray white{0.95, 0.95, 0.9, 1};
 

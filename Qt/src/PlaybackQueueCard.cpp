@@ -17,7 +17,9 @@ void paint(const Model &model, const Canvas &canvas) {
     const QJsonArray line = model.dark ? QJsonArray{0.31, 0.35, 0.29, 1} : QJsonArray{0.79, 0.80, 0.74, 1};
     const QJsonArray selected =
         model.dark ? QJsonArray{0.24, 0.28, 0.22, 1} : QJsonArray{0.90, 0.90, 0.83, 1};
-    const QJsonArray amber{0.83, 0.64, 0.27, 1};
+    const QJsonArray amber = model.glass && model.dark
+                                 ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
+                                 : QJsonArray{0.83, 0.64, 0.27, 1};
     const auto label = [&](QString value, double left, double top, double size, double limit,
                            bool secondary = false, QString weight = "regular") {
         canvas.text(canvas.fit(value, size, limit, weight), left, top, size, weight, secondary ? muted : ink);

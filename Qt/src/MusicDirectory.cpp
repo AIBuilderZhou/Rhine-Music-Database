@@ -56,14 +56,35 @@ void MusicLibrary::setDirectorySort(QString field, bool descending) {
     changed();
 }
 
+QString MusicLibrary::collectionPlaybackKey(const QJsonObject &item) const {
+    const auto id = item["id"].toString();
+    if (item["virtual"].toBool() && id.startsWith("archive:source:")) {
+        return id;
+    }
+    auto key = archiveItemKey(item);
+    if (!key.isEmpty() && item["virtual"].toBool()) {
+        key += ":" + item["title"].toString();
+    }
+    return key;
+}
+
+bool MusicLibrary::directoryIsPlaybackSource() const {
+    if (desktopArchiveEnabled()) {
+        return archiveSelectionIsPlaybackSource();
+    }
+    if (!directory || player.current.isEmpty()) {
+        return false;
+    }
+    const auto key = collectionPlaybackKey(directory->item);
+    return !key.isEmpty() && key == player.queue.collectionKey();
+}
+
 void MusicLibrary::playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart) {
     rememberArchivePlaybackSource(directory);
-    auto key = archiveItemKey(directory->item);
-    if (!key.isEmpty() && directory->item["virtual"].toBool()) {
-        key += ":" + directory->item["title"].toString();
-    }
+    const auto key = collectionPlaybackKey(directory->item);
+    const bool temporary = directory->item["virtual"].toBool() && !key.startsWith("archive:source:");
     player.play(song, source.items, std::nullopt, false, std::nullopt,
-                MusicPlayer::CollectionSource{key, source.ids, restart});
+                MusicPlayer::CollectionSource{key, source.ids, restart, temporary});
 }
 
 /** 从当前歌单显示顺序播放指定曲目，沿用“单曲播放”对队列的替换或保留规则。 */
@@ -77,6 +98,9 @@ bool MusicLibrary::playDirectoryIndex(int index, bool byUser) {
     }
     const auto item = songs.at(index).toObject();
     const auto song = PlaybackQueue::identity(current) == PlaybackQueue::identity(item) ? current : item;
+    if (byUser) {
+        directory->lastSelectedTrack = PlaybackQueue::identity(song);
+    }
     if (byUser && host->preference("single-play-mode") != "append") {
         playDirectoryTrack(song, directorySource());
     } else {
@@ -196,7 +220,7 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
             status = QStringLiteral("歌单暂无可读取曲目");
             changed();
         } else {
-            loadDirectoryPage(directoryInfo ? std::nullopt : std::optional<int>(0));
+            loadDirectoryPage(directoryInfo ? std::nullopt : std::optional<int>(0), false);
         }
         return;
     }
@@ -363,6 +387,22 @@ void MusicLibrary::openSongArtist(int index) {
     }
 }
 
+/** 切回竖屏槽位时沿用当前目录曲目，避免物理槽位被当成用户翻页。 */
+void MusicLibrary::anchorDirectorySelectionToSlot(int physical) {
+    if (!directory || directoryInfo || directory->index < 0 || directory->index >= directory->songs.size()) {
+        return;
+    }
+    for (int lane = 0; lane < int(physicalSlots.size()); ++lane) {
+        const auto row = int(physicalSlots[lane].indexOf(physical));
+        if (row >= 0) {
+            directory->anchor = (lane * 8 + row - directory->index % 40 + 40) % 40;
+            selectedLane = lane;
+            selectedPhysical = physical;
+            return;
+        }
+    }
+}
+
 void MusicLibrary::observeDirectory(int physical) {
     const auto folder = directory;
     if (!folder || directoryInfo || selectedPhysical == physical) {
@@ -398,7 +438,7 @@ void MusicLibrary::observeDirectory(int physical) {
         selectedPhysical = physical;
         selectedLane = lane;
         if (target >= count && (folder->artistSongsMore || folder->cursor < folder->ids.size())) {
-            loadDirectoryPage(target);
+            loadDirectoryPage(target, false);
         } else {
             // 选中槽位后不再通知
             folder->index = index;
@@ -408,12 +448,12 @@ void MusicLibrary::observeDirectory(int physical) {
     }
 }
 
-void MusicLibrary::selectDirectory(int index, QString mode, QString axis, int direction) {
+void MusicLibrary::selectDirectory(int index, QString mode, QString axis, int direction, bool explicitSelection) {
     if (!directory || index < 0 || index >= directory->songs.size()) {
         return;
     }
     if (desktopArchiveViewing() && mode == "archive") {
-        archiveSelectTrack(index, false);
+        selectArchiveTrack(index, TrackAction::Preview, false, explicitSelection);
         emit modeRequested("archive");
         return;
     }
@@ -427,7 +467,11 @@ void MusicLibrary::selectDirectory(int index, QString mode, QString axis, int di
         axis.isEmpty() ? QJsonObject{} : QJsonObject{{"axis", axis}, {"direction", direction}};
     emit selectionRequested(physical, navigation);
     selectedPhysical = physical;
-    choose(directory->orderedSongs().at(index).toObject(), false, mode == "detail");
+    const auto track = directory->orderedSongs().at(index).toObject();
+    if (explicitSelection) {
+        directory->lastSelectedTrack = PlaybackQueue::identity(track);
+    }
+    choose(track, false, mode == "detail");
     emit modeRequested(mode);
     changed();
 }
@@ -454,7 +498,7 @@ void MusicLibrary::navigateDirectory(int step, QString axis) {
 }
 
 /** 按完整 ID 分页补齐曲目，游标按已消费 ID 数推进，无法播放的条目不会重复请求。 */
-void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter) {
+void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explicitSelection) {
     const auto folder = directory;
     if (!folder || directoryLoading) {
         return;
@@ -467,7 +511,7 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter) {
         changed();
         api.call(
             "trackPage", {folder->item, folder->artistSongCursor},
-            [this, folder, selectAfter](MusicReply result) {
+            [this, folder, selectAfter, explicitSelection](MusicReply result) {
                 directoryLoading = false;
                 if (!result.ok()) {
                     folder->playArtistWhenLoaded = false;
@@ -504,11 +548,11 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter) {
                     folder->playArtistWhenLoaded = false;
                     playDirectory();
                 } else if (selectAfter && *selectAfter >= 0 && *selectAfter < folder->songs.size()) {
-                    selectDirectory(*selectAfter);
+                    selectDirectory(*selectAfter, "archive", "row", 1, explicitSelection);
                 } else if (selectAfter && folder->artistSongsMore) {
-                    loadDirectoryPage(selectAfter);
+                    loadDirectoryPage(selectAfter, explicitSelection);
                 } else if (selectAfter && !folder->songs.isEmpty()) {
-                    selectDirectory(*selectAfter % folder->songs.size());
+                    selectDirectory(*selectAfter % folder->songs.size(), "archive", "row", 1, explicitSelection);
                 } else {
                     changed();
                 }
@@ -525,7 +569,7 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter) {
     changed();
     api.call(
         "songs", {QJsonValue(ids)},
-        [this, folder, ids, start, selectAfter](MusicReply result) {
+        [this, folder, ids, start, selectAfter, explicitSelection](MusicReply result) {
             directoryLoading = false;
             if (!result.ok()) {
                 status = result.error;
@@ -538,13 +582,13 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter) {
             // 校验可能在补页期间载入了更多曲目，按请求覆盖的区间推进。
             folder->cursor = std::max(folder->cursor, start + int(ids.size()));
             if (selectAfter && *selectAfter >= 0 && *selectAfter < folder->songs.size()) {
-                selectDirectory(*selectAfter);
+                selectDirectory(*selectAfter, "archive", "row", 1, explicitSelection);
             } else if (selectAfter && *selectAfter >= folder->songs.size() &&
                        folder->cursor < folder->ids.size()) {
                 // 大步滚动可能跨过多页，不能只补一页就丢弃待选目标。
-                loadDirectoryPage(selectAfter);
+                loadDirectoryPage(selectAfter, explicitSelection);
             } else if (selectAfter && *selectAfter >= 0 && !folder->songs.isEmpty()) {
-                selectDirectory(*selectAfter % folder->songs.size());
+                selectDirectory(*selectAfter % folder->songs.size(), "archive", "row", 1, explicitSelection);
             } else {
                 changed();
             }
@@ -602,7 +646,7 @@ void MusicLibrary::returnToDirectory() {
             return;
         }
         if (directoryInfo) {
-            selectDirectory(directory->index);
+            selectDirectory(directory->index, "archive", "row", 1, false);
         } else {
             wantsSongDetails = false;
             emit modeRequested("archive");
@@ -635,7 +679,7 @@ void MusicLibrary::leaveDirectory(bool restore) {
         emit selectionRequested(folder->parentPhysical, {{"axis", "lane"}, {"direction", -1}});
         emit modeRequested("archive");
         if (directory) {
-            selectDirectory(directory->index);
+            selectDirectory(directory->index, "archive", "row", 1, false);
             status = QStringLiteral("已返回：") + directory->item["title"].toString();
             changed();
             return;
@@ -760,7 +804,7 @@ void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
     const auto cell = (index + folder->anchor) % 40;
     const auto target = physicalSlots[cell / 8].value(cell % 8, -1);
     const QString mode = showDetails ? QStringLiteral("detail") : frame["mode"].toString("archive");
-    selectDirectory(index, mode, target == physical ? "row" : "", target == physical ? 8 : 1);
+    selectDirectory(index, mode, target == physical ? "row" : "", target == physical ? 8 : 1, false);
     if (showDetails && !frame.isEmpty()) {
         frame["mode"] = "detail";
     }

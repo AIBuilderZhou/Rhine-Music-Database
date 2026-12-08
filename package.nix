@@ -5,7 +5,7 @@ let
   bridgeDeps = fetchNpmDeps {
     name = "rhine-music-bridge-npm-deps";
     src = ./MusicBridge;
-    hash = "sha256-eCDn6FbpKv0E7LtGP3Om7Hl9UMcgqeaKli3njVdzJP0=";
+    hash = "sha256-A32jIitgFwgUS2iSPErKl/WOHCaafdya8lIt09TOhr0=";
   };
 in
 stdenv.mkDerivation {
@@ -107,7 +107,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Rhine Lab inspired desktop music player";
-    homepage = "https://github.com/MikeQu223/Rhine-Music-Database";
+    homepage = "https://github.com/Rhine-Music-Database/Rhine-Music-Database";
     license = with lib.licenses; [ mit mpl11 mpl20 boost ofl unfree ];
     mainProgram = "RhineMusicDatabase";
     platforms = [ "x86_64-linux" ];

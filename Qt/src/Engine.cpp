@@ -10,6 +10,11 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "RhiScene.h"
+#ifdef Q_OS_WIN
+#include "WindowsRoundedCorners.h"
+#include <QScopedValueRollback>
+#include <QShortcut>
+#endif
 #include "fg/FgCapability.h"
 #include "fg/FgStats.h"
 #include "render/MemoryProbe.h"
@@ -782,7 +787,12 @@ void Engine::setVisible(bool value) {
     m_gamepad.setEnabled(value);
     if (!value) {
 #ifdef Q_OS_DARWIN
-        if (m_appleHudGlass) {
+        // iOS 失去活跃状态时保留最后的窗口内容，供系统缩放和生成多任务快照。
+        bool clearGlass = true;
+#ifdef Q_OS_IOS
+        clearGlass = QGuiApplication::applicationState() == Qt::ApplicationActive;
+#endif
+        if (clearGlass && m_appleHudGlass) {
             m_appleHudGlass->clear();
         }
 #endif
@@ -841,6 +851,12 @@ void Engine::trimMemory() {
 #ifdef Q_OS_DARWIN
     retainHudImages(app->hud.glassPageSurface.commands);
     retainHudImages(app->hud.glassPlayerSurface.commands);
+    for (const auto &surface : app->hud.glassSurfaces) {
+        retainHudImages(surface.commands);
+        if (surface.tabBar) {
+            retainedImages << surface.tabBar->cover;
+        }
+    }
 #endif
     host.trimMemory(retainedImages);
     scene.trimMemory();
@@ -1129,11 +1145,18 @@ void Engine::resize(double width, double height) {
     }
     m_width = width;
     m_height = height;
+    // 竖屏/紧凑布局下关闭桌面版档案列：它那套换页路径与竖屏导航不是同一套状态机，
+    // 快速点击（返回打断动画未结束就点页签）会出现「点了页签但页面没换」（issue #134）。
+    // 竖屏改用移动端同一套处理，和平台上其它桌面档案功能的门控保持一致。
+    if (app && !PlatformFeatures::isIPad()) {
+        app->music.setDesktopArchiveEnabled(m_width >= m_height);
+    }
 #ifdef Q_OS_DARWIN
-    // 先移除原生视图，避免竖屏首帧仍被上一布局的玻璃覆盖。
-    if (width <= height && app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
+    // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
+    const bool nextCompact = (width / (height / 1080.)) < 1080.;
+    if (m_visible && nextCompact != app->hud.compactLayout() &&
+        app->hud.glassBackend == NativeHud::GlassBackend::Apple && m_appleHudGlass) {
         m_appleHudGlass->clear();
-        app->hud.glassBackend = NativeHud::GlassBackend::None;
     }
 #endif
     m_sceneViewportDirty = true;
@@ -1214,13 +1237,33 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#ifdef Q_OS_WIN
+    if (m_window && m_window != window) {
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+    }
+    delete m_fullscreenShortcut.data();
+#endif
 #ifdef Q_OS_DARWIN
     if (m_window != window || !m_appleHudGlass) {
-        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>() : nullptr;
+        m_appleHudGlass = window ? std::make_unique<AppleHudGlass>([this](QString route) {
+            QMetaObject::invokeMethod(this, [this, route = std::move(route)] {
+                action(route);
+            }, Qt::QueuedConnection);
+        }) : nullptr;
     }
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_WIN
+    if (window) {
+        // The MV window has its own F11 shortcut.
+        m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+                Qt::UniqueConnection);
+        syncWindowCorners();
+    }
+#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -1250,11 +1293,32 @@ void Engine::minimizeWindow() {
     m_window->setWindowStates(m_window->windowStates() | Qt::WindowMinimized);
     m_window->setVisible(true);
 }
+
+#ifdef Q_OS_WIN
+bool Engine::nativeFullscreenRequested() const {
+    return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
+}
+
+void Engine::syncWindowCorners() {
+    if (m_window) {
+        const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
+        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+    }
+}
+#endif
+
 void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
-    if (m_window->visibility() == QWindow::FullScreen) {
+#ifdef Q_OS_WIN
+    const bool fullscreen = nativeFullscreenRequested();
+    // Win32 sends WM_NCCALCSIZE before Qt publishes the new window state.
+    const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{!fullscreen});
+#else
+    const bool fullscreen = m_window->visibility() == QWindow::FullScreen;
+#endif
+    if (fullscreen) {
         m_window->setVisibility(m_windowedVisibility);
     } else {
         m_windowedVisibility =
@@ -1263,10 +1327,8 @@ void Engine::toggleFullscreen() {
     }
 }
 void Engine::gamepadPressed(const QString &button) {
-    if (button == "up") {
-        key("ArrowUp", false);
-    } else if (button == "down") {
-        key("ArrowDown", false);
+    if (button == "up" || button == "down") {
+        handleNavigationKey(button == "up" ? "ArrowUp" : "ArrowDown", false, true);
     } else if (button == "left") {
         key("ArrowLeft", false);
     } else if (button == "right") {
@@ -1435,9 +1497,13 @@ void Engine::query(QString value) {
     wake();
 }
 void Engine::key(QString value, bool command) {
+    handleNavigationKey(value, command, false);
+}
+
+void Engine::handleNavigationKey(const QString &value, bool command, bool fromGamepad) {
     const bool archiveInput = archiveInputAvailable();
     const bool verticalCollections = app->hud.archiveVerticalCollections();
-    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections);
+    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections, fromGamepad);
     const int trackStep = ArchiveKeyboard::trackStep(value, verticalCollections);
     if (!command && collectionStep != 0 && archiveInput) {
         const qint64 now = clock.elapsed();
@@ -1484,7 +1550,7 @@ void Engine::key(QString value, bool command) {
             }
         }
     }
-    app->hud.key(value, command);
+    app->hud.key(value, command, fromGamepad);
     wake();
 }
 void Engine::settingsSearch(QString text) {
@@ -1601,12 +1667,15 @@ bool Engine::archiveInputHit(QPointF point) const {
 }
 
 void Engine::syncArchiveScene() {
-    const auto &music = app->music;
+    auto &music = app->music;
     const bool active = music.desktopArchiveViewing();
     if (!active) {
         if (m_archiveScene) {
             cancelArchiveInput();
             scene.clearArchiveColumns();
+            if (!music.desktopArchiveEnabled()) {
+                music.anchorDirectorySelectionToSlot(scene.selection());
+            }
             m_archiveDirty = true;
         }
         m_archiveScene = false;
@@ -2083,7 +2152,23 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (const auto picked = scene.archivePick(point.x(), point.y());
                 picked && picked->x() == done.position) {
                 cancelArchiveSwipePlayback();
-                app->hud.clickArchiveDisc(picked->y());
+                // 用**曲目身份**换算出目录下标再点选：场景给的是"该列内序号"，
+                // 而点选入口吃的是当前目录下标；两者在分页/排序/临时列下会错位，
+                // 表现就是点在 A 上却选中隔壁那张（#117）。换算不到时退回原序号。
+                const auto cell = scene.pick(point.x(), point.y());
+                const auto song = cell ? scene.archiveSongAt(cell->lane, cell->row) : QJsonObject{};
+                int target = picked->y();
+                if (!song.isEmpty()) {
+                    const auto identity = PlaybackQueue::identity(song);
+                    const auto items = music.libraryItems();
+                    for (int index = 0; index < items.size(); ++index) {
+                        if (PlaybackQueue::identity(items.at(index).toObject()) == identity) {
+                            target = index;
+                            break;
+                        }
+                    }
+                }
+                app->hud.clickArchiveDisc(target);
             }
         }
     }
@@ -2354,10 +2439,10 @@ void Engine::step(double time) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (m_width > m_height && scene.glassCase() && m_renderWindow) {
+    if (scene.glassCase() && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (api != QSGRendererInterface::Metal && api != QSGRendererInterface::Unknown &&
-            api != QSGRendererInterface::Null) {
+        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+            api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }
 #ifdef Q_OS_DARWIN
@@ -2374,6 +2459,11 @@ void Engine::step(double time) {
     }
 #endif
     app->hud.glassBackend = glassBackend;
+#ifdef Q_OS_DARWIN
+    app->hud.nativeBottomBarInset = glassBackend == NativeHud::GlassBackend::Apple
+                                        ? m_appleHudGlass->bottomBarInset()
+                                        : std::nullopt;
+#endif
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
@@ -2390,8 +2480,11 @@ void Engine::step(double time) {
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
-                                app->hud.glassQueueFeedbackSurface, object["state"].toObject(), m_glyphs,
-                                host);
+                                app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
+                                object["state"].toObject(), m_glyphs, host);
+        if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
+            wake(false);
+        }
     }
 #endif
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();
@@ -3445,7 +3538,8 @@ int Engine::selfTest() {
             qCritical() << "Opening the playing song did not locate its original source rack";
             return false;
         }
-        music.player.current = searchSong;
+        music.player.queue.syncSnapshot({discoveredSong, searchSong}, 0);
+        probe.action("player:next");
         probe.action("player:detail");
         if (!checkSpine(searchSong)) {
             return false;
@@ -3462,9 +3556,28 @@ int Engine::selfTest() {
             qCritical() << "Transparent cover viewer did not draw the focused spine";
             return false;
         }
+        const auto portraitFolder = music.directory;
+        const auto portraitIndex = music.libraryIndex();
         probe.resize(393, 852);
-        if (!checkSpine(searchSong, true) || !probe.m_frame["mobileHud"].toBool()) {
+        const bool portraitSpineMatches = checkSpine(searchSong, true);
+        if (music.desktopArchiveEnabled() || music.directory != portraitFolder ||
+            music.libraryIndex() != portraitIndex || music.current["key"] != searchSong["key"] ||
+            music.player.current["key"] != searchSong["key"]) {
+            qCritical() << "Portrait resize changed the selected song or directory position"
+                        << music.current["key"] << music.player.current["key"]
+                        << portraitIndex << music.libraryIndex();
+            return false;
+        }
+        if (!portraitSpineMatches || !probe.m_frame["mobileHud"].toBool() ||
+            !probe.m_frame["viewer"].toBool() ||
+            music.archiveSlotSpines().value(probe.scene.selection())["key"] != searchSong["key"]) {
             qCritical() << "Portrait transparent spine must keep cover color without its title";
+            return false;
+        }
+        probe.action("viewer:close");
+        time += .3;
+        if (!checkSpine(searchSong, true) || probe.m_frame.value("viewer").toBool()) {
+            qCritical() << "Closing the portrait cover viewer must return to the same song";
             return false;
         }
 

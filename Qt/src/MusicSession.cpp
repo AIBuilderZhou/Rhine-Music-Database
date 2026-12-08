@@ -20,6 +20,7 @@ QJsonObject directoryState(const MusicDirectory &folder) {
             {"albums", folder.albums},
             {"cursor", folder.cursor},
             {"index", folder.index},
+            {"lastSelectedTrack", folder.lastSelectedTrack},
             {"anchor", folder.anchor},
             {"page", folder.page},
             {"parentPhysical", folder.parentPhysical},
@@ -192,6 +193,7 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->albums = value["albums"].toArray();
         folder->cursor = std::clamp(value["cursor"].toInt(), 0, int(folder->ids.size()));
         folder->index = std::clamp(value["index"].toInt(), 0, std::max(0, int(folder->songs.size()) - 1));
+        folder->lastSelectedTrack = value["lastSelectedTrack"].toString();
         folder->anchor = std::clamp(value["anchor"].toInt(), 0, 39);
         folder->page = folder->index / 40 * 40;
         folder->parentPhysical = std::clamp(value["parentPhysical"].toInt(), 0, 39);
@@ -343,14 +345,20 @@ void NativeApplication::saveSession() {
         return;
     }
     const auto directory = AppStorage::dataDirectory();
-    QSaveFile file(directory + "/session.json");
+    const auto path = directory + "/session.json";
     const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;
     }
+    if (bytes == m_lastSavedSession && QFile::exists(path)) {
+        return;
+    }
+    QSaveFile file(path);
     if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
         !file.commit()) {
         qWarning("无法保存上次会话");
+        return;
     }
+    m_lastSavedSession = bytes;
 }

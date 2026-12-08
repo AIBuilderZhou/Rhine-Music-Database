@@ -65,6 +65,10 @@ find_package(
 if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # MPRIS：Linux 桌面媒体控件通过会话 D-Bus 发现播放器。
+    find_package(Qt6 6.12 REQUIRED COMPONENTS DBus)
+endif()
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate REQUIRED)
 endif()
@@ -364,6 +368,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
     target_link_libraries(
         RhinePlaybackCore
         PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+               $<$<PLATFORM_ID:Linux>:Qt6::DBus>
         PRIVATE Qt6::MultimediaPrivate)
     if(MSVC)
         target_compile_options(RhinePlaybackCore PRIVATE /utf-8)
@@ -386,6 +391,7 @@ target_compile_definitions(
 target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+           $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
 if(NOT RHINE_MOBILE_PLATFORM)
     target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
@@ -884,6 +890,9 @@ if(WIN32)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_scaled_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -1162,6 +1171,13 @@ endif()
 add_test(NAME qt_native_hud_regression COMMAND RhineNativeHudRegression
                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_native_hud_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --archive-playback-source)
+set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
+set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_plugin_initialization_regression COMMAND RhineNativeHudRegression
                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                          --plugin-initialization)
@@ -1170,6 +1186,10 @@ add_test(NAME qt_netease_playlist_state_regression COMMAND RhineNativeHudRegress
                                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                           --netease-playlist-state)
 set_tests_properties(qt_netease_playlist_state_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_personal_liked_collection_regression COMMAND RhineNativeHudRegression
+                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                               --personal-liked-collection)
+set_tests_properties(qt_personal_liked_collection_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
 target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)

@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include <algorithm>
 #include <cmath>
@@ -32,7 +33,9 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
     }
 }
 /** 先复位页面滚动，再构建可见模型，避免新页按上一页的偏移取错窗口。 */
-void ResponsiveHudLayout::prepare(const QString &scope, bool home) {
+void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGlass, double nativeBottomBarInset) {
+    m_appleGlass = appleGlass;
+    m_nativeBottomBarInset = appleGlass ? nativeBottomBarInset : 0.;
     if (scope == m_scope) {
         return;
     }
@@ -53,8 +56,16 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home) {
     m_songOptionsExpanded = false;
 }
 
+double ResponsiveHudLayout::glassFooterHeight() const {
+    return m_nativeBottomBarInset > 0. ? m_nativeBottomBarInset / m_unit : GlassFooterHeight;
+}
+
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
-                                  const QString &scope, Glyphs &glyphs) {
+                                  const QString &scope, Glyphs &glyphs,
+                                  QVector<HudGlassSurface> *glassSurfaces) {
+    if (glassSurfaces) {
+        glassSurfaces->clear();
+    }
     if (!m_compact) {
         return;
     }
@@ -66,11 +77,15 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const double playerModeProgress = std::clamp(source["playerModeProgress"].toDouble(0.), 0., 1.);
     const bool lyricVisual = lyric || playerModeProgress > .001;
     const bool comments = source["commentsMode"].toBool() && modal.isEmpty();
-    const bool home = modal.isEmpty() && source["mode"] == "archive" && !lyric && !comments;
-    prepare(scope, home);
+    const bool home = modal.isEmpty() && source["mode"] == "archive" && !source["viewer"].toBool() &&
+                      !lyric && !comments;
+    const bool appleGlass = source["appleGlass"].toBool();
+    const bool nativeTabs = appleGlass && source["nativeBottomBarInset"].isDouble();
+    prepare(scope, home, appleGlass, source["nativeBottomBarInset"].toDouble());
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
-    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool());
+    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool(),
+                          appleGlass);
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
@@ -83,28 +98,64 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                 c.hits[index] = hit;
             }
         }
-        auto wash = c.paper;
-        wash[3] = .85;
-        c.fill({0, m_height - 150, 393, 150}, wash);
         const bool frosted = source["viewerFrosted"].toBool();
-        const auto surfaceOption = [&](double x, const QString &label, const QString &action, bool checked) {
-            const QRectF rect(x, m_height - 132, 172, 44);
-            c.border(rect, c.ink);
-            c.text(label, x + 14, rect.top() + 13, 15, 125, "demibold");
-            if (checked) {
-                c.checkedCorner(c.commands, rect.right(), rect.top(), c.ink, c.paper);
-            }
-            c.hit(rect, action, label + (checked ? QStringLiteral("，已选中") : QStringLiteral("，未选中")));
-        };
-        surfaceOption(20, "清晰", "viewer:clear", !frosted);
-        surfaceOption(201, "磨砂", "viewer:frosted", frosted);
-        c.button({20, m_height - 76, 172, 44}, "原始视角", "viewer:reset");
-        c.button({201, m_height - 76, 172, 44}, "封面正面", "music:cover-front");
-        c.field("playerBounds", {0, m_height - 150, 393, 150});
+        if (c.appleGlass()) {
+            const double dockTop = m_height - GlassTabBottomInset - 118.;
+            const QRectF dockRect(20., dockTop, 353., 118.);
+            c.beginGlassSurface(dockRect, 28.);
+            const auto glassOption = [&](double x, const QString &label, const QString &action, bool checked) {
+                const QRectF rect(x, dockTop + 12., 160.5, 42.);
+                if (checked) {
+                    c.roundedFill(rect, 21., {1., 1., 1., .14});
+                }
+                const QJsonArray fg = checked ? c.amber : QJsonArray{.91, .94, .99, .78};
+                c.centered(label, rect.center().x(), rect.center().y(), 14., checked ? "demibold" : "regular",
+                           fg);
+                const QString hitLabel =
+                    label + (checked ? QStringLiteral("，已选中") : QStringLiteral("，未选中"));
+                c.hit(rect, action, hitLabel);
+            };
+            const auto glassAction = [&](double x, const QString &label, const QString &action) {
+                const QRectF rect(x, dockTop + 62., 160.5, 42.);
+                c.roundedFill(rect, 21., {1., 1., 1., .08});
+                c.centered(label, rect.center().x(), rect.center().y(), 13.5, "demibold",
+                           {.97, .98, 1., .95});
+                c.hit(rect, action, label);
+            };
+            glassOption(32., "清晰", "viewer:clear", !frosted);
+            glassOption(200.5, "磨砂", "viewer:frosted", frosted);
+            glassAction(32., "原始视角", "viewer:reset");
+            glassAction(200.5, "封面正面", "music:cover-front");
+            c.endGlassSurface();
+            c.field("playerBounds", {0., dockTop, 393., m_height - dockTop});
+        } else {
+            auto wash = c.paper;
+            wash[3] = .85;
+            c.fill({0, m_height - 150, 393, 150}, wash);
+            const auto surfaceOption = [&](double x, const QString &label, const QString &action,
+                                           bool checked) {
+                const QRectF rect(x, m_height - 132, 172, 44);
+                c.border(rect, c.ink);
+                c.text(label, x + 14, rect.top() + 13, 15, 125, "demibold");
+                if (checked) {
+                    c.checkedCorner(c.commands, rect.right(), rect.top(), c.ink, c.paper);
+                }
+                c.hit(rect, action,
+                      label + (checked ? QStringLiteral("，已选中") : QStringLiteral("，未选中")));
+            };
+            surfaceOption(20, "清晰", "viewer:clear", !frosted);
+            surfaceOption(201, "磨砂", "viewer:frosted", frosted);
+            c.button({20, m_height - 76, 172, 44}, "原始视角", "viewer:reset");
+            c.button({201, m_height - 76, 172, 44}, "封面正面", "music:cover-front");
+            c.field("playerBounds", {0, m_height - 150, 393, 150});
+        }
         c.finish();
         m_fields = c.fields;
         commands = c.commands;
         hits = c.hits;
+        if (glassSurfaces) {
+            *glassSurfaces = std::move(c.glassSurfaces);
+        }
         return;
     }
     m_lyricsPage = lyric;
@@ -121,12 +172,25 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         m_lyricScroll = 0;
     }
     const bool songPage = m_song.has_value() && modal.isEmpty() && !comments;
-    const bool immersive = modal == "player" || lyric;
-    double bottomInset = MiniPlayerNavigationHeight;
-    if (immersive) {
-        bottomInset = 172;
+    const bool queuePage = modal == "player";
+    const double bottomInset = lyric ? 172. : MiniPlayerNavigationHeight;
+    const double glassDockHeight = lyric ? ImmersiveGlassFooterHeight : glassFooterHeight();
+    if (songPage) {
+        c.contentBottom = m_height;
+    } else if (queuePage) {
+        c.contentBottom = m_height - BottomGestureInset;
+    } else if (appleGlass) {
+        if (home) {
+            c.contentBottom = m_height - glassDockHeight;
+        } else {
+            // 可滚动页面的可视裁剪延伸到窗口底边，让卡片与列表从悬浮液态玻璃胶囊下方透射滑过；
+            // 触控与滚动终点仍停在悬浮控制层上方，保证尾行完整露在胶囊上方且不穿透点按。
+            c.contentBottom = m_height;
+            c.setInteractionBottom(m_height - glassDockHeight);
+        }
+    } else {
+        c.contentBottom = m_height - BottomGestureInset - bottomInset;
     }
-    c.contentBottom = songPage ? m_height : m_height - BottomGestureInset - bottomInset;
     const bool terminalPage = modal == "discover" || modal == "search";
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
@@ -174,7 +238,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         auto navigationMeta = c.ink;
         navigationMeta[3] = .82;
         c.icon("down", 18, TopSafeInset + 6, 26, c.ink);
-        c.hit({10, TopSafeInset, NavigationHitHeight, NavigationHitHeight}, "back", "收起播放页面");
+        c.hit({10, TopSafeInset, NavigationHitHeight, NavigationHitHeight},
+              lyric ? "player:lyrics-close" : "back", lyric ? "返回播放页面" : "收起播放页面");
         c.centered("TRACK RECORD / 唱片档案", 196.5, TopSafeInset + 20, 10, "demibold", navigationMeta);
         c.rightText(MusicData::pad(source["archiveIndex"].toInt() + 1) + " / " +
                         QString::number(source["archiveTotal"].toInt()),
@@ -253,7 +318,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                   : lyric      ? lyricsTop
                                                : 158;
         c.beginContent(contentTop);
-        if (modal == "player") {
+        if (queuePage) {
             end = queue(c, newScope, source);
         } else if (modal == "audio-cache") {
             end = audioCachePage(c);
@@ -295,10 +360,11 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             end = y + m_scroll + 20;
         }
         c.endContent();
-        m_maximum = std::max(0., end - c.contentBottom);
+        m_maximum = std::max(0., end - c.interactionBottom());
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
         if (!songPage) {
-            c.field("compactScrollRect", {0, contentTop, 393, std::max(0., c.contentBottom - contentTop)});
+            c.field("compactScrollRect",
+                    {0, contentTop, 393, std::max(0., c.interactionBottom() - contentTop)});
         } else if (lyric && !m_songOptionsExpanded && playerModeProgress > .001) {
             const double bottom = c.fields.value("playerBounds").toObject().value("y").toDouble() / m_unit;
             c.field("compactScrollRect", {0, lyricsTop, 393, std::max(0., bottom - lyricsTop)});
@@ -309,14 +375,20 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
         }
-    } else {
-        player(c, immersive,
-               home                  ? "home"
-               : modal == "discover" ? "discover"
-               : modal == "search"   ? "search"
-               : modal == "saved"    ? "saved"
-               : modal == "settings" ? "settings"
-                                     : "");
+    } else if (!queuePage) {
+        QString activeTab;
+        if (home) {
+            activeTab = QStringLiteral("home");
+        } else if (modal == "discover") {
+            activeTab = QStringLiteral("discover");
+        } else if (modal == "search") {
+            activeTab = QStringLiteral("search");
+        } else if (modal == "saved") {
+            activeTab = QStringLiteral("saved");
+        } else if (modal == "settings") {
+            activeTab = QStringLiteral("settings");
+        }
+        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -325,8 +397,166 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     m_fields = c.fields;
     commands = c.commands;
     hits = c.hits;
+    if (glassSurfaces) {
+        *glassSurfaces = std::move(c.glassSurfaces);
+    }
 }
-void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active) {
+void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
+                                 double seekFocus, bool nativeTabs) {
+    if (c.appleGlass() && immersive) {
+        constexpr double marginX = 20.;
+        constexpr double barWidth = 393. - 2. * marginX;
+        // 播放队列等沉浸页面使用单枚悬浮液态玻璃播控坞，进度条与圆角播控键与详情页一致。
+        const double dockTop = m_height - GlassTabBottomInset - ImmersiveGlassHeight;
+        const QRectF dockRect(marginX, dockTop, barWidth, ImmersiveGlassHeight);
+        const double fraction =
+            m_player.durationMs > 0 ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.) : 0.;
+        const bool canSeek = m_player.seekable && m_player.durationMs > 0;
+        const double expansion = canSeek ? std::clamp(seekFocus, 0., 1.) : 0.;
+        constexpr double restThickness = 3.5;
+        constexpr double expandedThickness = 9.5;
+        const double thickness = std::lerp(restThickness, expandedThickness, expansion);
+        const double trackCenterY = dockTop + 22.;
+        const QRectF track(38., trackCenterY - thickness / 2., 317., thickness);
+        const auto clockText = [](double ms) {
+            const qint64 seconds = qint64(std::max(0., ms) / 1000.);
+            return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+        };
+
+        c.beginGlassSurface(dockRect, 30.);
+        c.roundedFill(track, thickness / 2., {1., 1., 1., .26});
+        if (fraction > 0.) {
+            c.save();
+            c.clip({track.left(), track.top(), track.width() * fraction, track.height()});
+            c.roundedFill(track, thickness / 2., {1., 1., 1., 1.});
+            c.restore();
+        }
+        const double timeY = trackCenterY + expandedThickness / 2. + 6.;
+        const QJsonArray timeColor{.92, .95, 1., std::lerp(.60, .96, expansion)};
+        bool showPlaybackError = false;
+#ifdef Q_OS_WIN
+        showPlaybackError = m_player.failed && !m_player.status.isEmpty();
+#endif
+        if (showPlaybackError) {
+            c.text(m_player.status, 38., timeY, 10., 317., "demibold", {.97, .98, 1., .92});
+        } else {
+            c.text(clockText(m_player.positionMs), 38., timeY, 10., 100., "demibold", timeColor);
+            const QString remaining =
+                m_player.durationMs > 0
+                    ? QStringLiteral("−") + clockText(std::max(0., m_player.durationMs - m_player.positionMs))
+                    : QStringLiteral("0:00");
+            c.rightText(remaining, 355., timeY, 10., "demibold", timeColor);
+        }
+        const double cy = dockTop + 86.;
+        c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
+               m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+        GlassPlayerBar::appendSkipIcon(c.commands, {125., cy}, 18.5, -1., {.97, .98, 1., .96});
+        GlassPlayerBar::appendPlayIcon(c.commands, {196.5, cy}, 29., m_player, {.97, .98, 1., 1.});
+        GlassPlayerBar::appendSkipIcon(c.commands, {268., cy}, 18.5, 1., {.97, .98, 1., .96});
+        c.icon("queue", 325., cy - 10., 20., c.amber);
+        c.endGlassSurface();
+
+        if (canSeek) {
+            c.field("seek", {38., trackCenterY - 16., 317., 32.});
+        }
+        if (m_player.canLike) {
+            c.hit({36., cy - 24., 44., 48.}, "music:like-current", "喜欢");
+        }
+        c.hit({101., cy - 24., 48., 48.}, "player:prev", "上一首");
+        c.hit({168., cy - 26., 57., 52.}, "player:toggle", m_player.playing ? "暂停" : "播放");
+        c.hit({244., cy - 24., 48., 48.}, "player:next", "下一首");
+        c.hit({313., cy - 24., 44., 48.}, "player:open", "队列");
+        c.field("playerBounds", {0., dockTop, 393., m_height - dockTop});
+        return;
+    }
+
+    if (nativeTabs && !immersive) {
+        int activeIndex = -1;
+        for (int index = 0; index < int(std::size(hudGlassTabs)); ++index) {
+            if (active == QLatin1String(hudGlassTabs[index].route)) {
+                activeIndex = index;
+                break;
+            }
+        }
+        const double footer = glassFooterHeight();
+        c.field("playerBounds", {0., m_height - footer, 393., footer});
+        c.glassSurfaces.append(HudGlassSurface{
+            .tabBar =
+                HudGlassTabBar{
+                    .selectedIndex = activeIndex,
+                    .title = m_player.title,
+                    .subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist,
+                    .cover = m_player.cover,
+                    .hasTrack = m_player.hasTrack,
+                    .playing = m_player.playing,
+                    .loading = m_player.loading,
+                    .playPose = m_player.glassPlayPose,
+                },
+        });
+        return;
+    }
+
+    if (c.appleGlass() && !immersive) {
+        // macOS 竖屏复用与横屏一致的轻量 NSGlassEffectView + CALayer 管线，零布局错位且不随滚动折叠。
+        constexpr double marginX = 20.;
+        constexpr double barWidth = 393. - 2. * marginX;
+        const double tabTop = m_height - GlassTabBottomInset - GlassTabHeight;
+        const double miniTop = tabTop - GlassMiniGap - GlassMiniHeight;
+        const QRectF miniRect(marginX, miniTop, barWidth, GlassMiniHeight);
+        const QRectF tabRect(marginX, tabTop, barWidth, GlassTabHeight);
+
+        c.beginGlassSurface(miniRect, GlassMiniHeight / 2.);
+        const QRectF coverRect(marginX + 11., miniTop + 9., 34., 34.);
+        if (!m_player.cover.isEmpty()) {
+            c.roundedImage(m_player.cover, coverRect, 7.5);
+        } else {
+            c.roundedFill(coverRect, 7.5, {1., 1., 1., .10});
+            c.icon("queue-note", coverRect.x() + 8., coverRect.y() + 8., 18., {1., 1., 1., .55});
+        }
+        const QString subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist;
+        if (m_player.title.isEmpty()) {
+            c.text("未在播放", 75., miniTop + 18., 13.5, 198., "demibold", {.94, .96, .99, .86});
+        } else if (subtitle.isEmpty()) {
+            c.text(m_player.title, 75., miniTop + 18., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+        } else {
+            c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+            c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
+        }
+        GlassPlayerBar::appendPlayIcon(c.commands, {303., miniTop + 26.}, 19., m_player, {.97, .98, 1., 1.});
+        const double nextAlpha = m_player.title.isEmpty() ? .42 : .94;
+        GlassPlayerBar::appendSkipIcon(c.commands, {345., miniTop + 26.}, 14., 1., {.97, .98, 1., nextAlpha});
+        c.endGlassSurface();
+
+        c.hit({marginX, miniTop, 262., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
+        c.hit({281., miniTop + 4., 44., 44.}, "player:toggle", m_player.playing ? "暂停" : "播放");
+        c.hit({325., miniTop + 4., 44., 44.}, "player:next", "下一首");
+
+        c.beginGlassSurface(tabRect, GlassTabHeight / 2.);
+        constexpr double innerLeft = marginX + 4.;
+        constexpr double slotWidth = (barWidth - 8.) / 4.;
+        const QStringList routesNav{"home", "discover", "search", "settings"};
+        const QStringList titles{"资料库", "发现", "搜索", "设置"};
+        const QStringList iconsNav{"database", "compass", "search", "settings"};
+        const int activeIndex = routesNav.indexOf(active);
+        if (activeIndex >= 0) {
+            const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
+            const QRectF pillRect(pillX, tabTop + 4., slotWidth, GlassTabHeight - 8.);
+            c.roundedFill(pillRect, pillRect.height() / 2., {1., 1., 1., .12});
+        }
+        for (int index = 0; index < 4; ++index) {
+            const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
+            const bool selected = active == routesNav[index];
+            const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .78};
+            c.icon(iconsNav[index], slot.center().x() - 10., tabTop + 10., 20., fg);
+            c.centered(titles[index], slot.center().x(), tabTop + 43., 10.5, selected ? "demibold" : "regular",
+                       fg);
+            c.hit(slot, routesNav[index], titles[index]);
+        }
+        c.endGlassSurface();
+        c.field("playerBounds", {0., miniTop, 393., m_height - miniTop});
+        return;
+    }
+
     const double top = c.contentBottom;
     c.fill({0, top, 393, m_height - top}, c.paper);
     c.fill({0, top, 393, .6}, c.line);
@@ -359,7 +589,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             if (index == 2) {
                 PlayerBar::appendPlayButton(c.commands, m_player, {x + 22, top + 90}, 52, c.ink, c.paper);
             } else {
-                c.icon(icons[index], x + 10, top + 79, 23, c.ink);
+                const auto color = index == 0 && m_player.liked && c.glass() ? c.likedColor() : c.ink;
+                c.icon(icons[index], x + 10, top + 79, 23, color);
             }
             if (index != 0 || m_player.canLike) {
                 c.hit({x, top + 65, 44, 52}, routes[index],
@@ -515,8 +746,7 @@ bool ResponsiveHudLayout::scroll(double distance, const QString &discoverRail) {
             m_followLyrics = false;
         }
     }
-    const double next = std::clamp(m_scroll + distance / m_unit, 0., m_maximum);
-    m_scroll = next;
+    m_scroll = std::clamp(m_scroll + distance / m_unit, 0., m_maximum);
     return true;
 }
 
@@ -662,8 +892,8 @@ QPair<int, int> ResponsiveHudLayout::resultWindow(int count, bool search, bool g
     const double stride = gallery ? 224 : 68;
     const int rows = (count + columns - 1) / columns;
     const int first = std::clamp(int(std::floor((m_scroll + (search ? 130 : 158) - top) / stride)), 0, rows);
-    const int last = std::clamp(
-        int(std::ceil((m_scroll + m_height - BottomGestureInset - 110 - top) / stride)), first, rows);
+    const double visibleBottom = m_appleGlass ? m_height : m_height - BottomGestureInset - 110;
+    const int last = std::clamp(int(std::ceil((m_scroll + visibleBottom - top) / stride)), first, rows);
     return {first * columns, std::min(count, last * columns)};
 }
 
@@ -693,7 +923,7 @@ ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &mode
         return result;
     }
     constexpr double contentTop = 130.;
-    constexpr double discoverBottomInset = 34. + 110.;
+    const double discoverBottomInset = m_appleGlass ? 0. : 34. + 110.;
     const double viewportTop = m_scroll;
     const double viewportBottom = m_scroll + std::max(0., m_height - discoverBottomInset - contentTop);
     double cursor = 0;

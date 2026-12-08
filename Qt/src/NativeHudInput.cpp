@@ -64,7 +64,7 @@ void NativeHud::continueCompactScroll(double movement, bool archive) {
 /** 滚轮优先交给当前面板；歌词使用连续距离，资料库保留合并后的整数步数。 */
 void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps,
                       std::optional<double> distance) {
-    if (frame.isEmpty() || !std::isfinite(delta)) {
+    if (frame.isEmpty() || !std::isfinite(delta) || shortcutSettingsVisible()) {
         return;
     }
     if (modal == "settings" && !compactSettingsOpen() &&

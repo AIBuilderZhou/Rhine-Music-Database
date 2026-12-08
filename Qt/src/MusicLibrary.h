@@ -31,6 +31,7 @@ struct MusicDirectory {
     int cursor = 0;
     int prefetchedCursor = -1;
     int index = 0;
+    QString lastSelectedTrack;
     int anchor = 0;
     int page = 0;
     int parentPhysical = 0;
@@ -71,6 +72,7 @@ class MusicLibrary : public QObject {
     int archiveColumnStepOffset(bool forward) const;
     QString archivePlaybackKey() const;
     bool archiveSelectionIsPlaybackSource() const;
+    bool directoryIsPlaybackSource() const;
     bool archiveCanReturnToPlaybackSource() const;
     bool archiveReturnToPlaybackSource();
     enum class TrackAction { Preview, Play, Details };
@@ -95,7 +97,7 @@ class MusicLibrary : public QObject {
     bool playSelectedArchiveTrack();
     bool appendSelectedArchiveTrack();
     bool queueSelectedArchiveTrackNext();
-    bool selectArchiveTrack(qint64 index, TrackAction action, bool cyclic);
+    bool selectArchiveTrack(qint64 index, TrackAction action, bool cyclic, bool explicitSelection = true);
     bool archiveHasReturn() const;
     bool archiveBack();
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
@@ -207,10 +209,12 @@ class MusicLibrary : public QObject {
     bool openDaily();
     void loadArtistAlbums();
     void openSongArtist(int index = 0);
+    void anchorDirectorySelectionToSlot(int physical);
     void observeDirectory(int physical);
-    void selectDirectory(int index, QString mode = "archive", QString axis = "row", int direction = 1);
+    void selectDirectory(int index, QString mode = "archive", QString axis = "row", int direction = 1,
+                         bool explicitSelection = true);
     void navigateDirectory(int step, QString axis = {});
-    void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt);
+    void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
     void setDirectorySort(QString field, bool descending);
     void showDirectoryInfo();
     void returnToDirectory();
@@ -377,6 +381,8 @@ class MusicLibrary : public QObject {
         int attemptedCursor = -1;
         bool playAll = false;
         bool cyclic = false;
+        bool explicitSelection = false;
+        QJsonObject playbackSong;
     };
     std::optional<ArchiveTrackRequest> m_archivePendingTrack;
     QString m_archivePlaybackKey;
@@ -386,6 +392,7 @@ class MusicLibrary : public QObject {
     void scheduleArchiveRefresh();
     void refreshDesktopArchive();
     QString archiveItemKey(const QJsonObject &item) const;
+    QString collectionPlaybackKey(const QJsonObject &item) const;
     void playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart = false);
     QString archiveKeyAtPosition(int position) const;
     QStringList archiveColumnOrder() const;
@@ -397,9 +404,15 @@ class MusicLibrary : public QObject {
     void advanceArchiveLoads();
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
-                               Change change = Change::General);
+                               Change change = Change::General, const QJsonObject &playbackSong = {});
     bool openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey);
     bool selectArchiveSongForDetail(const QJsonObject &song);
+    QString archiveLikedColumn() const;
+    QString archivePlaybackSourceColumn() const;
+    bool selectArchivePlaybackTrack(const QString &key, int index);
+    bool selectArchivePlaybackFallback(const QJsonObject &song);
+    void updateArchiveQueueEntry(ArchiveEntry &entry, const QJsonArray &songs);
+    void refreshArchivePlaybackQueue();
     void loadArchiveColumn(const QString &key, bool refresh = false);
     void finishArchiveLoad(const QString &key, quint64 request, MusicReply reply);
     void loadRestoredArchiveDetails();

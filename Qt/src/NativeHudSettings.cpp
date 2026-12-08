@@ -24,6 +24,7 @@
 #include <QPointer>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -337,7 +338,8 @@ bool NativeHud::stopSettingsFlick() {
 }
 
 void NativeHud::dragSettings(double stageDistance) {
-    if (!compactSettingsOpen() || closing || !std::isfinite(stageDistance) || stageDistance == 0.) {
+    if (!compactSettingsOpen() || closing || shortcutSettingsVisible() || !std::isfinite(stageDistance) ||
+        stageDistance == 0.) {
         return;
     }
     stopSettingsFlick();
@@ -349,7 +351,7 @@ void NativeHud::dragSettings(double stageDistance) {
 }
 
 bool NativeHud::flickSettings(double stageVelocity) {
-    if (!compactSettingsOpen() || closing || reduced) {
+    if (!compactSettingsOpen() || closing || reduced || shortcutSettingsVisible()) {
         return false;
     }
     const double unit = m_settingsStageWidth / 393.;
@@ -480,7 +482,7 @@ void NativeHud::setExpandedPreference(const QString &id) {
 }
 
 void NativeHud::setSettingsSearch(const QString &text) {
-    if (!categorizedSettingsOpen() || closing || m_settingsSearch == text) {
+    if (!categorizedSettingsOpen() || closing || shortcutSettingsVisible() || m_settingsSearch == text) {
         return;
     }
     stopSettingsFlick();
@@ -744,7 +746,7 @@ void NativeHud::prepareCompactSettings() {
 void NativeHud::desktopSettingsPanel(bool glass) {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const auto viewport = desktopSettingsViewport();
-    const auto accent = QJsonArray{0.835, 0.639, 0.282, 1};
+    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
     const auto color = ink();
     const auto soft = fade(color, .065);
     const auto line = fade(color, .23);
@@ -781,10 +783,12 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         const auto width = wide ? SettingsSidebarWidth - 18. : viewport.width();
         double y = viewport.top();
         for (const auto &item : SettingsCategories) {
-            const bool active =
-                !m_settingsShowCategories && item.id == m_settingsCategory && search.isEmpty();
+            // 所有分类走同一套画法，唯一区别是"是不是当前分类"。原来这里叠加了
+            // m_settingsShowCategories 与搜索态两个条件，非当前分类根本画不到底色块，
+            // 于是靠另一层画的焦点描边来区分，看起来就和「播放与音频」不一致（#124）。
+            const bool active = item.id == m_settingsCategory;
             if (active) {
-                fill(left, y, width, 56, soft);
+                fill(left, y, width, 56, fade(color, .16));
                 fill(left, y, 3, 56, accent);
             }
             const auto route = "settings:category:" + QString::fromLatin1(item.id);
@@ -797,6 +801,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
 
     auto model = categorizedSettingsModel();
     findSettingsMatches(model, search);
+    std::optional<QRectF> settingsFocusControl;
     if (!search.isEmpty()) {
         const double height = m_settingsMatches.size() * SettingsResultHeight;
         settingsContentBottom = SettingsViewportTop + height;
@@ -849,28 +854,35 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         model.scroll = settingsScroll =
             HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
         paintSettingsCards(model, layout);
+        // 数值步进器的焦点动作落在“+”按钮上；直接按命中区画描边会只圈住右侧按钮，
+        // 看起来像强调圈整体偏移。这里记录整块控件，焦点圈统一贴住滑块外框。
+        for (const auto &section : layout.sections) {
+            for (const auto &row : section.rows) {
+                const auto &descriptor = *row.row->descriptor;
+                const auto kind = descriptor.kind;
+                if (kind != SettingsSchema::SettingKind::Stepper &&
+                    kind != SettingsSchema::SettingKind::Slider) {
+                    continue;
+                }
+                // 滑块的焦点可能落在轨道上的任意一档、减号或加号；它们共用
+                // actionPrefix，只要前缀匹配就把强调圈画在整块控件上。
+                const auto prefix = descriptor.binding.actionPrefix;
+                if ((!prefix.isEmpty() && m_settingsFocus.startsWith(prefix)) ||
+                    settingFocusAction(*row.row) == m_settingsFocus) {
+                    // layout 里的控件坐标尚未扣滚动量；焦点圈必须与 paint 使用同一坐标系。
+                    settingsFocusControl = row.control.translated(0., -model.scroll);
+                    break;
+                }
+            }
+            if (settingsFocusControl) {
+                break;
+            }
+        }
     } else {
         settingsContentBottom = SettingsViewportTop;
         settingsScroll = 0.;
     }
 
-    if (!m_settingsFocus.isEmpty() && m_settingsFocus != "settings:search") {
-        for (const auto &entry : hits) {
-            const auto element = entry.toObject();
-            if (element.value("action").toString() != m_settingsFocus) {
-                continue;
-            }
-            const auto x = element.value("x").toDouble();
-            const auto y = element.value("y").toDouble();
-            const auto w = element.value("width").toDouble();
-            const auto h = element.value("height").toDouble();
-            fill(x, y, w, 2., accent);
-            fill(x, y + h - 2., w, 2., accent);
-            fill(x, y, 2., h, accent);
-            fill(x + w - 2., y, 2., h, accent);
-            break;
-        }
-    }
 }
 
 QStringList NativeHud::providerPlaylistEditors() const {
@@ -931,7 +943,8 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         fill(left, cardTop, cardWidth, height, tint);
         hit(left, cardTop, cardWidth, height, "provider:" + id, name);
         if (selected) {
-            const auto accent = dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1};
+            const auto accent =
+                glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
             fill(left, cardTop, 3, height, accent);
         }
         limited(label + (selected ? " / ACTIVE" : ""),
