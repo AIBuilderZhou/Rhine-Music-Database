@@ -1,3 +1,4 @@
+#include "ArchiveDoubleClick.h"
 #include "PluginTestPackage.h"
 #include <QEventLoop>
 #include "NativeHud.h"
@@ -4327,9 +4328,37 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     }
     host.preferenceChanged("archive-disc-double-click-action", "play");
     hud.doubleClickArchiveDisc(selectedIndex);
-    return hud.hasArchiveDiscDoubleClickAction() && music.archiveTrackIndex() == selectedIndex &&
-           playbackStarts == 3 && music.frame["mode"] == "archive" &&
-           music.player.current["id"] == tracks.at(selectedIndex).toObject()["id"];
+    if (!hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 3 || music.frame["mode"] != "archive" ||
+        music.player.current["id"] != tracks.at(selectedIndex).toObject()["id"]) {
+        return false;
+    }
+
+    // 校验 3 条双击判定边界：单击切页延迟不拦截双击、点空白清除候选、遵循系统时间/窗口逻辑坐标距离阈值。
+    ArchiveDoubleClick detector;
+    if (detector.tap(2, 1000, {100., 100.}, 900, 5., true, true) !=
+            ArchiveDoubleClick::Outcome::DeferSingleClick ||
+        detector.tap(2, 1700, {103., 104.}, 900, 5., true, true) !=
+            ArchiveDoubleClick::Outcome::DoubleClick) {
+        qCritical() << "Double-click failed to respect 900ms interval, 5px logical distance, or deferred details click";
+        return false;
+    }
+    if (detector.tap(2, 2000, {100., 100.}, 900, 5., true, false) !=
+        ArchiveDoubleClick::Outcome::SingleClick) {
+        return false;
+    }
+    detector.clear(); // 模拟点空白处清除候选
+    if (detector.tap(2, 2200, {100., 100.}, 900, 5., true, false) !=
+        ArchiveDoubleClick::Outcome::SingleClick) {
+        qCritical() << "Blank tap did not clear double-click candidate";
+        return false;
+    }
+    if (detector.tap(2, 2300, {106., 100.}, 900, 5., true, false) !=
+        ArchiveDoubleClick::Outcome::SingleClick) {
+        qCritical() << "Double-click exceeded logical distance threshold";
+        return false;
+    }
+    return true;
 }
 
 bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {

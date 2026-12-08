@@ -199,6 +199,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     m_archiveSwipeTimer.setTimerType(Qt::PreciseTimer);
     m_archiveSwipeTimer.setInterval(ArchiveSwipePlaybackDelayMs);
     connect(&m_archiveSwipeTimer, &QTimer::timeout, this, &Engine::submitArchiveSwipePlayback);
+    m_archiveClickTimer.setSingleShot(true);
+    m_archiveClickTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_archiveClickTimer, &QTimer::timeout, this, &Engine::submitPendingArchiveClick);
     mediaTimer.setInterval(1000);
     connect(&mediaTimer, &QTimer::timeout, this, &Engine::pollMedia);
 #ifdef Q_OS_IOS
@@ -1764,6 +1767,7 @@ void Engine::releaseArchiveGesture() {
 
 void Engine::cancelArchiveInput() {
     cancelArchiveSwipePlayback();
+    cancelPendingArchiveClick();
     if (m_archiveOverview) {
         m_archiveColumnKeyAt = -1;
         scene.setArchiveOverviewPositions(std::nullopt);
@@ -1778,6 +1782,25 @@ void Engine::cancelArchiveInput() {
 void Engine::cancelArchiveSwipePlayback() {
     m_archiveSwipeTimer.stop();
     m_archiveSwipePlayback.reset();
+}
+
+void Engine::cancelPendingArchiveClick() {
+    m_archiveClickTimer.stop();
+    m_archivePendingClick.reset();
+    m_archiveDoubleClick.clear();
+}
+
+void Engine::submitPendingArchiveClick() {
+    auto pending = std::exchange(m_archivePendingClick, std::nullopt);
+    m_archiveClickTimer.stop();
+    m_archiveDoubleClick.clear();
+    auto &music = app->music;
+    if (!pending || m_archiveOverview || !archiveInputAvailable(true) ||
+        (music.directory && pending->folder.lock() != music.directory)) {
+        return;
+    }
+    app->hud.clickArchiveDisc(pending->target);
+    wake();
 }
 
 void Engine::queueArchiveSwipePlayback(int origin, qint64 target) {
@@ -2047,6 +2070,8 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 m_archivePress->overviewLane = -overview.basePosition + scene.archiveLaneCameraOffset();
                 scene.setArchiveIndexHover(std::nullopt);
             }
+        } else {
+            cancelPendingArchiveClick();
         }
         return true;
     }
@@ -2125,7 +2150,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         }
         auto &music = app->music;
         if (done.moving) {
-            m_archiveLastClick.reset();
+            cancelPendingArchiveClick();
             if (done.target != done.track && !music.libraryItems().isEmpty()) {
                 const int count = int(music.libraryItems().size());
                 if (!music.archiveTrackHasMore() || done.target < count) {
@@ -2161,23 +2186,35 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                         }
                     }
                 }
-                const qint64 nowMs = clock.elapsed();
-                const int doubleClickMs =
-                    std::clamp(QGuiApplication::styleHints()->mouseDoubleClickInterval(), 200, 600);
-                const bool isDoubleClick =
-                    app->hud.hasArchiveDiscDoubleClickAction() && m_archiveLastClick &&
-                    m_archiveLastClick->target == target &&
-                    nowMs - m_archiveLastClick->atMs <= doubleClickMs &&
-                    std::hypot(point.x() - m_archiveLastClick->point.x(),
-                               point.y() - m_archiveLastClick->point.y()) <= 16.;
-                if (isDoubleClick) {
-                    m_archiveLastClick.reset();
+                const auto *hints = QGuiApplication::styleHints();
+                const int doubleClickMs = hints ? std::max(0, hints->mouseDoubleClickInterval()) : 400;
+                const double doubleClickDistance = hints ? std::max(0, hints->mouseDoubleClickDistance()) : 5.;
+                const double stageScale = m_height > 0. ? m_height / 1080. : 1.;
+                const QPointF logicalPoint = point * stageScale;
+                const bool hasDoubleClick = app->hud.hasArchiveDiscDoubleClickAction();
+                const bool deferSingleClick =
+                    app->hud.archiveDiscClickAction() == MusicLibrary::TrackAction::Details;
+                const auto outcome = m_archiveDoubleClick.tap(target, clock.elapsed(), logicalPoint,
+                                                              doubleClickMs, doubleClickDistance,
+                                                              hasDoubleClick, deferSingleClick);
+                if (outcome == ArchiveDoubleClick::Outcome::DoubleClick) {
+                    m_archiveClickTimer.stop();
+                    m_archivePendingClick.reset();
                     app->hud.doubleClickArchiveDisc(target);
+                } else if (outcome == ArchiveDoubleClick::Outcome::DeferSingleClick) {
+                    m_archivePendingClick = PendingArchiveClick{target, music.directory};
+                    m_archiveClickTimer.start(doubleClickMs);
                 } else {
-                    m_archiveLastClick = ArchiveLastClick{target, nowMs, point};
+                    m_archiveClickTimer.stop();
+                    m_archivePendingClick.reset();
                     app->hud.clickArchiveDisc(target);
                 }
+            } else {
+                // 未命中当前列唱片（如点击空白区域），清除双击候选避免隔空连点误判。
+                cancelPendingArchiveClick();
             }
+        } else {
+            cancelPendingArchiveClick();
         }
     }
     return true;
@@ -2195,7 +2232,7 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         return true;
     }
     cancelArchiveSwipePlayback();
-    m_archiveLastClick.reset();
+    cancelPendingArchiveClick();
     auto &music = app->music;
     const int count = int(music.libraryItems().size());
     if (!count) {

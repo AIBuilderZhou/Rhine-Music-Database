@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
 #include "render/MusicTextureAdmission.h"
@@ -329,6 +330,8 @@ class Engine : public QObject {
     void cancelArchiveSwipePlayback();
     void queueArchiveSwipePlayback(int origin, qint64 target);
     void submitArchiveSwipePlayback();
+    void cancelPendingArchiveClick();
+    void submitPendingArchiveClick();
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
     void selectArchiveOverviewPosition(int position);
@@ -371,12 +374,13 @@ class Engine : public QObject {
         int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
     };
     std::optional<ArchivePress> m_archivePress;
-    struct ArchiveLastClick {
+    ArchiveDoubleClick m_archiveDoubleClick;
+    struct PendingArchiveClick {
         int target = -1;
-        qint64 atMs = -1;
-        QPointF point;
+        std::weak_ptr<MusicDirectory> folder;
     };
-    std::optional<ArchiveLastClick> m_archiveLastClick;
+    std::optional<PendingArchiveClick> m_archivePendingClick;
+    QTimer m_archiveClickTimer;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {
