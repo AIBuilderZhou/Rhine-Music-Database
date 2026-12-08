@@ -6,8 +6,25 @@
 #include "PlaybackQueueCard.h"
 #include <algorithm>
 
+void NativeHud::setDesktopPlayerViewport(double windowHeight, double screenHeight) {
+    if (windowHeight <= 0. || screenHeight <= 0.) {
+        m_desktopPlayerHeight.reset();
+        return;
+    }
+    const double height = std::clamp(windowHeight * .088, screenHeight * .07, screenHeight * .083);
+    m_desktopPlayerHeight = height * 1080. / windowHeight;
+}
+
+double NativeHud::desktopPlayerTop() const {
+    if (!m_desktopPlayerHeight || m_responsive.compact()) {
+        return 1080. - PlayerBar::RowHeight;
+    }
+    const double inset = frame["glassCase"].toBool() ? GlassPlayerBar::EdgeInset : 0.;
+    return 1080. - inset - *m_desktopPlayerHeight;
+}
+
 /** 适配播放业务快照；状态栏组件不感知账号、歌词页面或播放器生命周期。 */
-void NativeHud::playerBar(double x, double y, double width) {
+void NativeHud::playerBar(double width) {
     const auto &player = m_music->player;
     PlayerBar::State state;
     state.title = player.current.value("title").toString();
@@ -66,14 +83,11 @@ void NativeHud::playerBar(double x, double y, double width) {
     if (m_music->desktopArchiveEnabled() && !reduced && modal.isEmpty()) {
         state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
     }
-    QRectF bounds(x, y, width, PlayerBar::RowHeight);
     m_glassPlayerActive = frame["glassCase"].toBool();
-    if (m_glassPlayerActive) {
-        constexpr double inset = GlassPlayerBar::EdgeInset;
-        bounds.setTop(bounds.bottom() - GlassPlayerBar::RowHeight);
-        bounds.translate(0, -inset);
-        bounds.adjust(inset, 0, -inset, 0);
-    }
+    const double inset = m_glassPlayerActive ? GlassPlayerBar::EdgeInset : 0.;
+    const double height = m_desktopPlayerHeight.value_or(m_glassPlayerActive ? GlassPlayerBar::RowHeight
+                                                                             : PlayerBar::RowHeight);
+    const QRectF bounds(inset, 1080. - inset - height, width - 2. * inset, height);
     m_glassSeekMotion.sample(lastTime);
     const bool appleGlass = m_glassPlayerActive && m_glassBackend == GlassBackend::Apple;
     const bool frosted = m_glassPlayerActive && m_glassBackend == GlassBackend::Frosted;

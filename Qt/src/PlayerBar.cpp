@@ -165,17 +165,19 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
             paint.drawing.commands.append(QJsonArray{"image", state.cover, x, coverTop, coverSize, coverSize});
         }
     } else {
+        const double discScale = std::min(1., heightScale);
+        const double discTop = row.center().y() - coverSize * discScale / 2.;
         const auto disc = [&](double dx, double dy, double diameter, const QJsonArray &color) {
-            const auto size = diameter * heightScale;
-            paint.drawing.commands.append(QJsonArray{"ellipse", color, x + dx * heightScale, yAt(dy),
-                                                     size, size});
+            const auto size = diameter * discScale;
+            paint.drawing.commands.append(
+                QJsonArray{"ellipse", color, x + dx * discScale, discTop + dy * discScale, size, size});
         };
-        disc(0, 21, 54, paint.line);
-        disc(2, 23, 50, paint.paper);
-        disc(10, 31, 34, paint.line);
-        disc(11, 32, 32, paint.paper);
-        disc(23, 44, 8, paint.ink);
-        disc(37, 27, 5, paint.amber);
+        disc(0, 0, 54, paint.line);
+        disc(2, 2, 50, paint.paper);
+        disc(10, 10, 34, paint.line);
+        disc(11, 11, 32, paint.paper);
+        disc(23, 23, 8, paint.ink);
+        disc(37, 6, 5, paint.amber);
     }
     const auto infoX = x + 74;
     const auto infoWidth = width - 74;
@@ -413,7 +415,8 @@ Drawing render(const State &state, const QRectF &bounds, bool dark, Glyphs &glyp
         paint.chrome(state, bounds);
         y += HeaderHeight;
     }
-    const QRectF row(bounds.x(), y, bounds.width(), RowHeight);
+    const QRectF row(bounds.x(), y, bounds.width(),
+                     surface == Surface::Floating ? RowHeight : bounds.height());
     paintControls(paint, state, row);
     timeline(paint, state, row);
     output(paint, state, row);

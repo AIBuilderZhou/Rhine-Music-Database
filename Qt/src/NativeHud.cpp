@@ -449,9 +449,16 @@ void NativeHud::art(QString key, double x, double y, double size, int count, dou
 }
 
 QRectF NativeHud::modalBounds(double width) const {
+    const double bottom = desktopPlayerTop() - 8.;
+    const auto abovePlayer = [bottom](QRectF bounds) {
+        bounds.moveTop(std::min(bounds.top(), std::max(24., bottom - bounds.height())));
+        return bounds;
+    };
     if (desktopSettingsOpen()) {
         const double pageWidth = std::min(1460., width - 48);
-        return {(width - pageWidth) / 2, 122, pageWidth, 836};
+        auto bounds = abovePlayer({(width - pageWidth) / 2, 122, pageWidth, 836});
+        bounds.setBottom(std::min(bounds.bottom(), bottom));
+        return bounds;
     }
     if (modal == "detail-sort") {
         const auto layout = containerLayout(width);
@@ -459,15 +466,15 @@ QRectF NativeHud::modalBounds(double width) const {
     }
     if (modal == "lyrics-source") {
         // 来源菜单
-        return {width * 0.56 + 156, 674, 232, 232};
+        return abovePlayer({width * 0.56 + 156, 674, 232, 232});
     }
     if (modal == "lyrics-offset") {
         if (m_music->player.lyrics.document()["lines"].toArray().isEmpty() &&
             m_lyricDisplay.canSetCantonese()) {
-            return {width * 0.56, 794, 320, 112};
+            return abovePlayer({width * 0.56, 794, 320, 112});
         }
         const double extra = m_lyricDisplay.canSetCantonese() ? 52. : 0.;
-        return {width * 0.56, 690 - extra, 320, 216 + extra};
+        return abovePlayer({width * 0.56, 690 - extra, 320, 216 + extra});
     }
     if (modal == "sleep-timer") {
         constexpr double menuWidth = 356.;
@@ -475,7 +482,7 @@ QRectF NativeHud::modalBounds(double width) const {
         const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
         const double anchorX = lyricsX - 58.;
         const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
-        const double top = std::max(24., 1080. - PlayerBar::RowHeight - 16. - menuHeight);
+        const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
     }
     double modalWidth = std::min(1260.0, width - 100);
@@ -483,7 +490,7 @@ QRectF NativeHud::modalBounds(double width) const {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
     }
     const auto left = modal == "search" ? width - modalWidth - 59 : (width - modalWidth) / 2;
-    return {left, 122, modalWidth, 836};
+    return abovePlayer({left, 122, modalWidth, 836});
 }
 NativeHud::Layout NativeHud::containerLayout(double width) const {
     Layout layout;
@@ -944,7 +951,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         width = actualStageWidth;
         modalDraw(width);
         if (frame["mode"] != "boot") {
-            playerBar(0, 984, width);
+            playerBar(width);
         }
         return;
     }
@@ -986,7 +993,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                 detail(width, frame["detail"].toDouble());
             }
         }
-        playerBar(0, 984, width);
+        playerBar(width);
         drawMobile(time, scope, actualStageWidth);
         m_glassPlayerActive = dark && frame["glassCase"].toBool() && modal.isEmpty() &&
                               (m_responsive.showsSongPage() || lyricsMode);
@@ -1041,7 +1048,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         modalDraw(width);
     }
     if (frame["mode"] != "boot") {
-        playerBar(0, 984, width);
+        playerBar(width);
     }
     if (frame["mode"] == "archive" && modal.isEmpty() && !frame["viewer"].toBool() && !lyricsMode &&
         !commentsMode &&
@@ -1416,8 +1423,9 @@ void NativeHud::archiveMask(double width) {
     const auto fadeEnd = navigationLeft(width);
     const auto fadeStart = fadeEnd - FadeWidth;
     save();
-    clip(0, 0, width, 984);
-    op({"right-mask", color, fadeStart, fadeEnd - fadeStart, width, 984});
+    const double bottom = desktopPlayerTop();
+    clip(0, 0, width, bottom);
+    op({"right-mask", color, fadeStart, fadeEnd - fadeStart, width, bottom});
     restore();
 }
 void NativeHud::brand() {
@@ -1492,7 +1500,8 @@ void NativeHud::navigation(double width) {
     control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
 }
 void NativeHud::footer(double width) {
-    fill(59, 971, 5, 5, {119.0 / 255, 123.0 / 255, 96.0 / 255, 1});
+    const double bottom = desktopPlayerTop();
+    fill(59, bottom - 13., 5, 5, {119.0 / 255, 123.0 / 255, 96.0 / 255, 1});
     QString session = m_music->isLocal() ? ProviderRegistry::instance().sessionLabel("local")
                                          : QStringLiteral("GUEST SESSION");
     if (m_music->isSiren()) {
@@ -1500,7 +1509,7 @@ void NativeHud::footer(double width) {
     } else if (!m_music->uid.isEmpty()) {
         session = ProviderRegistry::instance().sessionLabel(m_music->provider);
     }
-    const auto captionY = 967 - 10 * (textScale() - 1);
+    const auto captionY = bottom - 17. - 10 * (textScale() - 1);
     text(session, 75, captionY, 10, "regular", 0.9);
     const auto credit = QStringLiteral("POWERED BY RHINE LAB");
     text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");

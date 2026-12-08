@@ -8,7 +8,8 @@ bool NativeHud::shortcutSettingsVisible() const {
 
 void NativeHud::paintShortcutSettings(double stageWidth) {
     hits = {};
-    const auto area = desktopSettingsOpen() ? modalBounds(stageWidth) : QRectF(0, 0, stageWidth, 984);
+    const auto area =
+        desktopSettingsOpen() ? modalBounds(stageWidth) : QRectF(0, 0, stageWidth, desktopPlayerTop());
     const double width = std::clamp(area.width() - 72., 680., 1100.);
     const auto &actions = GlobalShortcuts::actions();
     const auto actionCount = std::count_if(actions.begin(), actions.end(), [this](const auto &action) {

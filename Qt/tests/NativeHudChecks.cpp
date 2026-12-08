@@ -2146,6 +2146,46 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     return panels().isEmpty() && hud.state()["glassInsetColor"].toString().isEmpty();
 }
 
+bool checkDesktopPlayerHeight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.player.current = song(802);
+    music.player.state["seekable"] = true;
+    music.player.state["duration"] = 180000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    struct Viewport {
+        double windowHeight;
+        double screenHeight;
+        double barHeight;
+    };
+    const Viewport cases[] = {
+        {720., 1080., 75.6}, {900., 1080., 79.2}, {1080., 1080., 89.64}, {720., 1440., 100.8}};
+    for (const auto &viewport : cases) {
+        hud.setDesktopPlayerViewport(viewport.windowHeight, viewport.screenHeight);
+        const double scale = viewport.windowHeight / 1080.;
+        for (const bool glass : {false, true}) {
+            hud.glassBackend = glass ? NativeHud::GlassBackend::Apple : NativeHud::GlassBackend::None;
+            hud.draw({{"mode", "archive"}, {"glassCase", glass}}, 1920., 20.);
+            const double bottom = glass ? 1080. - GlassPlayerBar::EdgeInset : 1080.;
+            const auto play = getHit(hud.hits, "player:toggle");
+            if (!hud.playerBounds || !hud.playerSeekRect ||
+                !hud.playerBounds->contains(*hud.playerSeekRect) || play.isEmpty()) {
+                return false;
+            }
+            // The input shield extends six stage units above the painted row for the seek control.
+            const double paintedHeight =
+                glass ? hud.glassPlayerSurface.bounds.height() : hud.playerBounds->height() - 6.;
+            const double playY = play["y"].toDouble() + play["height"].toDouble() / 2.;
+            if (!qFuzzyCompare(paintedHeight * scale, viewport.barHeight) ||
+                !qFuzzyCompare(hud.playerBounds->bottom(), bottom) ||
+                !qFuzzyCompare(playY, bottom - paintedHeight / 2.)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     const auto record = [](const char *name, bool passed) {
         if (!passed) {
@@ -2154,6 +2194,7 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
         return passed;
     };
     bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
+    ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
     ok &= record("glass play and pause keyframes and interruption", checkGlassPlayMotion(glyphs));
     ok &= record("queue feedback material and progress clearance",
                  checkQueueFeedbackMaterials(host, glyphs, content));
