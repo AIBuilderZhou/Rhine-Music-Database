@@ -192,10 +192,12 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     });
     connect(&music, &MusicLibrary::selectionRequested, this,
             [this, scene](int index, QJsonObject navigation) {
-                if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                if (!music.desktopArchiveViewing()) {
                     if (index >= 0) {
                         m_pendingSelection = PendingSelection{index, scene->selection(), navigation};
                     }
+                    scene->select(index, navigation);
+                } else if (scene->mode() != "archive") {
                     scene->select(index, navigation);
                 }
             });
