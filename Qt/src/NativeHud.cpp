@@ -988,8 +988,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         playerBar(0, 984, width);
         drawMobile(time, scope, actualStageWidth);
-        m_glassPlayerActive = dark && frame["glassCase"].toBool() &&
-                              (m_responsive.showsSongPage() || modal == "player" || lyricsMode);
+        m_glassPlayerActive = dark && frame["glassCase"].toBool() && modal.isEmpty() &&
+                              (m_responsive.showsSongPage() || lyricsMode);
         if (!m_glassPlayerActive && m_glassSeekExpanded) {
             m_glassSeekExpanded = false;
             m_glassSeekMotion = {};
@@ -1014,9 +1014,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         } else {
             boot(width);
         }
-        if (!m_startupStatus.isEmpty()) {
-            drawStartupProgress(actualStageWidth);
-        }
+        drawStartupControls(actualStageWidth);
     } else {
         if (frame["mode"] == "archive" && !(lyricsMode && !m_music->player.current.isEmpty())) {
             archiveChrome(0, 0, [&] { archiveMask(width); });
@@ -1893,7 +1891,11 @@ void NativeHud::archiveTabButton(double width) {
     if (m_music->desktopArchiveEnabled()) {
         const QString title = "孤星模式";
         const auto keyX = x + m_glyphs->width(title, 18, "demibold") + 14.;
-        const auto keyWidth = std::max(38., m_glyphs->width("Tab", 15, "demibold") + 14.);
+        QString keyLabel = QStringLiteral("Tab");
+        if (PlatformFeatures::isIPad()) {
+            keyLabel = trackListMode ? QStringLiteral("隐藏列表") : QStringLiteral("显示列表");
+        }
+        const auto keyWidth = std::max(38., m_glyphs->width(keyLabel, 15, "demibold") + 14.);
         const auto foreground = ink();
         text(title, x, 866, 18, "demibold");
         if (trackListMode) {
@@ -1906,8 +1908,12 @@ void NativeHud::archiveTabButton(double width) {
         const auto keyInk = trackListMode
                                 ? (dark ? QJsonArray{0.08, 0.10, 0.11, 1} : QJsonArray{0.97, 0.96, 0.93, 1})
                                 : foreground;
-        text("Tab", keyX + (keyWidth - m_glyphs->width("Tab", 15, "demibold")) / 2, 866, 15, "demibold", 0,
+        text(keyLabel, keyX + (keyWidth - m_glyphs->width(keyLabel, 15, "demibold")) / 2, 866, 15, "demibold", 0,
              keyInk);
+        if (PlatformFeatures::isIPad()) {
+            hit(x - 8, 852, keyX + keyWidth - x + 16, 50, "archive:tab-mode",
+                trackListMode ? "隐藏列表" : "显示列表");
+        }
         return;
     }
     hit(x - 8, 854, 186, 48, "archive:tab-mode", "Tab Mode，按 Tab 切换");

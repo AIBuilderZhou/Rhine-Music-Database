@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Glyphs.h"
+#include "HudGlassSurface.h"
 #include <QJsonArray>
 #include <QRectF>
 #include <optional>
@@ -21,6 +22,7 @@ struct State {
     bool playing = false;
     /// 播放键形态：0 = 播放三角，1 = 暂停双竖杠，中间值为变形过渡；小于 0 时按 playing 直接取端点。
     double playMorph = -1;
+    std::optional<GlassPlayPose> glassPlayPose;
     bool boxedPlayButton = false;
     bool loading = false;
     bool failed = false;
@@ -54,9 +56,9 @@ constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
-Drawing renderControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs, double cornerRadius,
-                       const QJsonArray &muted = {}, const QJsonArray &line = {},
-                       const QJsonArray &accent = {});
+Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
+                            double cornerRadius, const QJsonArray &muted, const QJsonArray &line,
+                            const QJsonArray &accent);
 Drawing render(const State &state, const QRectF &bounds, bool dark, Glyphs &glyphs,
                Surface surface = Surface::Embedded);
 }

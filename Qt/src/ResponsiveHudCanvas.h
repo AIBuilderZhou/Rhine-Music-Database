@@ -17,6 +17,9 @@ class ResponsiveHudCanvas {
     bool appleGlass() const {
         return m_appleGlass;
     }
+    QJsonArray likedColor() const {
+        return glass() ? QJsonArray{1., .27, .34, 1.} : amber;
+    }
     void setForeground(const QJsonObject &colors);
     QJsonArray commands;
     QJsonArray hits;
@@ -66,9 +69,6 @@ class ResponsiveHudCanvas {
     void centered(QString value, double cx, double cy, double size, QString weight = "regular",
                   QJsonArray color = {});
     void icon(QString name, double x, double y, double size = 20, QJsonArray color = {});
-    void roundedSkipIcon(QPointF center, double height, double radius, double step, double direction,
-                         QJsonArray color = {});
-    void roundedPlayButton(QPointF center, double height, bool playing, bool loading, QJsonArray color = {});
     void image(QString key, QRectF rect);
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});

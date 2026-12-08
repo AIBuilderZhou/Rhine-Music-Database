@@ -71,6 +71,11 @@ class PlaybackService::SessionWriter {
         m_ready.notify_one();
     }
 
+    void seedWritten(QByteArray bytes) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_lastWritten = std::move(bytes);
+    }
+
     /** 等到已提交的快照确实写完；退出前调用，保证最后一次状态落盘。 */
     void flush() {
         std::unique_lock<std::mutex> lock(m_mutex);
@@ -106,9 +111,16 @@ class PlaybackService::SessionWriter {
         if (bytes.size() > 64 * 1024 * 1024) {
             return;
         }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (bytes == m_lastWritten) {
+                return;
+            }
+        }
         QSaveFile file(m_path);
-        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) {
-            file.commit();
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_lastWritten = bytes;
         }
     }
 
@@ -118,6 +130,7 @@ class PlaybackService::SessionWriter {
     std::condition_variable m_ready;
     std::condition_variable m_idle;
     QJsonObject m_pending;
+    QByteArray m_lastWritten;
     bool m_hasPending = false;
     bool m_writing = false;
     bool m_stopping = false;
@@ -178,6 +191,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
     connect(&m_player, &MusicPlayer::trackSelected, this, [this](QJsonObject track) {
         ++m_selectionSerial;
         m_selectedTrack = track;
+        // 仅在切歌与退出时落盘，避免播放期间频繁重写队列快照。
+        saveSession();
     });
     connect(&m_host, &Host::pluginRuntimeFailed, this, [this](QString provider, QString reason) {
         if (m_gui) {
@@ -202,9 +217,6 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         } else if (action.startsWith("seek:")) {
             m_host.mediaControl("seek", action.mid(5).toDouble());
         }
-#ifdef Q_OS_WIN
-        saveSession();
-#endif
         publish();
     });
     connect(&m_server, &QLocalServer::newConnection, this, [this] {
@@ -264,14 +276,6 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
     });
     m_poll.start();
     m_sessionWriter = std::make_unique<SessionWriter>(AppStorage::dataDirectory() + "/playback-session.json");
-    m_save.setInterval(5000);
-    connect(&m_save, &QTimer::timeout, this, &PlaybackService::saveSession);
-    m_save.start();
-#ifdef Q_OS_WIN
-    m_seekSave.setSingleShot(true);
-    m_seekSave.setInterval(250);
-    connect(&m_seekSave, &QTimer::timeout, this, &PlaybackService::saveSession);
-#endif
     bool valid = false;
     const auto volume = m_host.preference("volume").toDouble(&valid);
     m_player.volume(valid ? volume : 0.7);
@@ -568,13 +572,6 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
         if (!playerCommand(method.mid(7), arguments)) {
             error = QStringLiteral("未知播放命令");
         }
-#ifdef Q_OS_WIN
-        else if (method == "player.seek") {
-            m_seekSave.start();
-        } else if (method != "player.volume") {
-            saveSession();
-        }
-#endif
     } else if (method.startsWith("lyrics.")) {
         if (!lyricsCommand(method.mid(7), arguments)) {
             error = QStringLiteral("未知歌词命令");
@@ -729,18 +726,18 @@ void PlaybackService::restoreSession() {
         legacy = true;
     }
     if (file.open(QIODevice::ReadOnly) && file.size() <= 64 * 1024 * 1024) {
-        auto saved = QJsonDocument::fromJson(file.readAll()).object();
+        const auto raw = file.readAll();
+        auto saved = QJsonDocument::fromJson(raw).object();
         if (legacy) {
             saved = saved["player"].toObject();
+        } else {
+            m_sessionWriter->seedWritten(raw);
         }
         m_player.restoreSessionState(saved);
     }
 }
 
 void PlaybackService::saveSession() {
-#ifdef Q_OS_WIN
-    m_seekSave.stop();
-#endif
     if (m_host.offline) {
         return;
     }
@@ -755,7 +752,6 @@ void PlaybackService::shutdown() {
     }
     m_stopping = true;
     m_poll.stop();
-    m_save.stop();
     m_interfaceSession.stop();
     // 先提交最终状态再等后台写完，退出时不会丢掉最后一次进度。
     saveSession();

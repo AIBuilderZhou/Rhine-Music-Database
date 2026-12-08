@@ -20,6 +20,13 @@ void NativeHud::playerBar(double x, double y, double width) {
     state.durationMs = player.state["duration"].toDouble();
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
+    state.loading = player.loading;
+    const bool glass = frame["glassCase"].toBool() && (!m_responsive.compact() || dark);
+    if (glass) {
+        state.glassPlayPose = m_glassPlayMotion.update(state.playing, lastTime, reduced || state.loading);
+    } else {
+        m_glassPlayMotion = {};
+    }
     // 播放状态翻转时从当前形态（可能正处在上一次过渡中途）开始新的变形；减少动态效果时直接跳到终点。
     if (!m_playMorphReady || reduced || frame["glassCase"].toBool()) {
         m_playMorphReady = true;
@@ -33,7 +40,6 @@ void NativeHud::playerBar(double x, double y, double width) {
     }
     state.playMorph = playMorph(lastTime);
     state.boxedPlayButton = m_boxedPlayButton;
-    state.loading = player.loading;
     state.failed = player.failed;
     state.hasTrack = !player.current.isEmpty();
     const auto liked = m_music->songLiked(player.current);
