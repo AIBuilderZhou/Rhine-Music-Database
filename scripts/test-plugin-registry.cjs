@@ -656,3 +656,97 @@ test('lyrics plugins can supply line or word romanization for each track', () =>
     }
     assert.equal(assertValid('lyrics', normalizeLyricsRomanization(null)), null);
 });
+
+test('validates playbackReport contracts and worker allowlist gating', async (t) => {
+    const context = createHostContext({ clientVersion: '1.3.26', platform: 'darwin' });
+    assert.equal(context.features.operations.includes('playbackReport'), true);
+
+    const validReport = {
+        reported: true,
+        skipped: false,
+        sessionId: 'AB12CD34EF56',
+        steps: { relay: true, plv: true, playcount: false },
+    };
+    assert.equal(assertValid('playbackReport', validReport), validReport);
+    assert.throws(() => assertValid('playbackReport', { skipped: true }), /playbackReport\.reported/);
+    assert.throws(
+        () => assertValid('playbackReport', { reported: true, steps: { plv: 'yes' } }),
+        /playbackReport\.steps\.plv/,
+    );
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-report-'));
+    const writePlugin = (id, allowReport) => {
+        const directory = path.join(root, id);
+        fs.mkdirSync(directory, { recursive: true });
+        const value = manifest(id, {}, { operations: allowReport ? { playbackReport: true } : {} });
+        fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(value));
+        fs.writeFileSync(
+            path.join(directory, 'entry.cjs'),
+            `module.exports = { create() { return {
+                async dispatchNative(operation, args) {
+                    if (operation === 'playbackReport') {
+                        return { reported: true, sessionId: args[0]?.sessionId || 'DEFAULT12345', steps: { plv: true } };
+                    }
+                    return null;
+                }
+            }; } };`,
+        );
+    };
+    writePlugin('alpha', true);
+    writePlugin('beta', false);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    const child = spawn(process.execPath, ['MusicBridge/worker.cjs'], {
+        cwd: path.resolve(__dirname, '..'),
+        stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    t.after(() => {
+        if (!child.killed) {
+            child.kill();
+        }
+    });
+    const lines = readline.createInterface({ input: child.stdout });
+    const pending = new Map();
+    lines.on('line', (line) => {
+        const message = JSON.parse(line);
+        const resolve = pending.get(message.id);
+        if (resolve) {
+            pending.delete(message.id);
+            resolve(message);
+        }
+    });
+    const send = (id, route, params) =>
+        new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('worker timeout for ' + route)), 5000);
+            pending.set(id, (msg) => {
+                clearTimeout(timer);
+                resolve(msg);
+            });
+            child.stdin.write(JSON.stringify({ id, route, params }) + '\n');
+        });
+
+    child.stdin.write(
+        JSON.stringify({
+            control: 'plugins.configure',
+            userRoot: root,
+            disabled: [],
+            clientVersion: '1.3.26',
+            platform: 'darwin',
+        }) + '\n',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const allowed = await send(201, '/plugin/alpha/playbackReport', {
+        args: [{ event: 'start', sessionId: 'SESSION12345' }],
+    });
+    assert.equal(allowed.body.code, 200);
+    assert.equal(allowed.body.value.reported, true);
+    assert.equal(allowed.body.value.sessionId, 'SESSION12345');
+
+    const denied = await send(202, '/plugin/beta/playbackReport', {
+        args: [{ event: 'start', sessionId: 'SESSION12345' }],
+    });
+    assert.equal(denied.body.code, 400);
+    assert.equal(denied.body.errorKey, 'provider.unsupported');
+    child.stdin.end();
+});
