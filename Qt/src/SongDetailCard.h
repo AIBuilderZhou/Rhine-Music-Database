@@ -33,6 +33,8 @@ struct Model {
     bool comments = false;
     QVector<Action> primaryActions;
     QVector<Action> secondaryActions;
+    Action artistLink;
+    Action albumLink;
     double textScale = 1.;
 };
 // 绘图端口由宿主提供；卡片不依赖 HUD 控制器的状态和生命周期。
@@ -43,6 +45,8 @@ struct Canvas {
     std::function<QString(QString, double, double, QString)> fit;
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
+    std::function<void(const Action &, double, double, double, double)> link;
 };
 void paint(const Model &model, const Canvas &canvas);
+double paintOverview(const Model &model, const Canvas &canvas);
 }

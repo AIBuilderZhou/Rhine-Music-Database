@@ -28,8 +28,10 @@ inline constexpr bool textScaleAvailable() {
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 inline constexpr bool GlobalShortcuts = true;
+inline constexpr bool PagedSongDetail = true;
 #else
 inline constexpr bool GlobalShortcuts = false;
+inline constexpr bool PagedSongDetail = false;
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 inline constexpr bool NativeAppleAudio = true;

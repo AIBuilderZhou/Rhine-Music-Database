@@ -502,7 +502,8 @@ NativeHud::Layout NativeHud::containerLayout(double width) const {
 QRectF NativeHud::detailBounds(double width) const {
     if (m_music->current.value("kind") == "song") {
         const auto left = width * 0.56 - 24;
-        return {left, 260, width - left - 35, 696};
+        const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+        return {left, top, width - left - 35, 956 - top};
     }
     const auto layout = containerLayout(width);
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
@@ -909,6 +910,14 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     lastTime = time;
     updateLyricsColors(time);
     m_responsive.setMotion(time, reduced);
+    if (frame["mode"] != "detail" || frame["viewer"].toBool() || compactLayout || lyricsMode ||
+        m_music->current["kind"] != "song") {
+        m_songPageStart = -1;
+        m_songDetailPage = 0;
+        m_songDetailKey.clear();
+        m_songTextViewport = {};
+        m_songTrackViewport = {};
+    }
     if (lyricsMode) {
         m_lyricDisplay.sync(m_music->player.lyrics.document(), m_music->player.current);
     }

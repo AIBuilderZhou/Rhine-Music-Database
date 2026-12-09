@@ -1691,17 +1691,25 @@ void MusicLibrary::loadTrackPage(int start) {
 }
 
 void MusicLibrary::sameAlbum() {
+    const auto song = current;
+    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded ||
+        trackLoad) {
+        return;
+    }
     if (isLocal()) {
-        tracks = local->tracks({{"kind", "album"}, {"id", current.value("albumID")}});
+        tracks = local->tracks({{"kind", "album"}, {"id", song.value("albumID")}});
+        auto cover = song["cover"].toString();
+        for (const auto &track : tracks) {
+            if (!cover.isEmpty()) {
+                break;
+            }
+            cover = track.toObject()["cover"].toString();
+        }
+        current["albumCover"] = cover;
         albumLoaded = true;
         changed();
         return;
     }
-    const auto song = current;
-    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded) {
-        return;
-    }
-    albumLoaded = true;
     trackLoad = true;
     api.call(
         "detail",
@@ -1709,17 +1717,18 @@ void MusicLibrary::sameAlbum() {
                          song["artist"].toString(), provider)},
         [this](MusicReply result) {
             trackLoad = false;
-            if (result.ok()) {
-                const auto values = result.value.toArray();
-                const auto album = values.at(0).toObject();
+            const auto values = result.value.toArray();
+            const auto album = values.at(0).toObject();
+            if (result.ok() && !album.isEmpty()) {
                 current["description"] = album["description"];
                 current["date"] = album["date"];
+                current["albumCover"] = album["cover"].toString();
                 tracks = values.at(1).toArray();
                 trackIDs = values.at(2).toArray();
                 trackCursor = MusicData::cursor(tracks, trackIDs);
+                albumLoaded = true;
             } else {
-                albumLoaded = false;
-                status = result.error;
+                status = result.ok() ? QStringLiteral("读取失败：专辑资料格式无效") : result.error;
             }
             changed();
         },

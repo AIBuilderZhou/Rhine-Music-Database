@@ -203,6 +203,18 @@ class NativeHud : public QObject {
     static constexpr int AlbumTrackRowCount = 5;
     int trackOffset = 0;
     int bodyOffset = 0;
+    QString m_songDetailKey;
+    int m_songDetailPage = 0;
+    int m_songPageDirection = 1;
+    double m_songPageStart = -1;
+    static constexpr double SongPageDuration = 0.22;
+    QRectF m_songTextViewport;
+    double m_songTextHeight = 0;
+    double m_songTextScroll = 0;
+    QRectF m_songTrackViewport;
+    double m_songTrackScroll = 0;
+    static constexpr double SongAlbumTrackRowHeight = 46.;
+    static constexpr double CommentsListBottom = 944.;
     int queueOffset = 0;
     int audioCacheOffset = 0;
     // 设置沿用原舞台坐标与行高，只在固定标题下滚动内容。
@@ -376,6 +388,7 @@ class NativeHud : public QObject {
     DiscoverArtwork *m_collectionArtwork = nullptr;
     QJsonArray m_collectionCoverTracks;
     QString m_collectionTrackCover;
+    DiscoverArtwork *m_songAlbumArtwork = nullptr;
     DiscoverArtwork *m_queueArtwork = nullptr;
     DiscoverArtwork *m_audioCacheArtwork = nullptr;
     QString m_discoverScrollScope;
@@ -563,8 +576,13 @@ class NativeHud : public QObject {
     QJsonArray glassInsetFill() const;
     QJsonArray glassAccent(const QJsonArray &fallback) const;
     void albumTrackList(double x, double width);
+    void songDetailTabs(double x, double width, bool comments, bool album);
+    void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
+    void songDetailText(const QString &value, const QRectF &viewport, bool copy);
+    void songAlbumPanel(double x, double width);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);
+    double commentsListTop() const;
     QString body() const;
     void container(double width, double opacity);
     void viewer(double width);

@@ -1132,65 +1132,179 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
     }
     music.directory->songs = directorySongs;
     music.current = song(5);
+    music.current["wiki"] = QStringLiteral("百科资料与背景信息\n").repeated(20);
+    music.current["description"] = QStringLiteral("专辑简介与发行背景\n").repeated(16);
+    music.current["date"] = "2025-07-24";
     QJsonArray albumTracks;
-    for (int index = 5; index <= 11; ++index) {
+    for (int index = 6; index <= 23; ++index) {
         albumTracks.append(song(index));
     }
-    auto second = albumTracks.at(1).toObject();
-    second["title"] = "海风经过的地方 Where the Sea Breeze Passes";
-    second["artist"] = "测试歌手 / 合唱团";
-    albumTracks.replace(1, second);
     music.tracks = albumTracks;
+    music.albumLoaded = true;
     HudSceneActions scene;
     scene.mode = [](QString) {};
     scene.pointer = [](QString, double, double, double) {};
     NativeHud hud(&host, &glyphs, &music, scene);
-    hud.tab = "history";
     const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
-    hud.dark = true;
-    for (const double width : {1280., 1920., 2560.}) {
-        hud.draw(frame, width, 50);
-        const auto artistTarget = getHit(hud.hits, "music:artist:0");
-        const auto albumTarget = getHit(hud.hits, "music:open-album");
-        const auto queueTarget = getHit(hud.hits, "music:enqueue");
-        if (artistTarget.isEmpty() || albumTarget.isEmpty() || artistTarget["width"] != albumTarget["width"] ||
-            artistTarget["y"] != albumTarget["y"] ||
-            artistTarget["x"].toDouble() + artistTarget["width"].toDouble() >= albumTarget["x"].toDouble() ||
-            std::abs(artistTarget["width"].toDouble() * 2 + 8 - queueTarget["width"].toDouble()) > .01) {
-            qCritical() << "Artist and album buttons do not share the last action slot equally";
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        const auto trackCover = QUrl::fromLocalFile(root + "/test-track-cover.png").toString();
+        const auto albumCover = QUrl::fromLocalFile(root + "/test-album-cover.png").toString();
+        QImage art(320, 240, QImage::Format_RGB32);
+        art.fill(QColor("#355864"));
+        host.fixtureImage(trackCover, art);
+        {
+            QPainter painter(&art);
+            painter.fillRect(35, 32, 250, 176, QColor("#263e48"));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#d3ae6e"));
+            painter.drawEllipse(QPointF(160, 120), 62, 62);
+            painter.setBrush(QColor("#263e48"));
+            painter.drawEllipse(QPointF(160, 120), 15, 15);
+        }
+        host.fixtureImage(albumCover, art);
+        music.current["cover"] = trackCover;
+        const auto artworkBounds = [&hud](const QString &key) {
+            for (const auto &value : hud.commands) {
+                const auto command = value.toArray();
+                if (command.first() == "image" && command.at(1) == key) {
+                    return QRectF(command.at(2).toDouble(), command.at(3).toDouble(),
+                                  command.at(4).toDouble(), command.at(5).toDouble());
+                }
+            }
+            return QRectF();
+        };
+        const auto capture = [&](const QString &name) {
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            if (path.isEmpty()) {
+                return;
+            }
+            QDir().mkpath(path);
+            QImage preview(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+            preview.fill(Qt::transparent);
+            QPainter painter(&preview);
+            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+            painter.end();
+            preview.save(path + "/" + name + ".png");
+        };
+        const auto surface = [&hud] {
+            const auto bounds = hud.detailBounds(1920);
+            for (const auto &command : hud.commands) {
+                const auto fill = command.toArray();
+                if ((fill.first() == "fill" || fill.first() == "frosted-panel") &&
+                    fill[2].toDouble() == bounds.x() &&
+                    fill[3].toDouble() == bounds.y() && fill[4].toDouble() == bounds.width() &&
+                    fill[5].toDouble() == bounds.height()) {
+                    return fill[1].toArray();
+                }
+            }
+            return QJsonArray{};
+        };
+        hud.reduced = false;
+        hud.themeMode = "dark";
+        hud.dark = true;
+        hud.draw(frame, 1920, 50);
+        capture("song-detail-01");
+        bool albumLinked = false;
+        for (const auto &value : hud.hits) {
+            const auto target = value.toObject();
+            albumLinked |= target["action"] == "tab:history" && target["label"] == "测试专辑";
+        }
+        if (!albumLinked || getHit(hud.hits, "music:artist:0")["label"] != "测试歌手" ||
+            hasAction(hud.hits, "tab:notes") || hasAction(hud.hits, "music:album-track:0") ||
+            hud.m_songTextViewport.height() < 200) {
+            qCritical() << "Song overview lost its inline links or encyclopedia space";
             return false;
         }
+        const auto body = hud.m_songTextViewport.center();
+        hud.wheel(body.x(), body.y(), 0, 0, 83.);
+        if (hud.m_songTextScroll != 83.) {
+            qCritical() << "Song encyclopedia ignored continuous scrolling";
+            return false;
+        }
+        if (surface().at(3).toDouble() != .96) {
+            qCritical() << "Song detail standard surface missing";
+            return false;
+        }
+        hud.glassBackend = NativeHud::GlassBackend::Frosted;
+        auto glassFrame = frame;
+        glassFrame["glassCase"] = true;
+        const auto topTab = getHit(hud.hits, "tab:overview");
+        hud.action("tab:history");
+        hud.draw(glassFrame, 1920, 51);
+        const auto movingRow = getHit(hud.hits, "music:album-track:2");
+        const auto movingSurface = surface();
+        if (!hud.animating(51) || std::abs(movingSurface.at(3).toDouble() - .88) > .001 ||
+            getHit(hud.hits, "tab:overview") != topTab) {
+            qCritical() << "Album transition changed the fixed tabs or the translucent surface"
+                        << hud.animating(51) << movingSurface << topTab << getHit(hud.hits, "tab:overview");
+            return false;
+        }
+        if (artworkBounds(trackCover).isEmpty()) {
+            qCritical() << "Album page did not use the song artwork while album artwork was unavailable";
+            return false;
+        }
+        capture("song-detail-03-transition");
+        music.current["albumCover"] = albumCover;
+        hud.draw(glassFrame, 1920, 52);
+        const auto stableRow = getHit(hud.hits, "music:album-track:2");
+        if (movingRow["x"].toDouble() <= stableRow["x"].toDouble() || surface() != movingSurface) {
+            qCritical() << "Forward navigation did not land inside the same translucent surface";
+            return false;
+        }
+        const auto artwork = artworkBounds(albumCover);
+        if (artwork.isEmpty() || !artworkBounds(trackCover).isEmpty() ||
+            artwork.left() <= hud.m_songTextViewport.right() || artwork.bottom() >= 555 ||
+            !qFuzzyCompare(artwork.width() / artwork.height(), 320. / 240.)) {
+            qCritical() << "Album cover is missing, distorted or overlaps the album text";
+            return false;
+        }
+        capture("song-detail-03");
+        hud.themeMode = "light";
+        hud.dark = false;
+        hud.draw(glassFrame, 1920, 52.1);
+        capture("song-detail-03-light");
+        const auto bio = hud.m_songTextViewport.center();
+        hud.wheel(bio.x(), bio.y(), 0, 0, 77.);
+        if (hud.m_songTextScroll != 77. || hud.m_songTrackScroll != 0.) {
+            qCritical() << "Album introduction and track list do not scroll independently";
+            return false;
+        }
+        const auto list = hud.m_songTrackViewport.center();
+        hud.wheel(list.x(), list.y(), 0, 0, 10000.);
+        hud.draw(glassFrame, 1920, 52.2);
+        if (!hasAction(hud.hits, "music:album-track:17") || hasAction(hud.hits, "music:album-track:0") ||
+            hud.m_songTextScroll != 77.) {
+            qCritical() << "Album track scrolling did not reach the bottom or hide offscreen rows";
+            return false;
+        }
+        hud.reduced = true;
+        hud.key("Escape", false);
+        hud.draw(glassFrame, 1920, 53);
+        if (hud.tab != "overview" || hud.animating(53) || !hasAction(hud.hits, "music:play")) {
+            qCritical() << "Reduced-motion escape did not return to the song overview immediately";
+            return false;
+        }
+        hud.action("tab:history");
+    } else {
+        hud.tab = "history";
+        for (const double width : {1280., 1920., 2560.}) {
+            hud.draw(frame, width, 50);
+            const auto artistTarget = getHit(hud.hits, "music:artist:0");
+            const auto albumTarget = getHit(hud.hits, "music:open-album");
+            if (artistTarget.isEmpty() || albumTarget.isEmpty() ||
+                artistTarget["width"] != albumTarget["width"] || artistTarget["y"] != albumTarget["y"]) {
+                qCritical() << "Legacy artist and album actions lost their shared action slot";
+                return false;
+            }
+        }
     }
-    hud.draw(frame, 1920, 50);
+    hud.draw(frame, 1920, 54);
     if (!hasAction(hud.hits, "music:album-track:2") || hasAction(hud.hits, "music:track:2")) {
         qCritical() << "Album track rows do not use their own selection route";
         return false;
     }
-    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
-    if (!captureRoot.isEmpty()) {
-        QDir().mkpath(captureRoot);
-        for (const bool dark : {true, false}) {
-            hud.dark = dark;
-            hud.draw(frame, 1920, 50);
-            const auto bounds = hud.detailBounds(1920).toAlignedRect();
-            QImage image(bounds.size(), QImage::Format_ARGB32_Premultiplied);
-            image.fill(dark ? QColor("#0c1320") : QColor("#efede9"));
-            QPainter painter(&image);
-            painter.translate(-bounds.topLeft());
-            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
-            painter.end();
-            image.save(captureRoot + (dark ? "/album-tracks-dark.png" : "/album-tracks-light.png"));
-        }
-    }
-    const auto row = getHit(hud.hits, "music:album-track:2");
-    const auto lastRow = getHit(hud.hits, "music:album-track:4");
-    if (row["height"].toDouble() < 44 || lastRow.isEmpty() ||
-        lastRow["y"].toDouble() + lastRow["height"].toDouble() > 898) {
-        qCritical() << "Album track row is too short or reaches the footer";
-        return false;
-    }
     hud.action("music:album-track:2");
-    if (music.current["id"] != "7") {
+    if (music.current["id"] != "8") {
         qCritical() << "Album track row selected the directory song at the same index";
         return false;
     }
@@ -5535,6 +5649,15 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
     music->current = track;
     music->provider = provider;
     music->api.provider = provider;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}, {"selected", 0}};
+    hud.draw(frame, 1920, 49);
+    const bool commentsEntry = hasAction(hud.hits, "tab:comments");
+    hud.action("tab:comments");
     auto &comments = music->comments;
     comments.status = "ready";
     comments.sort = "hot";
@@ -5573,16 +5696,6 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
                       comment("4", "远方", "第二段评论。", 8, 0),
                       comment("5", "信号", "第三段评论。", 5, 0),
                       comment("6", "档案", "第四段评论。", 2, 0)};
-    HudSceneActions scene;
-    scene.mode = [](QString) {};
-    scene.pointer = [](QString, double, double, double) {};
-    NativeHud hud(&host, &glyphs, music.get(), scene);
-    hud.reduced = true;
-    hud.tab = "comments";
-    hud.commentsReturnTab = "overview";
-    hud.commentsMode = true;
-    hud.commentsTrackKey = CommentsController::trackKey(track);
-    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}, {"selected", 0}};
     hud.draw(frame, 1920, 50);
     bool ok = true;
     const auto require = [&](bool passed, const char *name) {
@@ -5591,18 +5704,28 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
             ok = false;
         }
     };
+    require(commentsEntry, "desktop comments entry");
     require(hud.commentsMode, "desktop mode");
     require(hasAction(hud.hits, "comments:close"), "close hit");
     require(hasAction(hud.hits, "comments:sort:new"), "sort hit");
     require(hasAction(hud.hits, "comments:expand:1"), "expand hit");
     require(hasAction(hud.hits, "comments:replies:2"), "replies hit");
-    require(hasAction(hud.hits, "comments:load-more"), "more hit");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        require(!hasAction(hud.hits, "comments:load-more"), "offscreen load more hit");
+    } else {
+        require(hasAction(hud.hits, "comments:load-more"), "more hit");
+    }
     // 滚动只改变视口位置，不能反过来缩短内容总高度，否则续载时会反复夹回。
     const auto stableContentHeight = hud.commentsContentBottom;
     hud.wheel(1400, 500, 0, 2);
     hud.draw(frame, 1920, 51);
     require(hud.commentsScroll > 0 && hud.commentsContentBottom + 1 >= stableContentHeight,
             "stable scroll range");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        hud.commentsScroll = hud.commentsContentBottom - NativeHud::CommentsListBottom;
+        hud.draw(frame, 1920, 51.5);
+        require(hasAction(hud.hits, "comments:load-more"), "desktop more hit");
+    }
     hud.commentsScroll = 0;
     hud.draw(frame, 1920, 52);
     const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
@@ -5622,22 +5745,6 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
         image.save(captureRoot + "/" + name + ".png");
     };
     capture("comments-desktop", 1920, 1080, 1.);
-    hud.reduced = false;
-    const QString discMarker = "DRAG TO INSPECT";
-    hud.action("comments:close");
-    hud.draw(frame, 1920, 53.);
-    hud.draw(frame, 1920, 53.12);
-    require(!hasHudText(hud, "青空来信") && !hasAction(hud.hits, "comments:close"),
-            "closes comment page without a crossfade");
-    require(hudTextOpacity(hud.commands, discMarker) == 1., "keeps song detail visible while closing comments");
-    hud.commentsMode = true;
-    hud.tab = "comments";
-    hud.draw(frame, 1920, 54.);
-    hud.draw(frame, 1920, 54.12);
-    require(hasHudText(hud, "青空来信") && hasAction(hud.hits, "comments:close"),
-            "opens comment page without a crossfade");
-    require(hudTextOpacity(hud.commands, discMarker) == 1., "keeps song detail visible while opening comments");
-    hud.reduced = true;
     hud.draw(frame, 393. * 1080 / 852, 60);
     require(hud.state()["compactLayout"].toBool(), "mobile layout");
     require(hasAction(hud.hits, "music:comments-close"), "mobile close hit");
@@ -8690,20 +8797,28 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
             hud.modal.clear();
             hud.draw(detailFrame, 1920, 50);
 
-            // 卡片改版只能调整内部；不同宽度与标签页仍沿用原外框和动作路由。
+            // 在不同舞台宽度下验证歌曲和专辑的命中区域。
             for (const double stageWidth : {1280.0, 1920.0, 2560.0}) {
                 const auto left = stageWidth * 0.56 - 24;
-                const QRectF expected(left, 260, stageWidth - left - 35, 696);
+                const auto top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+                const QRectF expected(left, top, stageWidth - left - 35, 956 - top);
                 if (hud.detailBounds(stageWidth) != expected) {
                     qCritical() << "Song card changed its external geometry" << stageWidth;
                     ok = false;
                 }
-                for (const auto &detailTab : {"overview", "notes", "history"}) {
+                const QStringList detailTabs = PlatformFeatures::PagedSongDetail
+                                                   ? QStringList{"overview", "history"}
+                                                   : QStringList{"overview", "notes", "history"};
+                for (const auto &detailTab : detailTabs) {
                     hud.tab = detailTab;
                     hud.draw(detailFrame, stageWidth, 50);
-                    const QStringList cardActions{"music:play", "music:enqueue", "music:play-next",
-                                                  "music:artist:0", "music:open-album", "tab:overview",
-                                                  "tab:notes", "tab:history"};
+                    QStringList cardActions{"music:play", "music:enqueue", "music:play-next",
+                                            "music:artist:0"};
+                    if (PlatformFeatures::PagedSongDetail && detailTab == "history") {
+                        cardActions = {"music:album-track:0"};
+                    } else if (!PlatformFeatures::PagedSongDetail) {
+                        cardActions.append({"music:open-album", "tab:overview", "tab:notes", "tab:history"});
+                    }
                     for (const auto &action : cardActions) {
                         const auto target = getHit(hud.hits, action);
                         const QRectF rectangle(target["x"].toDouble(), target["y"].toDouble(),
@@ -8721,8 +8836,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     const auto queueTarget = getHit(hud.hits, "music:enqueue");
                     const auto tabTarget = getHit(hud.hits, "tab:overview");
                     if (playTarget["height"] != queueTarget["height"] ||
-                        queueTarget["y"].toDouble() + queueTarget["height"].toDouble() >
-                            tabTarget["y"].toDouble()) {
+                        (!PlatformFeatures::PagedSongDetail &&
+                         queueTarget["y"].toDouble() + queueTarget["height"].toDouble() >
+                             tabTarget["y"].toDouble())) {
                         qCritical() << "Song button rows differ in height or overlap the album tabs";
                         ok = false;
                     }

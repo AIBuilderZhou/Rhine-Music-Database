@@ -3,6 +3,7 @@
 #include "PlaybackQueueCard.h"
 #include "MusicDiscover.h"
 #include "DiscoverMusicCard.h"
+#include "PlatformFeatures.h"
 #include <algorithm>
 #include <cmath>
 
@@ -130,8 +131,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (commentsMode && modal.isEmpty()) {
-        constexpr double top = 452;
-        constexpr double bottom = 944;
+        const double top = commentsListTop();
+        constexpr double bottom = CommentsListBottom;
         if (x < width * 0.56 - 4 || x > width - 55 || y < top || y > bottom) {
             return;
         }
@@ -310,6 +311,23 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (frame["mode"] == "detail") {
+        if (PlatformFeatures::PagedSongDetail) {
+            if (!lyricsMode && m_songTextViewport.contains(x, y)) {
+                m_songTextScroll = HudScroll::applyWheel(m_songTextScroll, m_songTextHeight,
+                                                         m_songTextViewport.height(), distance, step, 58.);
+            } else if (!lyricsMode && m_songTrackViewport.contains(x, y)) {
+                constexpr double rowHeight = SongAlbumTrackRowHeight;
+                const auto contentHeight = music.tracks.size() * rowHeight;
+                m_songTrackScroll =
+                    HudScroll::applyWheel(m_songTrackScroll, contentHeight, m_songTrackViewport.height(),
+                                          distance, step, rowHeight);
+                if (distance.value_or(step * rowHeight) > 0) {
+                    const auto last = int((m_songTrackScroll + m_songTrackViewport.height()) / rowHeight);
+                    music.loadTrackPage(last);
+                }
+            }
+            return;
+        }
         // 详情正文与历史列表只按行进，平滑帧不重复请求曲目页。
         if (step == 0) {
             return;

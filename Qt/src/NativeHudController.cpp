@@ -896,6 +896,10 @@ void NativeHud::playerAction(const QStringList &parts) {
             closing = false;
             commentsMode = false;
             lyricsMode = name == "lyrics" ? !lyricsMode : false;
+            if (PlatformFeatures::PagedSongDetail && !m_responsive.compact()) {
+                tab = "overview";
+                m_songTextScroll = 0;
+            }
             if (lyricsMode) {
                 lyricsControlsVisible = true;
                 m_lyricsControlsMotion.set(true, lastTime, reduced);
@@ -1441,6 +1445,33 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("tab:")) {
         const auto next = value.mid(4);
+        if (PlatformFeatures::PagedSongDetail && !m_responsive.compact() && music.current["kind"] == "song") {
+            if (next == "comments") {
+                if (!commentsMode) {
+                    action("music:comments");
+                }
+                return;
+            }
+            if (next == "history" && (music.detailLoading || music.current["albumID"].toString().isEmpty())) {
+                return;
+            }
+            if (next != "overview" && next != "history") {
+                return;
+            }
+            if (commentsMode) {
+                playSurfaceSound(false);
+            }
+            if (tab != next || commentsMode) {
+                m_songTextScroll = 0;
+                m_songTrackScroll = 0;
+            }
+            commentsMode = false;
+            tab = next;
+            if (next == "history") {
+                music.sameAlbum();
+            }
+            return;
+        }
         if (next == "comments") {
             if (!music.commentsAvailable()) {
                 return;
@@ -1757,6 +1788,10 @@ void NativeHud::action(QString value) {
             if (music.current.value("kind") != "song") {
                 music.enterDirectory(music.current);
             } else {
+                if (PlatformFeatures::PagedSongDetail && !m_responsive.compact()) {
+                    tab = "overview";
+                    m_songTextScroll = 0;
+                }
                 m_scene.mode("detail");
                 music.loadSongWiki();
                 if (m_host->preference("detail-autoplay") == "on") {
@@ -2250,6 +2285,10 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         } else if (modal == "menu-bar-lyrics") {
             action("menu-bar-lyrics:back");
 #endif
+        } else if (modal.isEmpty() && PlatformFeatures::PagedSongDetail && !m_responsive.compact() &&
+                   frame["mode"] == "detail" && m_music->current["kind"] == "song" && !lyricsMode &&
+                   (commentsMode || tab == "history")) {
+            action(commentsMode ? "comments:close" : "tab:overview");
         } else if (modal.isEmpty()) {
             const bool returnToPlaying = frame["mode"] == "archive" && !lyricsMode && !commentsMode &&
                                          m_music->archiveCanReturnToPlaybackSource();
@@ -2373,7 +2412,8 @@ bool NativeHud::animating(double time) const {
     const bool playMorphing = (m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration) ||
                               m_glassPlayMotion.active(time);
     const bool revealingId = m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
-    if (revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
+    const bool songPageMoving = m_songPageStart >= 0 && time - m_songPageStart < SongPageDuration;
+    if (songPageMoving || revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
         !m_playerModeMotion.finished() ||
         !m_lyricsControlsMotion.finished() || lyrics || adaptiveColors || trackList || playMorphing ||
         (m_glassPlayerActive && !m_glassSeekMotion.finished()) ||
