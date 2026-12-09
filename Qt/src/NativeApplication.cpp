@@ -279,6 +279,9 @@ void NativeApplication::initialize() {
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
             saveSession();
+            if (state == Qt::ApplicationSuspended && !music.player.state["playing"].toBool()) {
+                music.player.flushPlaybackReport(false, 0, false);
+            }
         }
     });
 #endif

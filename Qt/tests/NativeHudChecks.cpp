@@ -7819,6 +7819,56 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     return app.hud.compactLayout() && app.hud.state()["settingsScrollRect"].isObject();
 }
 
+static bool checkRapidLocalSourceNavigation(Host &host, Glyphs &glyphs, const QString &root,
+                                            const QJsonObject &content) {
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    const int staleSelection = app.music.physicalSlots[1].value(0, -1);
+    scene.select(staleSelection);
+    scene.setMode("archive");
+    scene.setArchiveColumns(
+        QJsonArray{QJsonObject{{"key", "archive:test"},
+                               {"title", "测试资料库"},
+                               {"position", 0},
+                               {"selected", 0},
+                               {"songs", QJsonArray{song(1)}}}},
+        0, 0);
+    if (!scene.hasArchiveColumns() || !scene.hasArchiveTracks() || scene.mode() != "archive") {
+        qCritical() << "Cannot prepare blocked archive scene";
+        return false;
+    }
+
+    app.music.provider = app.music.api.provider = "local";
+    app.music.columns = ProviderRegistry::instance().columns("local");
+    app.music.uid.clear();
+    app.music.nickname = QStringLiteral("本地音乐");
+    const auto track = song(1);
+    auto folder = MusicData::item("folder", "/tmp/rhine-local", "本地文件夹", {}, "local");
+    folder["trackCount"] = 1;
+    app.music.lists[0] = {};
+    app.music.lists[1] = {track};
+    app.music.lists[2] = {folder};
+    app.music.lists[3] = {};
+    app.music.lists[4] = {};
+    app.music.totals = {0, 1, 1, 0, 0};
+    app.music.hasMore.fill(false);
+    app.music.current = track;
+    app.hud.reduced = true;
+    app.step(1., 600);
+
+    for (const auto lane : {0, 2, 1, 0}) {
+        app.hud.action("mobile:source:" + QString::number(lane));
+    }
+    app.step(1.1, 600);
+    if (app.music.selectedLane != 0 || app.music.libraryName() != QStringLiteral("本地检索") ||
+        !app.music.current.isEmpty() || app.music.directory) {
+        qCritical() << "Blocked scene selection overwrote the last source click with lane"
+                    << app.music.selectedLane << "music" << app.music.selectedPhysical;
+        return false;
+    }
+    return true;
+}
+
 static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJsonObject &content) {
     const auto track = [](int id, const QString &provider) {
         return MusicData::item("song", QString::number(id), QStringLiteral("测试曲目"), {}, provider);
@@ -8050,6 +8100,8 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("plugin reload", checkPluginReload(root, content));
     ok &= record("siren lyrics source and comments", checkSirenLyricsSourceAndComments(root, glyphs, content));
     ok &= record("saved library covers", checkLibraryCovers(root, glyphs, content));
+    ok &= record("rapid local source navigation",
+                 checkRapidLocalSourceNavigation(host, glyphs, root, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));
     {
         // 快速切换可见页时，迟到的封面不能重新写回新页；只保留当前页的键。
@@ -9340,6 +9392,11 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--personal-liked-collection")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--rapid-local-source-navigation")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkRapidLocalSourceNavigation(host, glyphs, root, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }
