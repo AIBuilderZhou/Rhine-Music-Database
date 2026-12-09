@@ -153,6 +153,17 @@ QString pad(int value, int width) {
     return QString::number(value).rightJustified(width, QLatin1Char('0'));
 }
 
+QString searchSubtitle(const QJsonObject &item) {
+    QStringList parts;
+    for (const auto &key : {"artist", "album"}) {
+        const auto value = item[key].toString();
+        if (!value.isEmpty() && !parts.contains(value)) {
+            parts.append(value);
+        }
+    }
+    return parts.join(QStringLiteral(" / "));
+}
+
 QString time(const QJsonObject &track) {
     const auto duration = track["duration"].toDouble();
     if (duration <= 0) {

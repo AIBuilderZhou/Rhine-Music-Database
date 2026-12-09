@@ -76,6 +76,47 @@ void NativeHud::showPlaylistFeedback(const QString &action, const QString &text,
     m_host->invalidate();
 }
 
+bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
+    if (selected["kind"] != "song") {
+        return false;
+    }
+    auto &music = *m_music;
+    const auto source = selected["provider"].toString(music.provider);
+    if (PlatformFeatures::DesktopMusicSearch && source != music.provider) {
+        return false;
+    }
+    QJsonArray songs;
+    for (const auto &row : rows(0)) {
+        const bool sameSource = row.value["provider"].toString(music.provider) == source;
+        if (row.value["kind"] == "song" && (!PlatformFeatures::DesktopMusicSearch || sameSource)) {
+            songs.append(row.value);
+        }
+    }
+    if (songs.isEmpty()) {
+        return false;
+    }
+    if (lyricsMode && (PlatformFeatures::DesktopMusicSearch || modal == "search")) {
+        lyricsMode = false;
+        music.followPlaybackForLyrics = false;
+        suspendLyricsControls();
+        m_lyricsBrowse.reset();
+    }
+    const auto title =
+        music.keyword.isEmpty() ? QStringLiteral("检索") : QStringLiteral("检索 · %1").arg(music.keyword);
+    bool opened = music.openArchiveSnapshot(title, songs, selected, play);
+    if (opened) {
+        music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
+    } else if (PlatformFeatures::DesktopMusicSearch && play) {
+        music.choose(selected);
+        music.player.play(selected, songs);
+        opened = true;
+    }
+    if (opened) {
+        closeModal();
+    }
+    return opened;
+}
+
 /** 将音乐界面动作交给原生资料库；写入确认捕获账号代数，避免切换后修改另一个账号。 */
 void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
@@ -199,8 +240,15 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         const auto selected = music.lists[lane].at(index).toObject();
+        const bool spotlight = lane == 0 && spotlightSearchOpen();
+        if (spotlight && selected["provider"].toString(music.provider) != music.provider) {
+            return;
+        }
         const bool archiveSong = music.desktopArchiveEnabled() && lane == 0 && selected["kind"] == "song";
-        if (name == "search-play" && !archiveSong) {
+        if (name == "search-play" || archiveSong) {
+            if (PlatformFeatures::DesktopMusicSearch || archiveSong) {
+                playSearchResult(selected, name == "search-play");
+            }
             return;
         }
         if (modal == "search" && lane == 0 && lyricsMode) {
@@ -210,22 +258,11 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             suspendLyricsControls();
             m_lyricsBrowse.reset();
         }
-        if (archiveSong) {
-            QJsonArray songs;
-            for (const auto &row : rows(0)) {
-                if (row.value["kind"] == "song") {
-                    songs.append(row.value);
-                }
-            }
-            const auto title = music.keyword.isEmpty() ? QStringLiteral("检索")
-                                                       : QStringLiteral("检索 · %1").arg(music.keyword);
-            if (music.openArchiveSnapshot(title, songs, selected, name == "search-play")) {
-                music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
-                closeModal();
-            }
-            return;
+        if (spotlight && selected["kind"] != "song") {
+            music.enterDirectory(selected);
+        } else {
+            music.selectResult(index, lane);
         }
-        music.selectResult(index, lane);
         tab = "overview";
         trackOffset = 0;
         bodyOffset = 0;
@@ -287,6 +324,12 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         listOffset = 0;
         resetResultViews();
         music.search(query);
+    } else if (spotlightSearchOpen() && name == "search-tag") {
+        selectSearchTag(parts.value(2));
+    } else if (spotlightSearchOpen() && name == "search-retry") {
+        if (music.searchCanRetry()) {
+            music.searchAll(query);
+        }
     } else if (name == "kind") {
         ++m_searchGeneration;
         listOffset = 0;

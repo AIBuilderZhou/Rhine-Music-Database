@@ -170,7 +170,8 @@ QJsonArray NativeHud::ink() const {
 }
 
 QColor NativeHud::glassInsetColor() const {
-    if (m_glassBackend == GlassBackend::None || m_responsive.compact()) {
+    const auto backend = spotlightSearchOpen() ? spotlightGlassBackend() : m_glassBackend;
+    if (backend == GlassBackend::None || (m_responsive.compact() && !spotlightSearchOpen())) {
         return {};
     }
     const auto background = frame["background"].toArray();
@@ -485,6 +486,9 @@ QRectF NativeHud::modalBounds(double width) const {
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
     }
+    if (spotlightSearchOpen()) {
+        return spotlightBounds(width);
+    }
     double modalWidth = std::min(1260.0, width - 100);
     if (modal == "search") {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
@@ -509,7 +513,7 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
-    return desktopSettingsOpen() ? sourceState() : m_responsive.state(sourceState());
+    return desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
 }
 
 QJsonObject NativeHud::sourceState() const {
@@ -525,6 +529,14 @@ QJsonObject NativeHud::sourceState() const {
     auto inputY = bounds.y() + 180;
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
+    const bool spotlight = spotlightSearchOpen();
+    if (spotlight) {
+        const auto input = spotlightInput(bounds);
+        inputX = input.x();
+        inputY = input.y();
+        inputWidth = input.width();
+        inputHeight = input.height();
+    }
     if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
         const auto layout = containerLayout(width);
         const auto search = CollectionDetailCard::searchBounds(layout.x, layout.width);
@@ -555,6 +567,7 @@ QJsonObject NativeHud::sourceState() const {
     }
     const auto visibleQuery = isPlaylistSearchScoped() ? m_playlistSearchQuery : query;
     const auto inset = glassInsetColor();
+    const auto list = searchViewport(bounds);
     return {
         {"lyricsMode", lyricsMode},
         {"playerModeProgress", m_playerModeMotion.opacity},
@@ -582,10 +595,12 @@ QJsonObject NativeHud::sourceState() const {
         {"inputHeight", inputHeight},
         // QML 手势层与原生结果视口共用同一组舞台坐标。
         {"resultListHasRows", modal == "saved" ? savedRowCount > 0 : modal == "search" && searchRowCount > 0},
-        {"searchListX", bounds.x() + 53},
-        {"searchListY", bounds.y() + ResultListTop},
-        {"searchListWidth", bounds.width() - 106},
-        {"searchListHeight", ResultListBottom - ResultListTop},
+        {"searchListX", list.x()},
+        {"searchListY", list.y()},
+        {"searchListWidth", list.width()},
+        {"searchListHeight", list.height()},
+        {"spotlightSearch", spotlight},
+        {"compactLayout", spotlight && m_responsive.compact()},
         {"playerBounds", rect(playerBounds)},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
@@ -622,6 +637,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveTrackList", trackListMode && m_music->desktopArchiveViewing() && supportsTrackList()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
+        {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
         {"searchStatus", m_music->sourceMessage(0)},
         {"searchLoading", m_music->searchLoading},
         {"playlistSearchActive", playlistSearchActive},
@@ -952,6 +968,14 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_playerModeMotion.sample(time);
     m_lyricsControlsMotion.sample(time);
+    if (spotlightSearchOpen()) {
+        width = actualStageWidth;
+        updateSpotlightLayout(width, time);
+        if (compactLayout) {
+            drawSpotlight(width);
+            return;
+        }
+    }
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }

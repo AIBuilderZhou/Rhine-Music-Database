@@ -9,6 +9,7 @@
 #include "HudGlassSurface.h"
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
+#include "PlatformFeatures.h"
 #include "SettingsSchema.h"
 #include "SleepTimerController.h"
 #include "UiMotion.h"
@@ -101,6 +102,8 @@ class NativeHud : public QObject {
     void pageResults(int direction);
     // 重新测量设置页内容高度；会话恢复和展开下拉前必须调用。
     void refreshSettingsLayout();
+    void submitSearchAndPlay(QString value);
+    bool spotlightSearchOpen() const;
     void setSettingsSearch(const QString &text);
     bool stopSettingsFlick();
     void dragSettings(double stageDistance);
@@ -361,6 +364,11 @@ class NativeHud : public QObject {
     QString m_secretKeys;
     // 首屏不足一屏时自动补页，记录上次自动补页后的条数，避免空页循环请求。
     int m_searchAutoFillSize = -1;
+    QString m_searchTag;
+    std::optional<quint64> m_pendingSearchPlay;
+    QJsonArray searchTags() const;
+    bool playSearchResult(const QJsonObject &selected, bool play);
+    void finishSearchPlay();
     int m_savedAutoFillSize = -1;
     std::optional<Page> m_page;
     QString m_trackListScope;
@@ -619,6 +627,26 @@ class NativeHud : public QObject {
     void ensureSavedFilled();
     // 检索面板按工具条、结果列表和页脚拆分，外框几何仍由弹窗宿主决定。
     void searchPanel(double x, double y, double width);
+    struct SpotlightLayout {
+        double height = 88.;
+        double resultsTop = 88.;
+        QJsonObject progress;
+        bool retryOnline = false;
+        QJsonArray tags;
+        QVector<QRectF> tagAreas;
+    };
+    SpotlightLayout m_spotlightLayout;
+    std::optional<UiMotion::ReelCurve> m_spotlightReveal;
+    void updateSpotlightLayout(double stageWidth, double time);
+    QRectF spotlightBounds(double stageWidth) const;
+    QRectF spotlightInput(const QRectF &bounds) const;
+    QRectF searchViewport(const QRectF &bounds) const;
+    GlassBackend spotlightGlassBackend() const;
+    void drawSpotlight(double width);
+    void spotlightToolbar(const QRectF &bounds);
+    void spotlightResultList(const QRectF &viewport);
+    void selectSearchTag(QString id);
+    void cycleSearchTag(bool backwards);
     void searchToolbar(double x, double y, double width);
     void searchResultList(double x, double y, double width);
     void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,

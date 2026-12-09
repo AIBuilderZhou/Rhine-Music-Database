@@ -2,6 +2,7 @@
 #include "AppStorage.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "PlatformFeatures.h"
 #include <QDateTime>
 #include <QDir>
 #include <QJsonDocument>
@@ -249,7 +250,11 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     loadCover(current);
     changed();
     if (saved["searchLoading"].toBool() && !keyword.isEmpty()) {
-        search(keyword, searchKind, !lists[0].isEmpty());
+        if (PlatformFeatures::DesktopMusicSearch && searchKind == "all") {
+            searchAll(keyword);
+        } else {
+            search(keyword, searchKind, !lists[0].isEmpty());
+        }
     }
     if (saved["directoryLoading"].toBool() && directory && directory->songs.isEmpty()) {
         const auto item = directory->item;

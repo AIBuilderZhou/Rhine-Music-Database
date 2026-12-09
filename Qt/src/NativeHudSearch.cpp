@@ -1,11 +1,34 @@
 #include "NativeHud.h"
 #include "MusicData.h"
+#include "DiscoverArtwork.h"
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
 
 namespace {
 constexpr double SearchInset = 53;
+constexpr double SpotlightHeaderHeight = 88.;
+constexpr double SpotlightMaxHeight = 682.;
+constexpr double SpotlightInset = 22.;
+constexpr double SpotlightRadius = 23.;
+constexpr double SpotlightBodyGap = 8.;
+constexpr double SpotlightTagBand = 44.;
+constexpr double SpotlightBottomInset = 12.;
+
+double spotlightPanelWidth(double stageWidth) {
+    return std::max(0., std::min(890., stageWidth - 44.));
+}
+
+QString spotlightRoundedPath(const QRectF &rect, double radius) {
+    const auto l = rect.left();
+    const auto r = rect.right();
+    const auto t = rect.top();
+    const auto b = rect.bottom();
+    return QStringLiteral("M %1 %2 H %3 Q %4 %2 %4 %5 V %6 Q %4 %7 %3 %7 "
+                          "H %1 Q %8 %7 %8 %6 V %5 Q %8 %2 %1 %2 Z")
+        .arg(l + radius).arg(t).arg(r - radius).arg(r)
+        .arg(t + radius).arg(b - radius).arg(b).arg(l);
+}
 constexpr double SearchBarTop = 172;
 constexpr double SearchBarHeight = 66;
 constexpr double SearchTabTop = 252;
@@ -266,8 +289,333 @@ void NativeHud::searchFooter(double x, double y, double width) {
     text(label, x + width - SearchInset - labelWidth, y + SearchFooterY, 9, "regular", 0.04, muted);
 }
 
+QJsonArray NativeHud::searchTags() const {
+    const auto trimmed = query.trimmed();
+    if (trimmed.isEmpty() || trimmed != m_music->keyword || m_music->lists[0].isEmpty()) {
+        return {};
+    }
+    QSet<QString> available;
+    for (const auto &value : m_music->lists[0]) {
+        const auto item = value.toObject();
+        available.insert(item["kind"].toString());
+        if (item["searchLibrary"].toBool()) {
+            available.insert("library");
+        }
+        if (item["searchOnline"].toBool()) {
+            available.insert("online");
+        }
+    }
+    auto online = m_music->searchOnlineName();
+    if (online.startsWith(QStringLiteral("网易云"))) {
+        online = QStringLiteral("网易云");
+    }
+    const QList<QPair<QString, QString>> labels{
+        {"song", "歌曲"},     {"album", "专辑"},     {"playlist", "歌单"}, {"artist", "歌手"},
+        {"folder", "文件夹"}, {"library", "资料库"}, {"online", online}};
+    QJsonArray tags{QJsonObject{{"id", "all"}, {"label", "全部"}}};
+    for (const auto &[id, label] : labels) {
+        if (available.contains(id) && !label.isEmpty()) {
+            tags.append(QJsonObject{{"id", id}, {"label", label}});
+        }
+    }
+    return tags;
+}
+
+bool NativeHud::spotlightSearchOpen() const {
+    return PlatformFeatures::DesktopMusicSearch && modal == "search" && !isPlaylistSearchScoped();
+}
+
+void NativeHud::selectSearchTag(QString id) {
+    m_pendingSearchPlay.reset();
+    m_page.reset();
+    m_searchTag = id == "all" ? QString() : std::move(id);
+    listOffset = 0;
+    resetResultViews();
+    ensureSearchFilled();
+}
+
+void NativeHud::cycleSearchTag(bool backwards) {
+    const auto tags = searchTags();
+    if (tags.isEmpty()) {
+        return;
+    }
+    const auto current = m_searchTag.isEmpty() ? QStringLiteral("all") : m_searchTag;
+    int selected = 0;
+    for (int index = 0; index < tags.size(); ++index) {
+        if (tags.at(index).toObject()["id"] == current) {
+            selected = index;
+            break;
+        }
+    }
+    const auto next = (selected + (backwards ? -1 : 1) + tags.size()) % tags.size();
+    selectSearchTag(tags.at(next).toObject()["id"].toString());
+}
+
+QRectF NativeHud::spotlightBounds(double stageWidth) const {
+    const auto panelWidth = spotlightPanelWidth(stageWidth);
+    const auto height = m_spotlightReveal ? m_spotlightReveal->sample(lastTime)[0] : m_spotlightLayout.height;
+    return {(stageWidth - panelWidth) / 2., 122., panelWidth,
+            std::clamp(height, SpotlightHeaderHeight, SpotlightMaxHeight)};
+}
+
+QRectF NativeHud::spotlightInput(const QRectF &bounds) const {
+    return {bounds.x() + 62., bounds.y() + 15., std::max(0., bounds.width() - 126.), 58.};
+}
+
+QRectF NativeHud::searchViewport(const QRectF &bounds) const {
+    if (!spotlightSearchOpen()) {
+        return {bounds.x() + SearchInset, bounds.y() + ResultListTop, bounds.width() - SearchInset * 2.,
+                ResultListBottom - ResultListTop};
+    }
+    return {bounds.x() + SpotlightInset, bounds.y() + m_spotlightLayout.resultsTop,
+            std::max(0., bounds.width() - SpotlightInset * 2.),
+            std::max(0., bounds.height() - m_spotlightLayout.resultsTop - SpotlightBottomInset)};
+}
+
+NativeHud::GlassBackend NativeHud::spotlightGlassBackend() const {
+    if (glassBackend == GlassBackend::Apple) {
+        return GlassBackend::Apple;
+    }
+    return frame["glassCase"].toBool() ? GlassBackend::Frosted : GlassBackend::None;
+}
+
+void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
+    SpotlightLayout layout;
+    if (!query.trimmed().isEmpty()) {
+        layout.progress = m_music->searchIndexProgress();
+        layout.retryOnline = query.trimmed() == m_music->keyword && m_music->searchCanRetry();
+        layout.tags = searchTags();
+        double top = SpotlightHeaderHeight + SpotlightBodyGap;
+        if (layout.progress["active"].toBool()) {
+            top += 30.;
+        }
+        if (layout.retryOnline) {
+            top += 30.;
+        }
+        const auto available = std::max(1., spotlightPanelWidth(stageWidth) - SpotlightInset * 2.);
+        double x = 0.;
+        for (const auto &value : layout.tags) {
+            const auto label = value.toObject()["label"].toString();
+            const auto tagWidth = std::min(available, m_glyphs->width(label, 13 * textScale(), "demibold") + 22.);
+            if (x > 0. && x + tagWidth > available) {
+                x = 0.;
+                top += 38.;
+            }
+            layout.tagAreas.append({SpotlightInset + x, top, tagWidth, 32.});
+            x += tagWidth + 7.;
+        }
+        if (!layout.tagAreas.isEmpty()) {
+            top += SpotlightTagBand;
+        }
+        layout.resultsTop = top;
+        const auto count = rows(0).size();
+        const auto resultHeight = count == 0 ? 54. : double(count) * ResultRowHeight;
+        layout.height = std::min(SpotlightMaxHeight, top + resultHeight + SpotlightBottomInset);
+    }
+    if (reduced) {
+        m_spotlightReveal.reset();
+    } else if (layout.height != m_spotlightLayout.height) {
+        const auto from = spotlightBounds(stageWidth).height();
+        m_spotlightReveal.emplace(from, layout.height, 0., time, .30);
+    } else if (m_spotlightReveal && time >= m_spotlightReveal->start + m_spotlightReveal->duration) {
+        m_spotlightReveal.reset();
+    }
+    m_spotlightLayout = std::move(layout);
+}
+
+void NativeHud::drawSpotlight(double width) {
+    const auto bounds = spotlightBounds(width);
+    const auto backend = spotlightGlassBackend();
+    const bool native = backend == GlassBackend::Apple;
+    const auto surface = bounds.translated(0., motion.offset);
+    save();
+    alpha(motion.opacity);
+    paintModalScrim(width);
+    if (backend == GlassBackend::Frosted) {
+        paintFrostedPanel(surface, SpotlightRadius, .80);
+        m_frostedPagePainted = true;
+    } else if (!native) {
+        const auto color = dark ? QJsonArray{.126, .143, .134, 1.} : QJsonArray{.946, .948, .919, 1.};
+        op({"fill-path", spotlightRoundedPath(surface, SpotlightRadius), color});
+    }
+    restore();
+
+    QJsonArray underlay;
+    if (native) {
+        underlay.swap(commands);
+    }
+    hits = {};
+    save();
+    if (!native) {
+        alpha(motion.opacity);
+    }
+    translate(0., motion.offset);
+    spotlightToolbar(bounds);
+    const auto viewport = searchViewport(bounds);
+    if (!query.trimmed().isEmpty() && !viewport.isEmpty()) {
+        spotlightResultList(viewport);
+    } else {
+        searchRowCount = 0;
+    }
+    restore();
+    if (native) {
+        movePageToGlass(surface, std::move(underlay));
+        glassPageSurface.cornerRadius = SpotlightRadius;
+        glassPageSurface.opacity = motion.opacity;
+    }
+}
+
+void NativeHud::spotlightToolbar(const QRectF &bounds) {
+    const auto input = spotlightInput(bounds);
+    const auto muted = mutedInk(ink());
+    const auto inset = glassInsetFill();
+    const QRectF bar(bounds.x() + 13., input.y(), bounds.width() - 26., input.height());
+    op({"fill-path", spotlightRoundedPath(bar, 16.), searchTagFill(dark)});
+    if (spotlightGlassBackend() == GlassBackend::Apple && !inset.isEmpty()) {
+        fill(input.x(), input.y(), input.width(), input.height(), inset);
+    }
+    save();
+    translate(bounds.x() + 25., input.y() + 17.);
+    op({"path", "M 21 21 L 15 15 M 17 10 Q 17 17 10 17 Q 3 17 3 10 Q 3 3 10 3 Q 17 3 17 10 Z", 2.4, muted});
+    restore();
+    const auto closeX = bounds.right() - 46.;
+    const auto closeY = input.center().y() - 10.;
+    save();
+    translate(closeX, closeY);
+    op({"path", "M 4 4 L 16 16 M 4 16 L 16 4", 1.55, muted});
+    restore();
+    hit(closeX - 10., closeY - 11., 40., 42., "close-modal", QStringLiteral("关闭搜索"));
+
+    const auto visibleHeight = bounds.height() - SpotlightHeaderHeight;
+    if (query.trimmed().isEmpty() || visibleHeight <= 0.) {
+        return;
+    }
+    const auto left = bounds.x() + SpotlightInset;
+    const auto usable = bounds.width() - SpotlightInset * 2.;
+    const QRectF body(left, bounds.y() + SpotlightHeaderHeight - 2., usable, visibleHeight + 2.);
+    const auto firstHit = hits.size();
+    save();
+    clip(body.x(), body.y(), body.width(), body.height());
+    rule(left, body.y(), usable, 0.15);
+    const auto &progress = m_spotlightLayout.progress;
+    if (progress["active"].toBool()) {
+        const auto top = body.y() + 11.;
+        text(QStringLiteral("正在索引"), left, top, 12, "regular", 0, muted);
+        const auto trackX = left + 76.;
+        const auto trackWidth = std::max(0., usable - 150.);
+        fill(trackX, top + 8., trackWidth, 4., faintInk(ink(), .12));
+        const int total = progress["total"].toInt();
+        const int done = progress["done"].toInt();
+        const bool determinate = !progress["discovering"].toBool() && total > 0;
+        const double fraction = determinate ? double(done) / total : .12;
+        fill(trackX, top + 8., trackWidth * fraction, 4., glassAccent(accent()));
+        if (determinate) {
+            text(QStringLiteral("%1 / %2").arg(done).arg(total), trackX + trackWidth + 12., top, 12,
+                 "regular", 0, muted);
+        }
+    }
+    if (m_spotlightLayout.retryOnline) {
+        const auto top = body.y() + 7. + (progress["active"].toBool() ? 30. : 0.);
+        button(QStringLiteral("重试在线检索"), left, top, std::min(usable, 128.), 26., "music:search-retry",
+               12);
+    }
+    for (int index = 0; index < m_spotlightLayout.tags.size(); ++index) {
+        const auto tag = m_spotlightLayout.tags.at(index).toObject();
+        const auto id = tag["id"].toString();
+        const auto label = tag["label"].toString();
+        const bool active = m_searchTag.isEmpty() ? id == "all" : m_searchTag == id;
+        const auto area = m_spotlightLayout.tagAreas.at(index).translated(bounds.topLeft());
+        const auto color = active ? faintInk(glassAccent(accent()), .24) : searchTagFill(dark);
+        op({"fill-path", spotlightRoundedPath(area, 9.), color});
+        text(fit(label, 13, area.width() - 22., "demibold"), area.x() + 11.,
+             area.y() + (area.height() - 13 * textScale()) / 2. - 1., 13, "demibold", 0,
+             active ? ink() : muted);
+        hit(area.x(), area.y(), area.width(), area.height(), "music:search-tag:" + id, label);
+    }
+    restore();
+    HudScroll::clipHits(hits, int(firstHit), body);
+}
+
+void NativeHud::spotlightResultList(const QRectF &viewport) {
+    const auto values = rows(0);
+    const auto muted = mutedInk(ink());
+    searchRowCount = int(values.size());
+    searchScroll = std::clamp(searchScroll, 0., searchScrollMaximum());
+    const auto firstHit = hits.size();
+    save();
+    clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+    if (values.isEmpty()) {
+        const auto message =
+            m_searchTag.isEmpty() ? m_music->sourceMessage(0) : QStringLiteral("此标签暂无匹配结果");
+        const auto status = query.trimmed() == m_music->keyword ? message : QStringLiteral("正在检索音乐…");
+        text(fit(status, 15, viewport.width() - 24., "regular"), viewport.x() + 12.,
+             viewport.top() + 15., 15, "regular", 0, muted);
+        restore();
+        return;
+    }
+
+    const auto candidate = std::find_if(values.cbegin(), values.cend(),
+                                        [](const Row &row) { return row.value["kind"] == "song"; });
+    const auto first = std::max(0, int(std::floor(searchScroll / ResultRowHeight)));
+    const auto last = std::min(int(values.size()),
+                               int(std::ceil((searchScroll + viewport.height()) / ResultRowHeight)) + 1);
+    auto &artwork = prepareLibraryArtwork(values, 0, first, last);
+    for (int index = first; index < last; ++index) {
+        const auto rowY = viewport.top() + index * ResultRowHeight - searchScroll;
+        const auto &row = values.at(index);
+        const auto &item = row.value;
+        const auto title = item["title"].toString();
+        const bool song = item["kind"] == "song";
+        const bool selected = candidate != values.cend() && candidate->index == row.index;
+        const auto usable = viewport.width() - 7.;
+        const auto left = viewport.x();
+        if (selected) {
+            const QRectF highlighted(left, rowY + 2., usable, ResultRowHeight - 5.);
+            op({"fill-path", spotlightRoundedPath(highlighted, 14.), faintInk(ink(), .16)});
+        }
+        const auto coverX = left + 12.;
+        const auto coverY = rowY + (ResultRowHeight - LibraryCoverSize) / 2.;
+        const auto cover = artwork.image(item["cover"].toString());
+        if (cover.isEmpty()) {
+            op({"fill-path", spotlightRoundedPath({coverX, coverY, LibraryCoverSize, LibraryCoverSize}, 8.),
+                searchTagFill(dark)});
+            text(QStringLiteral("♪"), coverX + 17., coverY + 11., 17, "demibold", 0, muted);
+        } else {
+            op({"rounded-image", cover, coverX, coverY, LibraryCoverSize, LibraryCoverSize, 8});
+        }
+        const auto actionWidth = selected ? 92. : song ? 64. : 0.;
+        const auto titleX = coverX + LibraryCoverColumn;
+        const auto titleWidth = usable - (titleX - left) - actionWidth - 10.;
+        const auto detail = MusicData::searchSubtitle(item);
+        searchTitle(title, query.trimmed(), titleX, rowY + (detail.isEmpty() ? 23. : 9.), 18., titleWidth);
+        if (!detail.isEmpty()) {
+            const auto detailY = rowY + std::max(37., 11. + 18. * textScale());
+            text(fit(detail, 12., titleWidth, "regular"), titleX, detailY, 12., "regular", 0, muted);
+        }
+        const auto suffix = QString::number(row.index);
+        const auto actionX = left + usable - actionWidth;
+        hit(left, rowY, usable - actionWidth, ResultRowHeight, "music:result:0:" + suffix, title);
+        if (song) {
+            text(QStringLiteral("播放"), actionX + 12., rowY + 26., 12., "demibold", 0., muted);
+            if (selected) {
+                const QRectF keycap(left + usable - 37., rowY + 24., 24., 24.);
+                op({"fill-path", spotlightRoundedPath(keycap, 6.), faintInk(ink(), .18)});
+                text(QStringLiteral("↵"), keycap.x() + 6., keycap.y() + 3., 12., "demibold");
+            }
+            hit(actionX, rowY, actionWidth, ResultRowHeight, "music:search-play:0:" + suffix, "播放 " + title);
+        }
+    }
+    restore();
+    HudScroll::clipHits(hits, int(firstHit), viewport);
+    const QRectF track(viewport.right() - 3., viewport.top() + 4., 3., std::max(0., viewport.height() - 8.));
+    const auto rail =
+        HudScroll::rail(track, searchRowCount * ResultRowHeight, viewport.height(), searchScroll, 30.);
+    if (rail.visible) {
+        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), .45));
+    }
+}
 double NativeHud::searchScrollMaximum() const {
-    return HudScroll::maximum(searchRowCount * ResultRowHeight, ResultListBottom - ResultListTop);
+    return HudScroll::maximum(searchRowCount * ResultRowHeight, searchViewport(modalBounds(width)).height());
 }
 
 void NativeHud::resetResultViews() {
@@ -281,7 +629,7 @@ void NativeHud::resetResultViews() {
 
 void NativeHud::ensureSearchFilled() {
     if (modal != "search" || closing || query.trimmed() != m_music->keyword || m_music->searchLoading ||
-        !m_music->hasMore[0]) {
+        !m_music->searchHasMore(m_searchTag)) {
         return;
     }
     const auto count = int(rows(0).size());
@@ -289,7 +637,11 @@ void NativeHud::ensureSearchFilled() {
         return;
     }
     m_searchAutoFillSize = count;
-    if (count * ResultRowHeight < ResultListBottom - ResultListTop) {
-        m_music->loadMoreSource(0);
+    const auto resultsTop = std::max(m_spotlightLayout.resultsTop,
+                                     SpotlightHeaderHeight + SpotlightBodyGap + SpotlightTagBand);
+    const auto height = spotlightSearchOpen() ? SpotlightMaxHeight - resultsTop - SpotlightBottomInset
+                                              : ResultListBottom - ResultListTop;
+    if (count * ResultRowHeight < height) {
+        m_music->loadMoreSearch(m_searchTag);
     }
 }

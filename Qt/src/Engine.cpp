@@ -1489,7 +1489,7 @@ void Engine::searchAccepted(QString text, int modifiers) {
     if (modifiers & Qt::ControlModifier) {
         key("Enter", true);
     } else {
-        app->hud.setQuery(text, true);
+        app->hud.submitSearchAndPlay(text);
         wake();
     }
 }
@@ -2456,9 +2456,14 @@ void Engine::step(double time) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (scene.glassCase() && m_renderWindow) {
+#ifdef Q_OS_MACOS
+    const bool spotlightGlass = app->hud.spotlightSearchOpen();
+#else
+    constexpr bool spotlightGlass = false;
+#endif
+    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+        if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }

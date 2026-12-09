@@ -138,6 +138,12 @@ class MusicLibrary : public QObject {
     void choose(QJsonObject value, bool containerDetails = false,
                 std::optional<bool> showDetails = std::nullopt);
     void search(QString text, QString kind = {}, bool more = false);
+    void searchAll(QString text, bool commit = true);
+    void loadMoreSearch(const QString &tag);
+    bool searchHasMore(const QString &tag) const;
+    bool searchCanRetry() const;
+    QString searchOnlineName() const;
+    QJsonObject searchIndexProgress() const;
     void suggest(QString text);
     void showSource(int lane);
     void selectResult(int index, int lane, bool open = true);
@@ -426,6 +432,53 @@ class MusicLibrary : public QObject {
     void loadRestoredArchiveDetails();
     void advanceArchiveTrackPage();
     StorageCoordinator m_storage;
+    struct SearchPage {
+        int offset = 0;
+        bool loading = false;
+        bool more = true;
+        QString error;
+    };
+    struct IndexedCollection {
+        QJsonObject item;
+        QJsonArray songs;
+        QJsonArray ids;
+        int cursor = 0;
+        bool complete = false;
+        bool refresh = false;
+        qint64 retryAt = 0;
+    };
+    bool m_searchAll = false;
+    bool m_searchCommitted = false;
+    int m_searchQueryLimit = 100;
+    std::unique_ptr<MusicApi> m_searchOnlineApi;
+    QHash<QString, SearchPage> m_searchPages;
+    QJsonArray m_searchOnlineMatches;
+    std::array<QJsonArray, 4> m_searchLibraryLanes;
+    QJsonArray m_searchLibraryMatches;
+    void loadSearchPages(const QString &tag, bool retryFailed = false);
+    void refreshSearchLibrary();
+    QJsonArray sirenArtistMatches(const QString &query) const;
+    void mergeSearchResults();
+    void rememberSearch(const QString &query);
+
+    void maintainSearchIndex();
+    void resetSearchIndex();
+    void scheduleSearchIndex(int delay = 1500);
+    void advanceSearchIndex();
+    void addSearchCollections(const QJsonArray &items);
+    void refreshSearchCollection(const QJsonObject &item, bool remove = false);
+    void publishSearchIndex();
+    QString m_searchIndexAccount;
+    quint64 m_searchIndexGeneration = 0;
+    QTimer *m_searchIndexTimer = nullptr;
+    bool m_searchIndexBusy = false;
+    bool m_searchIndexPlaylistsPending = false;
+    bool m_searchIndexAlbumsPending = false;
+    int m_searchIndexAlbumOffset = 0;
+    qint64 m_searchPlaylistRetryAt = 0;
+    qint64 m_searchAlbumRetryAt = 0;
+    QHash<QString, IndexedCollection> m_searchCollections;
+    QStringList m_searchCollectionOrder;
     void searchInternal(QString text, QString kind, bool more);
     void setSearchStatus(QString message);
     QString m_searchStatus;

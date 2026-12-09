@@ -121,6 +121,47 @@ void MusicLibrary::loadSirenCatalog() {
         valid(token, &m_accountGeneration));
 }
 
+QJsonArray MusicLibrary::sirenArtistMatches(const QString &query) const {
+    const auto needle = query.trimmed().toLower();
+    QHash<QString, QJsonObject> artists;
+    const auto &songs = sirenSongs.isEmpty() ? lists[3] : sirenSongs;
+    for (const auto &value : songs) {
+        const auto song = value.toObject();
+        for (const auto &entry : song["artists"].toArray()) {
+            const auto artist = entry.toObject();
+            const auto name = artist["name"].toString();
+            if (name.isEmpty() || !name.toLower().contains(needle)) {
+                continue;
+            }
+            auto item = artists.value(name);
+            if (item.isEmpty()) {
+                item = MusicData::item("artist", artist["id"].toString(), name, {}, provider);
+                item["artist"] = name;
+                item["artists"] = QJsonArray{artist};
+                item["cover"] = song["cover"];
+                item["trackCount"] = 0;
+            }
+            item["trackCount"] = item["trackCount"].toInt() + 1;
+            artists.insert(name, item);
+        }
+    }
+    QVector<QJsonObject> list;
+    for (auto it = artists.cbegin(); it != artists.cend(); ++it) {
+        list.append(it.value());
+    }
+    std::sort(list.begin(), list.end(), [](const QJsonObject &left, const QJsonObject &right) {
+        if (left["trackCount"].toInt() != right["trackCount"].toInt()) {
+            return left["trackCount"].toInt() > right["trackCount"].toInt();
+        }
+        return left["title"].toString() < right["title"].toString();
+    });
+    QJsonArray results;
+    for (const auto &item : list) {
+        results.append(item);
+    }
+    return results;
+}
+
 /** 塞壬唱片的本地搜索；曲库未就绪时先加载，完成后自动重放这次搜索。 */
 void MusicLibrary::searchSirenLocal(QString query, QString kind, int start, bool more) {
     if (sirenSongs.isEmpty() && !lists[3].isEmpty()) {
@@ -157,42 +198,7 @@ void MusicLibrary::searchSirenLocal(QString query, QString kind, int start, bool
             }
         }
     } else if (kind == "artist") {
-        QHash<QString, QJsonObject> artists;
-        for (const auto &value : sirenSongs) {
-            const auto song = value.toObject();
-            for (const auto &entry : song["artists"].toArray()) {
-                const auto artist = entry.toObject();
-                const auto name = artist["name"].toString();
-                if (name.isEmpty()) {
-                    continue;
-                }
-                auto item = artists.value(name);
-                if (item.isEmpty()) {
-                    item = MusicData::item("artist", artist["id"].toString(), name, {}, provider);
-                    item["artist"] = name;
-                    item["artists"] = QJsonArray{artist};
-                    item["cover"] = song["cover"];
-                    item["trackCount"] = 0;
-                }
-                item["trackCount"] = item["trackCount"].toInt() + 1;
-                artists.insert(name, item);
-            }
-        }
-        QVector<QJsonObject> list;
-        for (auto it = artists.cbegin(); it != artists.cend(); ++it) {
-            if (matches(it.key())) {
-                list.append(it.value());
-            }
-        }
-        std::sort(list.begin(), list.end(), [](const QJsonObject &left, const QJsonObject &right) {
-            if (left["trackCount"].toInt() != right["trackCount"].toInt()) {
-                return left["trackCount"].toInt() > right["trackCount"].toInt();
-            }
-            return left["title"].toString() < right["title"].toString();
-        });
-        for (const auto &item : list) {
-            results.append(item);
-        }
+        results = sirenArtistMatches(query);
     } else if (kind == "playlist") {
         for (const auto &value : lists[2]) {
             const auto item = value.toObject();
