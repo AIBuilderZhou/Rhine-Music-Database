@@ -251,7 +251,7 @@ class NativeScene {
     QJsonObject archiveSong(Cell cell, bool sourceLane = false) const;
     void selectCell(Cell cell);
     void emitArchiveMetadata(const QVector<int> &overviewLanes, const QList<const Actor *> &visibleActors,
-                             bool drawRackSpines);
+                             bool drawRackSpines, bool showTitles);
     std::array<QVector<int>, 5> m_columns;
     std::array<int, 5> m_memories{};
     Actor m_actor;

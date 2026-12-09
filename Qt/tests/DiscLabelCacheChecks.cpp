@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QJsonObject>
 #include <QThread>
+#include <algorithm>
 
 namespace {
 bool checkArchiveTextReveal() {
@@ -145,9 +146,71 @@ bool checkColdRackLift(const QString &root) {
 }
 
 bool checkArchiveTextureWorker(Glyphs &glyphs) {
+    constexpr QSize display(1920, 1080);
+    for (const auto percent : {50, 60, 75, 90, 100, 125, 150, 175, 200}) {
+        const QSize render(display.width() * percent / 100, display.height() * percent / 100);
+        const auto scale = ArchiveTextureWorker::spineScaleQuarter(render, display, 4096);
+        const auto expectedPercent = std::max(100, percent);
+        const QSize expected(24 * expectedPercent / 100, 256 * expectedPercent / 100);
+        if (ArchiveTextureWorker::spineTileSize(scale) != expected) {
+            qCritical() << "Wrong spine tile size at render scale" << percent;
+            return false;
+        }
+    }
+    const auto distant = ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 4096, true);
+    if (ArchiveTextureWorker::spineTileSize(distant) != QSize(24, 256) ||
+        ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 1024, true) != 2) {
+        qCritical() << "Distant spine titles must use the lowest supported tier";
+        return false;
+    }
+    // Use dimensions that put each rounding boundary on a whole pixel on either axis.
+    constexpr QSize boundaryDisplay(1600, 800);
+    for (const int upperScale : {5, 6, 7, 8}) {
+        const auto boundary = boundaryDisplay * (2 * upperScale - 1) / 8;
+        for (const int delta : {-1, 0, 1}) {
+            const int expectedScale = delta < 0 ? upperScale - 1 : upperScale;
+            const QSize widthBoundary(boundary.width() + delta, boundary.height() + 1);
+            const QSize heightBoundary(boundary.width() + 1, boundary.height() + delta);
+            if (ArchiveTextureWorker::spineScaleQuarter(widthBoundary, boundaryDisplay, 4096) != expectedScale ||
+                ArchiveTextureWorker::spineScaleQuarter(heightBoundary, boundaryDisplay, 4096) != expectedScale) {
+                qCritical() << "Wrong spine tier at rounding boundary" << boundary << "offset" << delta;
+                return false;
+            }
+        }
+    }
+    for (const auto invalid : {QSize(0, 1080), QSize(1920, 0), QSize(-1, 1080), QSize(1920, -1)}) {
+        if (ArchiveTextureWorker::spineScaleQuarter(invalid, display, 4096) !=
+                ArchiveTextureWorker::NativeSpineScale ||
+            ArchiveTextureWorker::spineScaleQuarter(display, invalid, 4096) !=
+                ArchiveTextureWorker::NativeSpineScale) {
+            qCritical() << "Invalid render or display size did not use the native spine tier" << invalid;
+            return false;
+        }
+    }
+    for (const int limit : {1, 511}) {
+        if (ArchiveTextureWorker::spineScaleQuarter(display * 2, display, limit) != 0) {
+            qCritical() << "Spine atlas enabled below its minimum texture size" << limit;
+            return false;
+        }
+    }
+    if (ArchiveTextureWorker::spineScaleQuarter(display * 2, display, 513) != 1) {
+        qCritical() << "Wrong spine tier immediately above the minimum texture size";
+        return false;
+    }
+    for (const auto limit : {512, 1024, 2048, 3072, 4096}) {
+        const auto scale = ArchiveTextureWorker::spineScaleQuarter(display * 2, display, limit);
+        const auto tile = ArchiveTextureWorker::spineTileSize(scale);
+        if (tile.width() * ArchiveTextureWorker::SpineColumns > limit ||
+            tile.height() * ArchiveTextureWorker::SpineRows != limit) {
+            qCritical() << "Spine atlas did not use a supported tier at texture limit" << limit;
+            return false;
+        }
+    }
+
     using Spine = ArchiveTextureWorker::SpineRequest;
     const Spine oldSpine{QStringLiteral("塞壬 / Archive 01"), QColor("#72604f")};
     const Spine recolored{oldSpine.title, QColor("#315574")};
+    const Spine highResolution{oldSpine.title, oldSpine.color, ArchiveTextureWorker::NativeSpineScale * 2};
     const ArchiveHudLabel::Content hud{QStringLiteral("视相博物馆：演化"), 14, 5, "album", true};
     const auto expectedHud = ArchiveTextureWorker::paintHud(hud);
     if (expectedHud.size() != ArchiveHudLabel::MaxMipLevel + 1) {
@@ -156,24 +219,26 @@ bool checkArchiveTextureWorker(Glyphs &glyphs) {
     for (bool glass : {false, true}) {
         ArchiveTextureWorker worker(glyphs, glass);
         worker.prefetchSpines({oldSpine});
-        worker.prefetchSpines({recolored, oldSpine});
+        worker.prefetchSpines({highResolution, recolored, oldSpine});
         worker.prefetchHud({hud});
         QElapsedTimer deadline;
         deadline.start();
-        QImage spine, old;
+        QImage spine, old, high;
         QList<QImage> levels;
         while (deadline.elapsed() < 10000) {
             spine = worker.spine(recolored);
             old = worker.spine(oldSpine);
+            high = worker.spine(highResolution);
             levels = worker.hud(hud);
-            if (!spine.isNull() && !old.isNull() && !levels.isEmpty()) {
+            if (!spine.isNull() && !old.isNull() && !high.isNull() && !levels.isEmpty()) {
                 break;
             }
             QCoreApplication::processEvents();
             QThread::msleep(2);
         }
-        if (levels != expectedHud || spine.isNull() || old.isNull() ||
+        if (levels != expectedHud || spine.isNull() || old.isNull() || high.size() != QSize(48, 512) ||
             spine != ArchiveTextureWorker::paintSpine(glyphs, glass, recolored) ||
+            high != ArchiveTextureWorker::paintSpine(glyphs, glass, highResolution) ||
             old != ArchiveTextureWorker::paintSpine(glyphs, glass, oldSpine) || old == spine) {
             qCritical() << "Archive worker returned missing or different texture pixels";
             return false;

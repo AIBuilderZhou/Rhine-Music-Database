@@ -105,6 +105,14 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     drawBuffers[1] = {Matrix::compose({0, -4.63, 0}, {-3.14159265358979323846 / 2, 0, 0}).bytes(), {}};
     floor["matrices"] = QJsonArray{};
     draws.append(floor);
+    // Camera progress lags the gesture, so fine lettering stays hidden while the view changes scale.
+    constexpr double HideTitlesAt = .10;
+    constexpr double DistantDetailAt = .88;
+    const double overview = archiveLayout() && m_mode == "archive" ? m_archiveOverviewCamera : 0.;
+    const bool useCoarseSpines = overview >= HideTitlesAt;
+    const bool distant = overview >= DistantDetailAt;
+    const bool showSpineTitles = showsArchiveSpineTitles() && (!useCoarseSpines || distant);
+    const bool useDistantRack = distant && !m_appearance.distantRack.isEmpty();
     // Freeze the near-to-far source before assigning any per-material draw buffers.
     const auto instanceBytes = drawBuffers.value(10);
     SceneDrawData glassInstances;
@@ -144,7 +152,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                         sizeof(float));
         }
     }
-    for (const auto &entry : m_appearance.instances) {
+    const auto rackDraws = useDistantRack ? QJsonArray{m_appearance.distantRack} : m_appearance.instances;
+    for (const auto &entry : rackDraws) {
         auto draw = entry.toObject();
         const auto id = draw["id"].toInt();
         retained.insert(id);
@@ -215,6 +224,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"boot", m_boot.sample(time)},
              {"focus", m_focus},
              {"aperture", m_aperture}};
+    if (useCoarseSpines) {
+        frame["archiveSpineLowDetail"] = true;
+    }
     if (m_width >= m_height && !m_reduced && m_mode != "boot") {
         const double opacity = discFade(m_actor.lift.value);
         frame["songDetailOpacity"] = opacity < .001 ? 0. : opacity;
@@ -316,9 +328,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
             const int cameraCenterLane = nearestArchiveLane(m_columnCamera.value / 5.2 + 2.0);
             labelLanes = archiveOverviewLanes(3, cameraCenterLane);
         }
-        emitArchiveMetadata(labelLanes, spineActors, drawRackSpines);
+        emitArchiveMetadata(labelLanes, spineActors, drawRackSpines, showSpineTitles);
     } else if (drawRackSpines || drawDetailSpine) {
-        emitArchiveMetadata({}, spineActors, drawRackSpines);
+        emitArchiveMetadata({}, spineActors, drawRackSpines, showSpineTitles);
     } else {
         m_archiveIndexHits.clear();
     }
@@ -416,7 +428,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     }
 }
 void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
-                                      const QList<const Actor *> &visibleActors, bool drawRackSpines) {
+                                      const QList<const Actor *> &visibleActors, bool drawRackSpines,
+                                      bool showTitles) {
     SceneDrawData spineBuffer;
     const auto count = (drawRackSpines ? m_drawnCells.size() : 0) + visibleActors.size();
     spineBuffer.matrices.reserve(count * 64);
@@ -426,7 +439,6 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
     spineBuffer.ids.reserve(count);
     QHash<int, Matrix> rackTransforms;
     const bool hasTracks = archiveLayout();
-    const bool showTitles = showsArchiveSpineTitles();
     const bool useSlotSpines = !m_archiveEnabled && !showTitles && m_mode != "boot";
     const double glassLiftScale = hasTracks ? ArchivePreviewLift : LegacyPreviewLift;
     int priorityLane = m_archiveOverviewTarget ? m_archivePreviewCell.lane : m_archiveCell.lane;
