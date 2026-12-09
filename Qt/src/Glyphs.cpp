@@ -568,6 +568,29 @@ double Glyphs::artWidth(QString key, double size, double tracking, int count) {
     }
     return visible.isEmpty() ? 0 : result - tracking;
 }
+QPainterPath Glyphs::textPath(const QString &value, double x, double y, double size, const QString &weight) {
+    QMutexLocker lock(&mutex);
+    QTransform transform;
+    transform.translate(x, y + size * 1.044);
+    transform.scale(size / 1000, -size / 1000);
+    if (needsLayout(value, weight)) {
+        return transform.map(layoutText(value, weight, 0, fonts).path);
+    }
+
+    QPainterPath run;
+    run.setFillRule(Qt::WindingFill);
+    double penX = 0;
+    for (const auto ch : value) {
+        auto outline = glyph(QString(ch), weight, fonts);
+        if (!outline.path.isEmpty()) {
+            outline.path.translate(penX, 0);
+            run.addPath(outline.path);
+        }
+        penX += outline.advance * 1000;
+    }
+    return transform.map(run);
+}
+
 void Glyphs::text(QPainter &c, QString value, double x, double y, double size, QString weight,
                   double tracking, QColor ink) {
     QMutexLocker lock(&mutex);
