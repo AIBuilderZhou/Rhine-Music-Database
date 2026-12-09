@@ -610,8 +610,8 @@ class NativeHud : public QObject {
     void searchResultList(double x, double y, double width);
     void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,
                        const QString &coverKey = {});
-    void searchTitle(const QString &title, const QString &query, double x, double y, double size,
-                     double width);
+    double searchTitle(const QString &title, const QString &query, double x, double y, double size,
+                       double width, const QString &weight = "demibold", const QJsonArray &underline = {});
     void searchFooter(double x, double y, double width);
     double searchScrollMaximum() const;
     void resetResultViews();

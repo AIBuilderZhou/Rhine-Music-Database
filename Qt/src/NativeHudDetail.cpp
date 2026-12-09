@@ -162,7 +162,15 @@ void NativeHud::songAlbumPanel(double x, double width) {
     save();
     clip(x, listTop, width, viewport.height());
     const auto current = PlaybackQueue::identity(item);
-    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
+    const auto keyword = music.keyword.trimmed();
+    const QJsonArray matchColor{0.835, 0.639, 0.282, 1};
+    const auto accent = glassAccent(matchColor);
+    constexpr double numberInset = 9.;
+    constexpr double numberSize = 11.;
+    const auto numberWidth = m_glyphs->width(MusicData::pad(int(music.tracks.size())), numberSize);
+    const auto titleX = x + std::max(35., numberInset + numberWidth + 8.);
+    const auto titleRight = x + width - 85.;
+    const auto titleSize = std::min(16., 21. / textScale());
     for (int row = visible.first; row <= visible.last; ++row) {
         const auto song = music.tracks.at(row).toObject();
         const auto y = listTop + row * rowHeight - m_songTrackScroll;
@@ -174,8 +182,13 @@ void NativeHud::songAlbumPanel(double x, double width) {
             fill(x, y, width - 12, rowHeight, selected);
             fill(x, y + 9, 3, rowHeight - 18, accent);
         }
-        text(MusicData::pad(row + 1), x, y + 11, 11);
-        limited(performer.isEmpty() ? title : title + " / " + performer, x + 35, y + 8, 16, width - 120);
+        text(MusicData::pad(row + 1), x + numberInset, y + 11, numberSize);
+        const auto titleWidth = searchTitle(title, keyword, titleX, y + 8, titleSize,
+                                            titleRight - titleX, "bold", matchColor);
+        const auto performerX = titleX + titleWidth + 7.;
+        if (!performer.isEmpty() && titleRight - performerX >= 36.) {
+            limited("/ " + performer, performerX, y + 8, titleSize, titleRight - performerX);
+        }
         text(MusicData::time(song), x + width - 65, y + 11, 12);
         rule(x, y + rowHeight - 1, width - 12, 0.16);
         hit(x, y, width - 12, rowHeight - 1, "music:album-track:" + QString::number(row), title);

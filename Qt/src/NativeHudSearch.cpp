@@ -226,23 +226,21 @@ void NativeHud::resultListRow(const Row &entry, double x, double y, double width
     hit(left, y, playFromSearch ? actionX - 10 - left : usable, ResultRowHeight, action, title);
 }
 
-/** 标题按完整字宽截断后，再给匹配关键词画下划线。 */
-void NativeHud::searchTitle(const QString &title, const QString &query, double x, double y, double size,
-                            double width) {
-    const auto shown = fit(title, size, width, "demibold");
-    text(shown, x, y, size, "demibold");
-    if (query.isEmpty()) {
-        return;
+/** 先截断标题，再标记可见的关键词并返回排版宽度。 */
+double NativeHud::searchTitle(const QString &title, const QString &query, double x, double y, double size,
+                              double width, const QString &weight, const QJsonArray &underline) {
+    const auto shown = fit(title, size, width, weight);
+    text(shown, x, y, size, weight);
+    const auto index = query.isEmpty() ? -1 : shown.indexOf(query, 0, Qt::CaseInsensitive);
+    if (index >= 0) {
+        const auto prefixWidth = m_glyphs->width(shown.left(index), size, weight);
+        const auto matchWidth = m_glyphs->width(shown.mid(index, query.size()), size, weight);
+        if (matchWidth > 0) {
+            const auto color = underline.isEmpty() ? glassAccent(accent()) : underline;
+            fill(x + prefixWidth, y + size * textScale() + 1, matchWidth, 2, color);
+        }
     }
-    const auto index = shown.indexOf(query, 0, Qt::CaseInsensitive);
-    if (index < 0) {
-        return;
-    }
-    const auto prefixWidth = m_glyphs->width(shown.left(index), size, "demibold");
-    const auto matchWidth = m_glyphs->width(shown.mid(index, query.size()), size, "demibold");
-    if (matchWidth > 0) {
-        fill(x + prefixWidth, y + size + 1, matchWidth, 2, glassAccent(accent()));
-    }
+    return m_glyphs->width(shown, size, weight);
 }
 
 void NativeHud::searchFooter(double x, double y, double width) {

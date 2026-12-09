@@ -1147,6 +1147,13 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
     NativeHud hud(&host, &glyphs, &music, scene);
     const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
     if constexpr (PlatformFeatures::PagedSongDetail) {
+        music.keyword = "  breeze  ";
+        auto matchedTrack = music.tracks.at(2).toObject();
+        matchedTrack["title"] = "Sea Breeze";
+        music.tracks.replace(2, matchedTrack);
+        auto artistMatch = music.tracks.at(3).toObject();
+        artistMatch["artist"] = "Breeze";
+        music.tracks.replace(3, artistMatch);
         const auto trackCover = QUrl::fromLocalFile(root + "/test-track-cover.png").toString();
         const auto albumCover = QUrl::fromLocalFile(root + "/test-album-cover.png").toString();
         QImage art(320, 240, QImage::Format_RGB32);
@@ -1256,6 +1263,35 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             artwork.left() <= hud.m_songTextViewport.right() || artwork.bottom() >= 555 ||
             !qFuzzyCompare(artwork.width() / artwork.height(), 320. / 240.)) {
             qCritical() << "Album cover is missing, distorted or overlaps the album text";
+            return false;
+        }
+        const QRectF listBounds = hud.m_songTrackViewport;
+        const auto rowY = stableRow["y"].toDouble();
+        const auto titleX = stableRow["x"].toDouble() + 35.;
+        const auto titleY = rowY + 8.;
+        const QJsonArray yellow{0.835, 0.639, 0.282, 1};
+        const auto prefixWidth = glyphs.width("Sea ", 16, "bold");
+        const auto matchWidth = glyphs.width("Breeze", 16, "bold");
+        bool boldTitle = false;
+        bool shiftedNumber = false;
+        bool matchesSearch = false;
+        int yellowLines = 0;
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) == "text") {
+                boldTitle |= command.at(1) == "Sea Breeze" && command.at(5) == "bold";
+                shiftedNumber |= command.at(1) == "03" && command.at(3) == rowY + 11. &&
+                                 command.at(2).toDouble() >= stableRow["x"].toDouble() + 8;
+            } else if (command.at(0) == "fill" && command.at(1) == yellow && command.at(5) == 2 &&
+                       listBounds.contains(command.at(2).toDouble(), command.at(3).toDouble())) {
+                ++yellowLines;
+                matchesSearch |= qFuzzyCompare(command.at(2).toDouble(), titleX + prefixWidth) &&
+                                 command.at(3) == titleY + 17. &&
+                                 qFuzzyCompare(command.at(4).toDouble(), matchWidth);
+            }
+        }
+        if (!boldTitle || !shiftedNumber || !matchesSearch || yellowLines != 1) {
+            qCritical() << "Album track numbers, bold song titles or title-only search highlight regressed";
             return false;
         }
         capture("song-detail-03");
