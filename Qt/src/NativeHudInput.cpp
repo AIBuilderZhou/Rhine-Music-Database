@@ -40,7 +40,7 @@ bool NativeHud::flickCompactScroll(double stageVelocity, const QString &discover
 }
 
 void NativeHud::continueCompactScroll(double movement, bool archive) {
-    if (movement <= 0. || !m_responsive.nearEnd() || closing) {
+    if (movement <= 0. || !m_responsive.nearEnd() || closing || (archive && m_archiveOverviewSelection)) {
         return;
     }
     auto &music = *m_music;
@@ -112,7 +112,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             m_scene.pointer("wheel", x, y, -delta * 8);
             return;
         }
-        if (archive && listRegion) {
+        if (archive && listRegion && !m_archiveOverviewSelection) {
             m_scene.pointer("pointercancel", 0, 0, 0);
         }
         // 场景滚动走原有三维输入，列表手势只移动自己的固定槽位。
@@ -325,8 +325,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (frame["mode"] == "archive") {
-        if (step != 0 && (!music.desktopArchiveViewing() || m_responsive.compact())) {
-            if (music.desktopArchiveViewing()) {
+        if (step != 0 && (!music.archiveViewing() || m_responsive.compact())) {
+            if (music.archiveViewing()) {
                 music.archiveMoveTrack(step, false);
             } else {
                 music.next(step);

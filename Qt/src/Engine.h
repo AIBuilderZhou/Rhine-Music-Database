@@ -331,7 +331,8 @@ class Engine : public QObject {
     void submitArchiveSwipePlayback();
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
-    void selectArchiveOverviewPosition(int position);
+    void openArchiveOverview();
+    bool selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
     void syncArchiveScene();
@@ -354,10 +355,12 @@ class Engine : public QObject {
     struct ArchiveOverview {
         struct Column {
             QString key;
+            QString title;
             int position;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;
+        QJsonArray rows;
         int basePosition = 0;
         int period = 1;
         int compactOrigin = 0;

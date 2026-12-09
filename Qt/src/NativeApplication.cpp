@@ -16,15 +16,15 @@ HudSceneActions NativeApplication::sceneActions(NativeScene *scene) {
                 if (m_protectedStartup != ProtectedStartup::None && m_scene->mode() == "boot") {
                     if (mode == "archive" && m_startupReady) {
                         traceProtectedStartup("skip-accepted");
-                        finishDesktopStartup();
+                        finishStartup();
                         completeProtectedStartup();
                     } else if (mode != "boot") {
                         traceProtectedStartup("skip-blocked");
                     }
                     return;
                 }
-                if (mode == "archive" && music.desktopArchiveEnabled() && m_scene->mode() == "boot") {
-                    finishDesktopStartup();
+                if (mode == "archive" && m_scene->mode() == "boot") {
+                    finishStartup();
                 } else {
                     setSceneMode(std::move(mode));
                 }
@@ -121,10 +121,10 @@ void NativeApplication::traceProtectedStartup(const char *event) const {
     }
 }
 
-void NativeApplication::finishDesktopStartup() {
+void NativeApplication::finishStartup() {
     const auto &track = music.current;
     if (music.accountExpired || track["kind"] != "song" || track["id"].toString().isEmpty() ||
-        !music.desktopArchiveViewing() || music.directoryInfo) {
+        !music.archiveViewing() || music.directoryInfo) {
         music.frame["mode"] = "archive";
         setSceneMode("archive");
         return;
@@ -177,7 +177,7 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
-        if (!music.desktopArchiveEnabled() || m_protectedStartup != ProtectedStartup::None) {
+        if (m_protectedStartup != ProtectedStartup::None) {
             return;
         }
         const auto account = music.accountGeneration();
@@ -192,19 +192,19 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     });
     connect(&music, &MusicLibrary::selectionRequested, this,
             [this, scene](int index, QJsonObject navigation) {
-                if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                if (!music.archiveViewing() || scene->mode() != "archive") {
                     scene->select(index, navigation);
                 }
             });
     connect(&music, &MusicLibrary::modeRequested, this, [this](QString mode) {
         // 启动阶段允许资料库预加载，切页仍由片头或用户的跳过动作决定。
-        if (!music.desktopArchiveEnabled() || m_scene->mode() != "boot") {
+        if (m_scene->mode() != "boot") {
             setSceneMode(std::move(mode));
         }
     });
     connect(&music, &MusicLibrary::navigationRequested, this,
             [this, scene](QString axis, int direction) {
-                if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                if (!music.archiveViewing() || scene->mode() != "archive") {
                     scene->navigate(axis, direction);
                 }
             });
@@ -246,17 +246,20 @@ void NativeApplication::initialize() {
             }
         }
     }
-    if (PlatformFeatures::desktopHudAvailable()) {
-        music.setDesktopArchiveEnabled(true);
-        music.restoreArchivePlaybackSelection();
-        hud.trackListMode = false;
-        hud.lyricsMode = false;
-        if (!hud.modal.isEmpty()) {
-            hud.action("close-modal");
-        }
-        if (!playStartup) {
-            finishDesktopStartup();
-        }
+    if (music.directory && !music.archiveViewing()) {
+        music.directory.reset();
+        music.directoryLoading = false;
+        music.directoryInfo = false;
+    }
+    music.refreshArchive();
+    music.restoreArchivePlaybackSelection();
+    hud.trackListMode = false;
+    hud.lyricsMode = false;
+    if (!hud.modal.isEmpty()) {
+        hud.action("close-modal");
+    }
+    if (!playStartup) {
+        finishStartup();
     }
     // 会话先恢复浏览与播放状态，再决定是否展示初始化页，避免旧场景模式覆盖开关。
     if (protectedFirstLaunch) {
@@ -316,8 +319,8 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         reuseScene = false;
     }
     updateProtectedStartupProgress(time);
-    if (music.desktopArchiveEnabled() && m_scene->bootFinishedAt(time)) {
-        finishDesktopStartup();
+    if (m_scene->bootFinishedAt(time)) {
+        finishStartup();
         completeProtectedStartup();
         reuseScene = false;
     }
@@ -333,7 +336,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     QElapsedTimer nacObserveClock;
     nacObserveClock.start();
 #endif
-    if (!music.desktopArchiveViewing()) {
+    if (!music.archiveViewing()) {
         music.observe(frame["selected"].toInt());
     }
     if (hud.tab != "overview" && music.wantsSongDetails && frame["mode"] == "detail") {

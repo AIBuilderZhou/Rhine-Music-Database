@@ -39,7 +39,7 @@ class NativeApplication : public QObject {
     void updateProtectedStartupProgress(double time);
     void completeProtectedStartup();
     void traceProtectedStartup(const char *event) const;
-    void finishDesktopStartup();
+    void finishStartup();
     QString m_startupDetailKey;
     QByteArray m_lastSavedSession;
     void playViewerTransition(bool wasVisible);
