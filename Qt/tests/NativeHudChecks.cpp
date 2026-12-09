@@ -2516,6 +2516,16 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     }
     frame["glassCase"] = false;
     hud.draw(frame, 1920, 24.);
+#ifdef Q_OS_WIN
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        if (panels().size() != 1 || !hud.state()["glassPage"].toBool() ||
+            hud.state()["glassInsetColor"].toString().isEmpty()) {
+            return false;
+        }
+        hud.closeModal();
+        hud.draw(frame, 1920, 25.);
+    }
+#endif
     return panels().isEmpty() && hud.state()["glassInsetColor"].toString().isEmpty();
 }
 
@@ -6398,6 +6408,19 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
     hud.draw(frame, 1920, 8.);
     const auto collapsed = hud.modalBounds(1920);
+#ifdef Q_OS_WIN
+    const auto frosted = std::find_if(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &command) {
+        const auto panel = command.toArray();
+        return panel.at(0) == "frosted-panel" && panel.at(2) == collapsed.x() &&
+               panel.at(3) == collapsed.y() + hud.modalOffset() && panel.at(4) == collapsed.width() &&
+               panel.at(5) == collapsed.height();
+    });
+    if (frosted == hud.commands.cend() || !hud.state()["glassPage"].toBool() ||
+        std::abs(frosted->toArray().at(1).toArray().at(3).toDouble() - .70) > .001) {
+        qCritical() << "Windows Spotlight should show a translucent frosted panel in the standard appearance";
+        return false;
+    }
+#endif
     if (hud.state()["searchListHeight"].toDouble() != 0. || hasHudText(hud, QStringLiteral("正在索引")) ||
         hasAction(hud.hits, "music:result:0:0")) {
         qCritical() << "Spotlight showed content before typing";

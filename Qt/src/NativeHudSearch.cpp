@@ -11,6 +11,11 @@ constexpr double SpotlightHeaderHeight = 88.;
 constexpr double SpotlightMaxHeight = 682.;
 constexpr double SpotlightInset = 22.;
 constexpr double SpotlightRadius = 23.;
+#ifdef Q_OS_WIN
+constexpr double SpotlightFrostedOpacity = .70;
+#else
+constexpr double SpotlightFrostedOpacity = .80;
+#endif
 constexpr double SpotlightBodyGap = 8.;
 constexpr double SpotlightTagBand = 44.;
 constexpr double SpotlightBottomInset = 12.;
@@ -354,7 +359,7 @@ void NativeHud::cycleSearchTag(bool backwards) {
 QRectF NativeHud::spotlightBounds(double stageWidth) const {
     const auto panelWidth = spotlightPanelWidth(stageWidth);
     const auto height = m_spotlightReveal ? m_spotlightReveal->sample(lastTime)[0] : m_spotlightLayout.height;
-    return {(stageWidth - panelWidth) / 2., 122., panelWidth,
+    return {(stageWidth - panelWidth) / 2., 176., panelWidth,
             std::clamp(height, SpotlightHeaderHeight, SpotlightMaxHeight)};
 }
 
@@ -376,7 +381,11 @@ NativeHud::GlassBackend NativeHud::spotlightGlassBackend() const {
     if (glassBackend == GlassBackend::Apple) {
         return GlassBackend::Apple;
     }
+#ifdef Q_OS_WIN
+    return GlassBackend::Frosted;
+#else
     return frame["glassCase"].toBool() ? GlassBackend::Frosted : GlassBackend::None;
+#endif
 }
 
 void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
@@ -432,7 +441,7 @@ void NativeHud::drawSpotlight(double width) {
     alpha(motion.opacity);
     paintModalScrim(width);
     if (backend == GlassBackend::Frosted) {
-        paintFrostedPanel(surface, SpotlightRadius, .80);
+        paintFrostedPanel(surface, SpotlightRadius, SpotlightFrostedOpacity);
         m_frostedPagePainted = true;
     } else if (!native) {
         const auto color = dark ? QJsonArray{.126, .143, .134, 1.} : QJsonArray{.946, .948, .919, 1.};
