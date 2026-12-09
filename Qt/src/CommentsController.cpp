@@ -238,15 +238,18 @@ QJsonObject CommentsController::normalizeComment(const QJsonObject &raw) const {
     return item;
 }
 
-void CommentsController::load(const QJsonObject &track, bool retry) {
+void CommentsController::load(const QJsonObject &track, bool retry, const QString &sortOverride) {
     const auto key = trackKey(track);
     if (key.isEmpty() || track["kind"] != "song") {
         return;
     }
-    if (key == m_trackKey && !retry && status != "error" && status != "empty" && status != "idle") {
+    const bool sameTrack = key == m_trackKey;
+    const auto requestedSort = sortOverride == "hot" || sortOverride == "new" ? sortOverride : sort;
+    if (sameTrack && !retry && requestedSort == sort && status != "error" && status != "empty" &&
+        status != "idle") {
         return;
     }
-    const bool sameTrack = key == m_trackKey;
+    sort = requestedSort;
     const auto provider = track["provider"].toString();
     const auto commentProvider = commentsProvider(provider);
     if (commentProvider.isEmpty()) {

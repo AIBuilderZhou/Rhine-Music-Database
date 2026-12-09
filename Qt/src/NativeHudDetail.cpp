@@ -128,7 +128,9 @@ void NativeHud::songDetailText(const QString &value, const QRectF &viewport, boo
 }
 
 QString NativeHud::songOverviewScope(const QJsonObject &track) const {
-    return PlaybackQueue::identity(track) + ":" + QString::number(m_host->epoch);
+    // 同一首歌重新选中时，旧请求仍属于上一次选择。
+    return PlaybackQueue::identity(track) + ":" + QString::number(m_host->epoch) + ":" +
+           QString::number(m_music->selectionGeneration());
 }
 
 void NativeHud::loadSongCommentPreview(const QJsonObject &track) {
@@ -291,7 +293,7 @@ void NativeHud::songOverviewBody(const QJsonObject &track, const QRectF &viewpor
         }
         limited(line, sideX, y + 28 + row * 23 * textScale(), 15, sideWidth);
     }
-    hit(sideX, y, sideWidth, 28 + length * 23 * textScale(), "tab:comments", "查看热门评论");
+    hit(sideX, y, sideWidth, 28 + length * 23 * textScale(), "song-overview:comments", "查看热门评论");
 }
 
 void NativeHud::songAlbumPanel(double x, double width) {
@@ -307,6 +309,8 @@ void NativeHud::songAlbumPanel(double x, double width) {
     const double textWidth = coverBounds.left() - x - 24;
     const auto album = item["album"].toString();
     limited(album.isEmpty() ? QStringLiteral("专辑信息") : album, x, 282, 30, textWidth, "bold");
+    songDetailLink({"在资料库打开", "music:open-album"}, coverBounds.left(), 288,
+                   std::min(14., 17. / textScale()), coverSize - 48);
     button("×", x + width - 40, 276, 40, 40, "tab:overview", 24);
     if (!m_songAlbumArtwork) {
         m_songAlbumArtwork = new DiscoverArtwork(m_host, this);

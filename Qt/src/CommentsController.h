@@ -16,7 +16,7 @@ class CommentsController : public QObject {
   public:
     explicit CommentsController(Host *host, QObject *parent = nullptr, bool preloadAvatars = true);
     void clear();
-    void load(const QJsonObject &track, bool retry = false);
+    void load(const QJsonObject &track, bool retry = false, const QString &sortOverride = {});
     void refresh();
     void loadMore();
     void setSort(const QString &value);

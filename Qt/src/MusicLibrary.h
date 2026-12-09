@@ -181,6 +181,9 @@ class MusicLibrary : public QObject {
     bool sourceLoading() const {
         return restoringAccount || searchLoading || personalLoading || sirenCatalogLoading;
     }
+    quint64 selectionGeneration() const {
+        return m_selectionGeneration;
+    }
     QString sourceMessage(int lane) const;
     bool restoringAccount = false;
     bool accountExpired = false;

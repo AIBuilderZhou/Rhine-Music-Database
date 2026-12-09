@@ -1181,11 +1181,12 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (value == "music:comments") {
+    const bool hotComments = value == "song-overview:comments";
+    if (value == "music:comments" || hotComments) {
         if (!m_music->commentsAvailable()) {
             return;
         }
-        m_responsive.handleAction(value);
+        m_responsive.handleAction("music:comments");
         commentsTrackKey = CommentsController::trackKey(m_music->current);
         commentsScroll = 0;
         commentsContentBottom = 0;
@@ -1200,7 +1201,7 @@ void NativeHud::action(QString value) {
             playSurfaceSound(true);
         }
         commentsMode = true;
-        m_music->comments.load(m_music->current);
+        m_music->comments.load(m_music->current, false, hotComments ? QStringLiteral("hot") : QString{});
         return;
     }
     if (value == "music:comments-close") {

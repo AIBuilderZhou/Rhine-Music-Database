@@ -1389,7 +1389,8 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         const auto args = parameters["args"].toArray();
         if (route.endsWith("/mvVersions")) {
             ++versionsCalls;
-            const QJsonArray candidates = args.at(0).toObject()["id"] == "100"
+            const auto id = args.at(0).toObject()["id"].toString();
+            const QJsonArray candidates = id == "100" || id == "104"
                 ? QJsonArray{QJsonObject{{"id", "123"}}, QJsonObject{{"id", "456"}}} : QJsonArray{};
             return reply(QJsonObject{{"versions", candidates}});
         }
@@ -1400,10 +1401,16 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         if (route.endsWith("/comments")) {
             ++commentsCalls;
             commentSort = args.at(2).toString();
-            const QJsonArray comments = args.at(1) == "101"
-                ? QJsonArray{QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
-                             QJsonObject{{"id", "352"}, {"content", "点赞最多的评论"}, {"likedCount", 50}}}
-                : QJsonArray{};
+            if (args.at(1) == "101" && commentSort == "new") {
+                return reply(QJsonObject{
+                    {"comments", QJsonArray{QJsonObject{{"id", "353"}, {"content", "最新评论正文"}}}}});
+            }
+            const QJsonArray comments =
+                args.at(1) == "101"
+                    ? QJsonArray{QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
+                                 QJsonObject{
+                                     {"id", "352"}, {"content", "点赞最多的评论"}, {"likedCount", 50}}}
+                    : QJsonArray{};
             return reply(QJsonObject{{"comments", comments}});
         }
         return reply({});
@@ -1461,6 +1468,70 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         hasAction(hud.hits, "song-overview:mv") || hud.m_songTextViewport.width() != fullWidth ||
         versionsCalls != 3) {
         qCritical() << "Song overview did not reclaim the right column with no available preview";
+        return false;
+    }
+
+    const auto chooseTrack = [&](const QString &id, bool showDetails) {
+        auto track = MusicData::item("song", id, "示例歌曲", "示例歌手", provider);
+        track["duration"] = 180000;
+        track["albumID"] = "42";
+        track["cover"] = poster;
+        track["wiki"] = "百科资料";
+        music.choose(track, false, showDetails);
+    };
+    const int beforeCancelled = versionsCalls;
+    chooseTrack("104", true);
+    draw();
+    chooseTrack("103", false);
+    QCoreApplication::processEvents();
+    if (versionsCalls != beforeCancelled) {
+        qCritical() << "Leaving a song did not cancel its queued preview request";
+        return false;
+    }
+    chooseTrack("104", true);
+    draw();
+    if (!wait([&] { return hasAction(hud.hits, "song-overview:mv"); }) ||
+        versionsCalls != beforeCancelled + 1) {
+        qCritical() << "Returning to a song did not reload its cancelled preview";
+        return false;
+    }
+
+    chooseTrack("101", true);
+    draw();
+    if (!wait([&] { return hasHudText(hud, "点赞最多的评论"); })) {
+        qCritical() << "The second song did not load its hot comment preview";
+        return false;
+    }
+    hud.action("tab:comments");
+    if (!wait([&] { return music.comments.status == "ready"; })) {
+        return false;
+    }
+    hud.action("comments:sort:new");
+    if (!wait([&] { return music.comments.status == "ready"; }) ||
+        music.comments.items.value(0).value("content") != "最新评论正文") {
+        qCritical() << "The latest comment fixture did not load";
+        return false;
+    }
+    hud.action("tab:overview");
+    draw();
+    hud.action("tab:comments");
+    if (music.comments.sort != "new") {
+        qCritical() << "Reopening the regular comments tab should remember the latest sort";
+        return false;
+    }
+    hud.action("tab:overview");
+    draw();
+    const auto hotPreview = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
+        return entry.toObject().value("label") == "查看热门评论";
+    });
+    if (hotPreview == hud.hits.cend()) {
+        qCritical() << "The hot comments preview is missing";
+        return false;
+    }
+    hud.action(hotPreview->toObject().value("action").toString());
+    if (!wait([&] { return music.comments.status == "ready"; }) || !hud.commentsMode ||
+        music.comments.sort != "hot" || music.comments.hotExcerpt(music.current) != "点赞最多的评论") {
+        qCritical() << "The hot comments preview did not open the hot comments list";
         return false;
     }
     return true;
@@ -6923,8 +6994,25 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     const auto discovery = music.archiveColumns().at(discoveryPosition);
     const auto queue = music.player.queue.items();
     music.frame = detail;
+    if (!waitFor([&] { return !music.detailLoading; })) {
+        return false;
+    }
     hud.draw(detail, 1920, 59.);
-    hud.action("music:open-album");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        const auto albumTab = getHit(hud.hits, "tab:history");
+        if (albumTab.isEmpty()) {
+            qCritical() << "The song detail does not expose its album tab";
+            return false;
+        }
+        hud.action(albumTab["action"].toString());
+        hud.draw(detail, 1920, 59.25);
+    }
+    const auto openAlbum = getHit(hud.hits, "music:open-album");
+    if (openAlbum.isEmpty() || openAlbum["width"].toDouble() <= 0 || openAlbum["height"].toDouble() <= 0) {
+        qCritical() << "The song detail does not expose the action that opens the album in the library";
+        return false;
+    }
+    hud.action(openAlbum["action"].toString());
     const auto albumColumn = music.archiveColumns().last();
     if (albumColumn.key != "archive:album" || albumColumn.kind != "album" ||
         albumColumn.position != music.archiveColumnPosition() || music.frame["mode"] != "archive" ||
@@ -6934,7 +7022,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Opening a song album did not use a separate archive column with a return path";
         return false;
     }
-    hud.draw(archive, 1920, 59.1);
+    hud.draw(archive, 1920, 59.5);
     const auto albumInfo = getHit(hud.hits, "music:directory-info");
     if (albumInfo["x"] != 59 || albumInfo["label"] != "查看专辑详情" ||
         getHit(hud.hits, "archive:play-selection")["label"] != "播放该专辑") {
