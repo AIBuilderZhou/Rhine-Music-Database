@@ -4995,9 +4995,18 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     hud.action("mobile:song-options");
     hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
     const auto enqueue = getHit(hud.hits, "music:enqueue");
-    if (enqueue.isEmpty()) {
+    if (enqueue.isEmpty() || !hasAction(hud.hits, "viewer")) {
+        qCritical() << "Compact song options lost the cover viewer entry";
         return false;
     }
+    hud.action("viewer");
+    hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
+        qCritical() << "Opening the cover viewer left the compact options sheet open";
+        return false;
+    }
+    hud.action("mobile:song-options");
+    hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
     const auto queueItems = music->player.queue.items();
     const int queueIndex = music->player.queue.index();
     hud.action(enqueue["action"].toString());
@@ -7423,6 +7432,45 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
 }
 #endif
 
+/** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
+static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.setDesktopArchiveEnabled(true);
+    auto track = song(71);
+    track["provider"] = music.provider;
+    if (!music.openArchiveSnapshot("Portrait collection", {track}, track, true, true)) {
+        qCritical() << "Portrait cover viewer could not open its collection";
+        return false;
+    }
+    music.player.state["playing"] = true;
+    music.frame["mode"] = "detail";
+    music.choose(track, false, true);
+    HudSceneActions actions;
+    actions.openViewer = [] {};
+    NativeHud hud(&host, &glyphs, &music, actions);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(frame, 393, 10.);
+    if (!hasAction(hud.hits, "mobile:song-options")) {
+        qCritical() << "Portrait song page lost its options entry";
+        return false;
+    }
+    hud.action("mobile:song-options");
+    hud.draw(frame, 393, 10.2);
+    if (!hasAction(hud.hits, "viewer")) {
+        qCritical() << "Portrait song options lost the cover viewer entry";
+        return false;
+    }
+    hud.action("viewer");
+    hud.draw(frame, 393, 10.4);
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
+        qCritical() << "Opening the portrait cover viewer left the options sheet open";
+        return false;
+    }
+    return true;
+}
+
 static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     const auto check = [&](const QString &provider, const QString &nativeMarker) {
         Host host(root, true);
@@ -9116,6 +9164,10 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--portrait-cover-viewer")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitCoverViewer(root, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
