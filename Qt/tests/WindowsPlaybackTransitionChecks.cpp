@@ -45,8 +45,11 @@ int main(int argc, char **argv) {
         qInfo("WASAPI integration requires an output endpoint");
         return 77;
     }
-    const auto a = directory.path() + "/a.wav", b = directory.path() + "/b.wav";
-    if (!TransitionTestTrack::writePulseTrack(a, 120) || !TransitionTestTrack::writePulseTrack(b, 124)) {
+    const auto a = directory.filePath("a.wav");
+    const auto b = directory.filePath("b.wav");
+    const auto fast = directory.filePath("fast.wav");
+    if (!TransitionTestTrack::writePulseTrack(a, 120) || !TransitionTestTrack::writePulseTrack(b, 124) ||
+        !TransitionTestTrack::writePulseTrack(fast, 147)) {
         return failure(__LINE__);
     }
     auto settings = AppStorage::settings();
@@ -157,7 +160,7 @@ int main(int argc, char **argv) {
                                {"format", "wav"},
                                {"url", QUrl::fromLocalFile(path).toString()}};
         };
-        const auto first = track(a, "first"), second = track(b, "second");
+        const auto first = track(a, "first"), second = track(fast, "second");
         int handoffs = 0, selections = 0;
         QObject::connect(&host, &Host::appleTransitionCommitted, &host, [&] { ++handoffs; });
         QObject::connect(&music, &MusicPlayer::trackSelected, &host,
@@ -173,7 +176,13 @@ int main(int argc, char **argv) {
                    "The local queue must automatically prepare its next track")) {
             return failure(__LINE__);
         }
-        host.mediaControl("seek", host.playbackSnapshot()["transitionAtMs"].toDouble() - 1700);
+        const auto fade = host.playbackSnapshot();
+        if (!check(fade["transitionKind"].toInt() == int(AppleTransitionPlan::Kind::Fade) &&
+                       fade["transitionRate"].toDouble() == 1.0,
+                   "A 120 to 147 BPM queue transition must choose a native-speed fade")) {
+            return failure(__LINE__);
+        }
+        host.mediaControl("seek", fade["transitionAtMs"].toDouble() - 1700);
         if (!check(waitFor([&] { return handoffs > 0; }, 10000),
                    "The queue must receive the WASAPI handoff")) {
             return failure(__LINE__);
@@ -186,6 +195,12 @@ int main(int argc, char **argv) {
                 "The queue must adopt the already-playing incoming song exactly once without reopening it")) {
             return failure(__LINE__);
         }
+        const auto playback = host.playbackSnapshot();
+        if (!check(!playback["nativeTempoPrepared"].toBool() &&
+                       playback["nativeRenderedTempo"].toDouble() == 1.0,
+                   "The incoming song must keep its original speed through the handoff")) {
+            return failure(__LINE__);
+        }
         music.setMode("one");
         music.play(first, QJsonArray{first, second});
         if (!check(waitFor([&] { return music.state["playing"].toBool(); }) &&
@@ -194,7 +209,7 @@ int main(int argc, char **argv) {
             return failure(__LINE__);
         }
         music.stop();
-        qInfo("Local queue preloading, single handoff, adopted playback and repeat exclusion checks passed");
+        qInfo("Local queue preloading, native-speed handoff and repeat exclusion checks passed");
     }
     return 0;
 }
