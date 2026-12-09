@@ -168,6 +168,9 @@ bool checkSettingsSchema() {
 #endif
     audio.append("alternative");
     QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
+#ifdef Q_OS_WIN
+    preferences.append("taskbar-title");
+#endif
     if constexpr (PlatformFeatures::InterfaceSounds) {
         preferences.append("ui-sounds");
     }
@@ -7384,6 +7387,48 @@ bool checkArchiveHudAtlas() {
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    const QJsonObject frame{{"mode", "archive"}};
+    hud.reduced = true;
+    hud.openModal("settings");
+    const auto check = [&](double width, const QString &active, const char *scenario) {
+        hud.draw(frame, width, 1.);
+        const QStringList categories{"playback", "lyrics", "interface", "sources", "graphics", "storage"};
+        for (const auto &category : categories) {
+            const auto hit = getHit(hud.hits, "settings:category:" + category);
+            const auto hasFill = [&](double span) {
+                return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
+                    const auto op = entry.toArray();
+                    return op.size() == 6 && op[0] == "fill" && op[2] == hit["x"] && op[3] == hit["y"] &&
+                           op[4] == span && op[5] == hit["height"];
+                });
+            };
+            const bool selected = category == active;
+            if (hit.isEmpty() || hasFill(hit["width"].toDouble()) != selected || hasFill(3.) != selected) {
+                qCritical() << "Wrong settings category highlight" << scenario << category << active;
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!check(1920., "playback", "initial settings")) {
+        return false;
+    }
+    hud.action("settings:category:interface");
+    if (!check(1920., "interface", "category change")) {
+        return false;
+    }
+    hud.setSettingsSearch("界面配色");
+    if (!check(1920., "interface", "search results") || !hasAction(hud.hits, "settings:found:0")) {
+        return false;
+    }
+    hud.draw(frame, 1160., 1.);
+    hud.action("settings:index");
+    return check(1160., "interface", "return to the narrow category list");
+}
+
 static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -7736,6 +7781,27 @@ static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJ
                music.directory->orderedSongs() == QJsonArray{first, second};
     };
 
+    const auto queueWithoutCurrent = [&](int row, int expectedRow) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "siren";
+        const QJsonArray queue{track(1, music.provider), track(2, music.provider)};
+        music.lists[1] = {track(3, music.provider)};
+        music.hasMore.fill(false);
+        music.setDesktopArchiveEnabled(true);
+        music.player.queue.syncSnapshot(queue, row, "playback:queue", true);
+        music.restoreArchivePlaybackSelection();
+        if (music.archivePlaybackKey() != "playback:queue" || music.archiveTrackIndex() != expectedRow ||
+            music.current["id"] != queue.at(expectedRow).toObject()["id"] ||
+            !music.player.current.isEmpty() || music.player.queue.items() != queue ||
+            music.player.queue.index() != row) {
+            qCritical() << "Restoring a queue without a current song did not preserve its playback state"
+                        << row;
+            return false;
+        }
+        return true;
+    };
+
     const auto realPlaylist = [&](bool stillContainsSong, bool switchWhileLoading = false) {
         Host host(root, true);
         MusicLibrary music(&host, content);
@@ -7838,6 +7904,9 @@ static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJ
         qCritical() << "Temporary playback source did not survive saving, or its queue column became stale";
         return false;
     }
+    if (!queueWithoutCurrent(1, 1) || !queueWithoutCurrent(-1, 0)) {
+        return false;
+    }
     if (!realPlaylist(true) || !realPlaylist(false) || !realPlaylist(true, true)) {
         qCritical() << "Restoring a real playlist did not load the target page or handle a removed song";
         return false;
@@ -7865,6 +7934,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
@@ -9157,6 +9227,13 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--settings-category-highlight")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkSettingsCategoryHighlight(host, glyphs, content) ? 0 : 1;
+    }
+#endif
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
