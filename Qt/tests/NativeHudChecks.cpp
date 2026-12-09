@@ -7447,7 +7447,8 @@ static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const 
     music.frame["mode"] = "detail";
     music.choose(track, false, true);
     HudSceneActions actions;
-    actions.openViewer = [] {};
+    bool viewerOpened = false;
+    actions.openViewer = [&viewerOpened] { viewerOpened = true; };
     NativeHud hud(&host, &glyphs, &music, actions);
     hud.reduced = true;
     const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
@@ -7458,11 +7459,18 @@ static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const 
     }
     hud.action("mobile:song-options");
     hud.draw(frame, 393, 10.2);
-    if (!hasAction(hud.hits, "viewer")) {
+    const auto viewerEntry = getHit(hud.hits, "viewer");
+    // 入口要真能点：矩形得有正常尺寸、落在页面内，而不是一条零高度的占位。
+    if (viewerEntry.isEmpty() || viewerEntry["width"].toDouble() < 80 ||
+        viewerEntry["height"].toDouble() < 32 || viewerEntry["y"].toDouble() < 0) {
         qCritical() << "Portrait song options lost the cover viewer entry";
         return false;
     }
     hud.action("viewer");
+    if (!viewerOpened) {
+        qCritical() << "Portrait cover viewer entry did not open the viewer";
+        return false;
+    }
     hud.draw(frame, 393, 10.4);
     if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
         qCritical() << "Opening the portrait cover viewer left the options sheet open";
