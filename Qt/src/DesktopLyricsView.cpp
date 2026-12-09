@@ -7,6 +7,7 @@
 #include <QPen>
 #include <QPointF>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -24,7 +25,7 @@ void paintRun(QPainter &painter, Glyphs *glyphs, const LyricPronunciation::Run &
     if (!glyphs) {
         return;
     }
-    if (outline <= 0) {
+    if (!std::isfinite(outline) || outline <= 0) {
         glyphs->text(painter, run.text, run.x, run.y, run.size, weight, 0, color);
         return;
     }
