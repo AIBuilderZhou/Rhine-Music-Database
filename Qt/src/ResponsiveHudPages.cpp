@@ -1425,53 +1425,6 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
     c.hit({329, y, 44, 47}, "mobile:search-submit", "检索");
     y += 54;
     const bool scopedPlaylistSearch = search && s["playlistSearchScoped"].toBool();
-    if (search && !scopedPlaylistSearch && s["desktopMusicSearch"].toBool()) {
-        const auto progress = s["searchIndex"].toObject();
-        if (progress["active"].toBool()) {
-            const bool discovering = progress["discovering"].toBool();
-            const int done = progress["done"].toInt();
-            const int total = progress["total"].toInt();
-            c.text(QStringLiteral("正在索引"), 20, y + 4, 10, 75, "regular", c.muted);
-            c.roundedFill({89, y + 12, 214, 4}, 2, c.line);
-            if (!discovering && total > 0) {
-                c.roundedFill({89, y + 12, 214. * done / total, 4}, 2, c.amber);
-                c.rightText(QStringLiteral("%1 / %2").arg(done).arg(total), 373, y + 4, 10, "regular",
-                            c.muted);
-            } else {
-                c.roundedFill({89, y + 12, 26, 4}, 2, c.amber);
-            }
-            y += 34;
-        }
-        const auto tags = s["searchTags"].toArray();
-        if (!tags.isEmpty()) {
-            const double width = std::min(70., (353. - (tags.size() - 1) * 5.) / tags.size());
-            double x = 20.;
-            for (const auto &value : tags) {
-                const auto tag = value.toObject();
-                const auto id = tag["id"].toString();
-                const auto label = tag["label"].toString();
-                const auto activeTag = s["searchTag"].toString();
-                const bool selected = id == (activeTag.isEmpty() ? "all" : activeTag);
-                const QRectF chip{x, y, width, 32};
-                c.roundedFill(chip, 10, selected ? c.raised : c.surface);
-                c.text(label, x + 6, y + 9, 10, width - 12, "demibold", selected ? c.ink : c.muted);
-                c.hit(chip, "music:search-tag:" + id, label);
-                x += width + 5.;
-            }
-            y += 46;
-        }
-        for (const auto &entryValue : entries) {
-            const auto entry = entryValue.toObject();
-            const auto item = entry["value"].toObject();
-            c.row(y + entry["index"].toInt() * 68., item["title"].toString(), MusicData::searchSubtitle(item),
-                  {}, entry["action"].toString(), {}, false, {}, {}, item["image"].toString(), true);
-        }
-        if (resultCount == 0) {
-            c.text(s["searchStatus"].toString(), 20, y + 22, 13, 353, "regular", c.muted);
-            y += 70;
-        }
-        return y + m_scroll + resultCount * 68. + 20.;
-    }
     if (scopedPlaylistSearch) {
         c.fill({20, y, 353, 32}, c.surface);
         c.border({20, y, 353, 32}, c.line);

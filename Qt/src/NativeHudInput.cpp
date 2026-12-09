@@ -91,7 +91,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         }
         return;
     }
-    if (m_responsive.compact()) {
+    if (m_responsive.compact() && !spotlightSearchOpen()) {
         if (lyricsMode && modal.isEmpty() &&
             (delta != 0 || steps.value_or(0) != 0 || distance.value_or(0.) != 0)) {
             revealLyricsControls();
@@ -211,17 +211,13 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             if (closing) {
                 return;
             }
-            const auto bounds = modalBounds(width);
-            y -= motion.offset;
-            const auto inside = x >= bounds.x() + 53 && x <= bounds.right() - 10 &&
-                                y >= bounds.y() + SearchListTop && y <= bounds.y() + ResultListBottom;
-            if (!inside) {
+            const auto viewport = searchViewport(modalBounds(width));
+            if (!viewport.adjusted(0, 0, 16, 0).contains(x, y - motion.offset) || viewport.isEmpty()) {
                 return;
             }
             const auto movement = distance.value_or(step * ResultRowHeight);
-            searchScroll =
-                HudScroll::applyWheel(searchScroll, searchRowCount * ResultRowHeight,
-                                      ResultListBottom - SearchListTop, distance, step, ResultRowHeight);
+            searchScroll = HudScroll::applyWheel(searchScroll, searchRowCount * ResultRowHeight,
+                                                 viewport.height(), distance, step, ResultRowHeight);
             // 接近已载入内容末尾时预取下一页；加载标志会阻止连续请求。
             if (movement > 0 && searchScroll >= searchScrollMaximum() - 160 &&
                 query.trimmed() == music.keyword && !music.searchLoading &&

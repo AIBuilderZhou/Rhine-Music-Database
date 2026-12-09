@@ -34,9 +34,9 @@ Item {
     readonly property var macHostWindow: controlledMetalHost ? rhineHostWindow : hostWindow
     property bool frameless: controlledHost && Qt.platform.os === "windows"
     readonly property bool ios: Qt.platform.os === "ios"
-    readonly property bool compactLayout: rhine.state.compactLayout === true
+    readonly property bool compactLayout: rhine.state.compactLayout === true && rhine.state.spotlightSearch !== true
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
-    readonly property bool glassPage: width > height && rhine.state.glassPage === true
+    readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
@@ -55,6 +55,10 @@ Item {
     function restoreInputFocus() {
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
+            return;
+        }
+        if (rhine.state.spotlightSearch && searchInput.visible && searchInput.enabled) {
+            searchInput.forceActiveFocus();
             return;
         }
         if (!windows) {
@@ -358,7 +362,11 @@ Item {
                         }
                     }
                     onPressed: {
-                        inputLayer.forceActiveFocus();
+                        if (modelData.action.startsWith("music:search-tag:")) {
+                            searchInput.forceActiveFocus();
+                        } else {
+                            inputLayer.forceActiveFocus();
+                        }
                         if (!overlay.ios) {
                             rhine.action(modelData.action);
                         }
@@ -809,6 +817,12 @@ Item {
                 inputLayer.forceActiveFocus();
             }
         }
+        onEnabledChanged: {
+            if (enabled && visible && rhine.state.spotlightSearch) {
+                syncTextFromState();
+                forceActiveFocus();
+            }
+        }
         onPlaylistPageSearchChanged: {
             if (visible) {
                 syncTextFromState();
@@ -836,6 +850,19 @@ Item {
                 rhine.searchAccepted(text, event.modifiers);
             }
         }
+        function cycleTag(event, backwards) {
+            if (!rhine.state.spotlightSearch || inputMethodComposing ||
+                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            if (!event.isAutoRepeat) {
+                rhine.key(backwards ? "Backtab" : "Tab", false);
+            }
+        }
+        Keys.onTabPressed: function (event) { cycleTag(event, (event.modifiers & Qt.ShiftModifier) !== 0) }
+        Keys.onBacktabPressed: function (event) { cycleTag(event, true) }
         Keys.onReturnPressed: function (event) { submitSearch(event) }
         Keys.onEnterPressed: function (event) { submitSearch(event) }
         Text {

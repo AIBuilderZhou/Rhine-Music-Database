@@ -89,8 +89,7 @@ class ResponsiveHudLayout {
     double settingsScrollMaximum() const {
         return m_settingsMaximum;
     }
-    QPair<int, int> resultWindow(int count, bool search, bool gallery, bool liked,
-                                 double searchTop = 266.) const;
+    QPair<int, int> resultWindow(int count, bool search, bool gallery, bool liked) const;
     QVector<QPair<int, int>> discoverVisibleEntries(const DiscoverMusicCard::Model &model) const;
     void focusDiscoverSection(const QString &id);
     void setAuxiliary(QVector<ResponsiveHudContent::Item> items) {

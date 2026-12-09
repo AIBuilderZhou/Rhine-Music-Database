@@ -103,6 +103,7 @@ class NativeHud : public QObject {
     // 重新测量设置页内容高度；会话恢复和展开下拉前必须调用。
     void refreshSettingsLayout();
     void submitSearchAndPlay(QString value);
+    bool spotlightSearchOpen() const;
     void setSettingsSearch(const QString &text);
     bool stopSettingsFlick();
     void dragSettings(double stageDistance);
@@ -186,7 +187,6 @@ class NativeHud : public QObject {
     int musicCollection = 1;
     // 检索与个人库共用同一结果视口和行高。
     static constexpr double ResultListTop = 328;
-    static constexpr double SearchListTop = PlatformFeatures::DesktopMusicSearch ? 216 : ResultListTop;
     static constexpr double ResultListBottom = 758;
     static constexpr double ResultRowHeight = 72;
     static constexpr double LibraryCoverSize = 48;
@@ -596,10 +596,25 @@ class NativeHud : public QObject {
     void ensureSavedFilled();
     // 检索面板按工具条、结果列表和页脚拆分，外框几何仍由弹窗宿主决定。
     void searchPanel(double x, double y, double width);
-    void spotlightSearchPanel(double x, double y, double width);
-    void spotlightToolbar(double x, double y, double width);
-    void spotlightResultList(double x, double y, double width);
-    void spotlightFooter(double x, double y, double width);
+    struct SpotlightLayout {
+        double height = 88.;
+        double resultsTop = 88.;
+        QJsonObject progress;
+        QJsonArray tags;
+        QVector<QRectF> tagAreas;
+    };
+    SpotlightLayout m_spotlightLayout;
+    std::optional<UiMotion::ReelCurve> m_spotlightReveal;
+    void updateSpotlightLayout(double stageWidth, double time);
+    QRectF spotlightBounds(double stageWidth) const;
+    QRectF spotlightInput(const QRectF &bounds) const;
+    QRectF searchViewport(const QRectF &bounds) const;
+    GlassBackend spotlightGlassBackend() const;
+    void drawSpotlight(double width);
+    void spotlightToolbar(const QRectF &bounds);
+    void spotlightResultList(const QRectF &viewport);
+    void selectSearchTag(QString id);
+    void cycleSearchTag(bool backwards);
     void searchToolbar(double x, double y, double width);
     void searchResultList(double x, double y, double width);
     void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,

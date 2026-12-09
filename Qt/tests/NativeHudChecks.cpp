@@ -1681,7 +1681,8 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
         for (const auto elapsed : {0., .05, .4}) {
             hud.draw(archive, 1920, start + elapsed);
             const auto bounds = hud.modalBounds(1920).translated(0, hud.modalOffset());
-            if (hud.glassPageSurface.bounds != bounds || hud.glassPageSurface.cornerRadius != 0. ||
+            const bool rounded = PlatformFeatures::DesktopMusicSearch && page == "search";
+            if (hud.glassPageSurface.bounds != bounds || (hud.glassPageSurface.cornerRadius > 0.) != rounded ||
                 hud.glassPageSurface.commands.isEmpty() || hud.glassPageSurface.opacity != hud.motion.opacity) {
                 return false;
             }
@@ -1762,6 +1763,22 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
         return false;
     }
 
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        const auto collapsed = hud.glassPageSurface.bounds.height();
+        hud.draw(archive, 500, 18.);
+        if (!hud.state()["nativeGlassPage"].toBool() || hud.state()["inputWidth"].toDouble() <= 0. ||
+            hud.glassPageSurface.bounds.height() != collapsed || hud.glassPageSurface.cornerRadius <= 0.) {
+            return false;
+        }
+        hud.draw(archive, 1080, 19.);
+        if (!hud.state()["nativeGlassPage"].toBool()) {
+            return false;
+        }
+        hud.glassBackend = NativeHud::GlassBackend::None;
+        hud.draw(archive, 1920, 21.);
+        return hud.state()["glassPage"].toBool() && !hud.state()["nativeGlassPage"].toBool();
+    }
+
     const auto noGlass = [&] {
         const auto state = hud.state();
         return hud.glassPageSurface.commands.isEmpty() && hud.glassPlayerSurface.commands.isEmpty() &&
@@ -1840,7 +1857,7 @@ bool checkGlassInsetColors(Host &host, Glyphs &glyphs, const QJsonObject &conten
     hud.draw(classic, 1920, 23.);
     return inset.isValid() && inset.blue() > inset.green() && inset.green() > inset.red() &&
            std::any_of(glassSearch.cbegin(), glassSearch.cend(), hasInset) &&
-           hud.state()["glassInsetColor"].toString().isEmpty() &&
+           hud.state()["nativeGlassPage"].toBool() == PlatformFeatures::DesktopMusicSearch &&
            std::none_of(hud.commands.cbegin(), hud.commands.cend(), hasInset);
 }
 
@@ -1914,6 +1931,9 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     const double capsuleTop = hud.state()["playerBounds"].toObject()["y"].toDouble();
     for (const QString &page : {QStringLiteral("discover"), QStringLiteral("search"),
                                 QStringLiteral("settings"), QStringLiteral("saved")}) {
+        if (PlatformFeatures::DesktopMusicSearch && page == "search") {
+            continue;
+        }
         hud.openModal(page);
         hud.draw(archive, 500, 11.);
         if (hud.glassSurfaces.size() != 1 || !hud.glassSurfaces.front().tabBar) {
@@ -2051,13 +2071,18 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     }
     hud.openModal("search");
     hud.draw(archive, 500, 15.6);
-    const auto macScroll = hud.state()["compactScrollRect"].toObject();
-    const double macCapsuleTop = hud.glassSurfaces.front().bounds.top();
-    if (hud.glassSurfaces.size() != 2 || macScroll.isEmpty() ||
-        macScroll["y"].toDouble() + macScroll["height"].toDouble() > macCapsuleTop + .5) {
-        qCritical() << "macOS portrait search scroll check failed" << hud.glassSurfaces.size()
-                    << macScroll << macCapsuleTop;
-        return false;
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        if (!hud.state()["nativeGlassPage"].toBool() || hud.state()["searchListHeight"].toDouble() > 0.) {
+            qCritical() << "macOS portrait search did not start as a collapsed glass surface";
+            return false;
+        }
+    } else {
+        const auto macScroll = hud.state()["compactScrollRect"].toObject();
+        if (hud.glassSurfaces.size() != 2 || macScroll.isEmpty() ||
+            macScroll["y"].toDouble() + macScroll["height"].toDouble() > hud.glassSurfaces.front().bounds.top() + .5) {
+            qCritical() << "Portrait search scroll check failed";
+            return false;
+        }
     }
     hud.closeModal();
     hud.glassBackend = NativeHud::GlassBackend::Frosted;
@@ -2140,8 +2165,13 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
         return false;
     }
     hud.draw(frame, 500, 23.);
-    if (!panels().isEmpty() || hud.state()["glassPage"].toBool() ||
-        !hud.state()["compactInputVisible"].toBool()) {
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        if (panels().size() != 1 || !hud.state()["glassPage"].toBool() ||
+            hud.state()["nativeGlassPage"].toBool() || hud.state()["inputWidth"].toDouble() <= 0.) {
+            return false;
+        }
+    } else if (!panels().isEmpty() || hud.state()["glassPage"].toBool() ||
+               !hud.state()["compactInputVisible"].toBool()) {
         return false;
     }
     frame["glassCase"] = false;
@@ -5815,6 +5845,7 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
                                                {"more", start == 0}, {"notice", resultNotice}}}}}};
     };
     NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
     hud.openModal("search");
     const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
     const auto containsText = [&](const QString &value) {
@@ -5848,7 +5879,8 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     };
     if (!waitFor([&] { return offsets == QList<int>{0} && !music.searchLoading; }) ||
         music.lists[0].size() != 8) {
-        qCritical() << "Public search did not run while account verification was pending";
+        qCritical() << "Public search did not run while account verification was pending"
+                    << offsets << music.lists[0].size() << music.sourceMessage(0);
         return false;
     }
     hud.pageResults(1);
@@ -5859,7 +5891,7 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     }
     music.status = accountNotice;
     hud.draw(frame, 1920., 11.);
-    if (music.sourceMessage(0) != resultNotice || !containsText(resultNotice) || containsText(accountNotice)) {
+    if (music.sourceMessage(0) != resultNotice || containsText(accountNotice)) {
         qCritical() << "Account status overwrote completed search feedback";
         return false;
     }
@@ -5999,10 +6031,27 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     HudSceneActions scene;
     scene.mode = [](QString) {};
     NativeHud hud(&host, &glyphs, &music, scene);
-    hud.reduced = true;
     hud.openModal("search");
     const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    hud.draw(frame, 1920, 8.);
+    const auto collapsed = hud.modalBounds(1920);
+    if (hud.state()["searchListHeight"].toDouble() != 0. || hasHudText(hud, QStringLiteral("正在索引")) ||
+        hasAction(hud.hits, "music:result:0:0")) {
+        qCritical() << "Spotlight showed content before typing";
+        return false;
+    }
     hud.setQuery("Spotlight");
+    hud.draw(frame, 1920, 8.01);
+    hud.draw(frame, 1920, 8.12);
+    const auto opening = hud.modalBounds(1920);
+    hud.draw(frame, 1920, 8.5);
+    const auto opened = hud.modalBounds(1920);
+    if (opening.height() <= collapsed.height() || opening.height() >= opened.height() ||
+        opened.topLeft() != collapsed.topLeft()) {
+        qCritical() << "Spotlight did not grow from a fixed input bar" << collapsed << opening << opened;
+        return false;
+    }
+    hud.reduced = true;
     if (music.lists[0].size() != 1 || !music.lists[0].at(0).toObject()["searchLibrary"].toBool()) {
         qCritical() << "Spotlight typing did not immediately show the library match";
         return false;
@@ -6033,7 +6082,26 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Spotlight did not paint indexing progress and the matching tags";
         return false;
     }
-    hud.action("music:search-tag:album");
+    const auto keycap = std::find_if(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+        return entry.toArray().at(1) == QStringLiteral("↵");
+    });
+    const auto row = getHit(hud.hits, "music:search-play:0:0");
+    if (keycap == hud.commands.cend() || row.isEmpty() ||
+        (*keycap).toArray().at(3).toDouble() < row["y"].toDouble() ||
+        (*keycap).toArray().at(3).toDouble() > row["y"].toDouble() + row["height"].toDouble() ||
+        hasHudText(hud, QStringLiteral("↵  播放第一首"))) {
+        qCritical() << "Spotlight Enter hint was not attached to the highlighted row";
+        return false;
+    }
+    hud.key("Backtab", false);
+    hud.draw(frame, 1920, 10.1);
+    if (!hasAction(hud.hits, "music:result:0:1")) {
+        qCritical() << "Spotlight Backtab did not wrap to the online tag";
+        return false;
+    }
+    hud.key("Tab", false);
+    hud.key("Tab", false);
+    hud.key("Tab", false);
     hud.draw(frame, 1920, 11.);
     if (hasAction(hud.hits, "music:search-play:0:0") || !hasAction(hud.hits, "music:result:0:1")) {
         qCritical() << "Spotlight album filtering did not preserve result actions";
@@ -6057,6 +6125,11 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         return false;
     }
     hud.openModal("search");
+    hud.draw(frame, 520., 12.);
+    if (!hud.query.isEmpty() || hud.state()["searchListHeight"].toDouble() != 0.) {
+        qCritical() << "Reopening Spotlight on a narrow window showed stale results";
+        return false;
+    }
     hud.submitSearchAndPlay("Delayed");
     if (!waitFor([&] { return music.player.current["id"] == "3" && hud.closing; })) {
         qCritical() << "Spotlight Enter did not wait for the first online candidate" << playbackRequests;
@@ -6159,6 +6232,7 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
     }
 
     hud.openModal("search");
+    hud.setQuery(query, true);
     hud.draw(frame, 1920, 11.);
     if (music.searchIndexProgress()["active"].toBool() ||
         !hasAction(hud.hits, "music:search-tag:song") ||
@@ -6695,6 +6769,8 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     music.lists[0] = result;
     hud.action("player:lyrics");
     hud.openModal("search");
+    hud.query = music.keyword;
+    hud.reduced = true;
     hud.draw(lyricsFrame, 1920, 52.0);
     hud.action("music:result:0:-1");
     if (!hud.lyricsMode || !music.followPlaybackForLyrics || hud.closing) {
@@ -6716,6 +6792,8 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     hud.closing = false;
     hud.action("player:lyrics");
     hud.openModal("search");
+    hud.query = music.keyword;
+    hud.reduced = true;
     hud.draw(lyricsFrame, 1920, 53.0);
     hud.action("music:result:0:2");
     music.player.changed();

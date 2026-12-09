@@ -352,7 +352,7 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
         // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
-        const bool inset = !playlistSearch && !(modal == "search" && state["desktopMusicSearch"].toBool());
+        const bool inset = !playlistSearch && !state["spotlightSearch"].toBool();
         const double left = inset ? 3. : 0.;
         const double top = inset ? 12. : 0.;
         add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,

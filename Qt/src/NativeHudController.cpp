@@ -375,9 +375,11 @@ void NativeHud::openModal(QString kind, bool returning) {
         m_music->cancelPersonalRefresh();
     }
     if (kind == "search") {
-        query = m_music->keyword;
-        if (PlatformFeatures::DesktopMusicSearch && m_music->searchKind == "all" && !query.isEmpty()) {
-            m_music->searchAll(query);
+        if (spotlightSearchOpen()) {
+            m_spotlightLayout = {};
+            m_spotlightReveal.reset();
+        } else {
+            query = m_music->keyword;
         }
     }
     if (kind == "settings") {
@@ -496,8 +498,7 @@ void NativeHud::setQuery(QString value, bool submit) {
 
 void NativeHud::submitSearchAndPlay(QString value) {
     setQuery(std::move(value), true);
-    if (PlatformFeatures::DesktopMusicSearch && modal == "search" && !closing && !isPlaylistSearchScoped() &&
-        !query.trimmed().isEmpty()) {
+    if (spotlightSearchOpen() && !closing && !query.trimmed().isEmpty()) {
         m_pendingSearchPlay = m_searchGeneration;
         finishSearchPlay();
     }
@@ -768,7 +769,7 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
         return {};
     }
     const auto filter = modal == "saved" ? query.toLower() : QString();
-    const bool search = PlatformFeatures::DesktopMusicSearch && lane == 0 && modal == "search";
+    const bool search = lane == 0 && spotlightSearchOpen();
     const auto tag = search ? m_searchTag : QString();
     const auto grouping = search ? QStringLiteral("none") : groupBy;
     const auto key = QString::fromUtf8(
@@ -2298,10 +2299,15 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->play();
         return;
     }
-    if (PlatformFeatures::DesktopMusicSearch && value == "Enter" && modal == "search" && !closing &&
-        !isPlaylistSearchScoped()) {
-        submitSearchAndPlay(query);
-        return;
+    if (spotlightSearchOpen() && !closing) {
+        if (!command && (value == "Tab" || value == "Backtab")) {
+            cycleSearchTag(value == "Backtab");
+            return;
+        }
+        if (value == "Enter") {
+            submitSearchAndPlay(query);
+            return;
+        }
     }
     if (frame["viewer"].toBool()) {
         m_scene.viewerKey(value);
@@ -2415,7 +2421,8 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
-    if (!m_shortcutSettingsMotion.finished()) {
+    if (!m_shortcutSettingsMotion.finished() ||
+        (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;
     }
     if (reduced) {

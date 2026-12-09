@@ -170,7 +170,8 @@ QJsonArray NativeHud::ink() const {
 }
 
 QColor NativeHud::glassInsetColor() const {
-    if (m_glassBackend == GlassBackend::None || m_responsive.compact()) {
+    const auto backend = spotlightSearchOpen() ? spotlightGlassBackend() : m_glassBackend;
+    if (backend == GlassBackend::None || (m_responsive.compact() && !spotlightSearchOpen())) {
         return {};
     }
     const auto background = frame["background"].toArray();
@@ -485,13 +486,14 @@ QRectF NativeHud::modalBounds(double width) const {
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
     }
+    if (spotlightSearchOpen()) {
+        return spotlightBounds(width);
+    }
     double modalWidth = std::min(1260.0, width - 100);
     if (modal == "search") {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
     }
-    const auto left = modal == "search" && !PlatformFeatures::DesktopMusicSearch
-                          ? width - modalWidth - 59
-                          : (width - modalWidth) / 2;
+    const auto left = modal == "search" ? width - modalWidth - 59 : (width - modalWidth) / 2;
     return abovePlayer({left, 122, modalWidth, 836});
 }
 NativeHud::Layout NativeHud::containerLayout(double width) const {
@@ -510,7 +512,7 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
-    return desktopSettingsOpen() ? sourceState() : m_responsive.state(sourceState());
+    return desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
 }
 
 QJsonObject NativeHud::sourceState() const {
@@ -526,11 +528,13 @@ QJsonObject NativeHud::sourceState() const {
     auto inputY = bounds.y() + 180;
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
-    if (PlatformFeatures::DesktopMusicSearch && modal == "search") {
-        inputX = bounds.x() + 91;
-        inputY = bounds.y() + 44;
-        inputWidth = bounds.width() - 224;
-        inputHeight = 60;
+    const bool spotlight = spotlightSearchOpen();
+    if (spotlight) {
+        const auto input = spotlightInput(bounds);
+        inputX = input.x();
+        inputY = input.y();
+        inputWidth = input.width();
+        inputHeight = input.height();
     }
     if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
         const auto layout = containerLayout(width);
@@ -562,6 +566,7 @@ QJsonObject NativeHud::sourceState() const {
     }
     const auto visibleQuery = isPlaylistSearchScoped() ? m_playlistSearchQuery : query;
     const auto inset = glassInsetColor();
+    const auto list = searchViewport(bounds);
     return {
         {"lyricsMode", lyricsMode},
         {"playerModeProgress", m_playerModeMotion.opacity},
@@ -589,10 +594,12 @@ QJsonObject NativeHud::sourceState() const {
         {"inputHeight", inputHeight},
         // QML 手势层与原生结果视口共用同一组舞台坐标。
         {"resultListHasRows", modal == "saved" ? savedRowCount > 0 : modal == "search" && searchRowCount > 0},
-        {"searchListX", bounds.x() + 53},
-        {"searchListY", bounds.y() + (modal == "search" ? SearchListTop : ResultListTop)},
-        {"searchListWidth", bounds.width() - 106},
-        {"searchListHeight", ResultListBottom - (modal == "search" ? SearchListTop : ResultListTop)},
+        {"searchListX", list.x()},
+        {"searchListY", list.y()},
+        {"searchListWidth", list.width()},
+        {"searchListHeight", list.height()},
+        {"spotlightSearch", spotlight},
+        {"compactLayout", spotlight && m_responsive.compact()},
         {"playerBounds", rect(playerBounds)},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
@@ -952,6 +959,14 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_playerModeMotion.sample(time);
     m_lyricsControlsMotion.sample(time);
+    if (spotlightSearchOpen()) {
+        width = actualStageWidth;
+        updateSpotlightLayout(width, time);
+        if (compactLayout) {
+            drawSpotlight(width);
+            return;
+        }
+    }
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }
@@ -967,9 +982,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (m_responsive.compact() && frame["mode"] != "boot") {
         const auto searchViewScope = m_playlistSearchScope
                                          ? QStringLiteral("playlist:") + m_playlistSearchScope->key
-                                         : PlatformFeatures::DesktopMusicSearch
-                                               ? QStringLiteral("global:") + m_searchTag
-                                               : QStringLiteral("global");
+                                         : QStringLiteral("global");
         const auto discoverScope =
             m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":sections";
         const auto scope =
@@ -1198,11 +1211,6 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["userName"] = m_music->nickname;
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
-    if (PlatformFeatures::DesktopMusicSearch && modal == "search" && !isPlaylistSearchScoped()) {
-        mobile["searchTags"] = searchTags();
-        mobile["searchTag"] = m_searchTag;
-        mobile["searchIndex"] = m_music->searchIndexProgress();
-    }
     QJsonArray collectionLabels;
     for (int lane = 0; lane < m_music->columns.size(); ++lane) {
         collectionLabels.append(m_music->laneVisible(lane) ? QJsonValue(m_music->columns.at(lane)) : QJsonValue{});
@@ -1320,17 +1328,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         const auto values = rows(lane);
         const bool gallery =
             modal == "saved" && lane >= 2 && !values.isEmpty() && values.first().value["kind"] != "song";
-        const bool search = modal == "search";
-        const bool spotlight = PlatformFeatures::DesktopMusicSearch && search;
-        const double searchTop = spotlight
-                                     ? 184. + (mobile["searchIndex"].toObject()["active"].toBool() ? 34. : 0.) +
-                                           (mobile["searchTags"].toArray().isEmpty() ? 0. : 46.)
-                                     : 266.;
-        const auto [first, last] = m_responsive.resultWindow(int(values.size()), search, gallery,
-                                                             modal == "saved" && lane == 1, searchTop);
+        const auto [first, last] = m_responsive.resultWindow(int(values.size()), modal == "search", gallery,
+                                                             modal == "saved" && lane == 1);
         mobile["resultTotalCount"] = values.size();
         mobile["resultGallery"] = gallery;
-        auto *artwork = (spotlight || (modal == "saved" && !m_responsive.savedOverview()))
+        auto *artwork = modal == "saved" && !m_responsive.savedOverview()
                             ? &prepareLibraryArtwork(values, lane, first, last, gallery)
                             : nullptr;
         for (int index = first; index < last; ++index) {
@@ -1375,7 +1377,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     if (!lyricsMode && modal.isEmpty() && frame["mode"] == "archive") {
         pageKey += ":" + QString::number(mobile["archiveColumnIndex"].toInt()) + ":" + m_music->libraryName();
     } else if (modal == "search") {
-        pageKey += ":" + (PlatformFeatures::DesktopMusicSearch ? m_searchTag : m_music->searchKind);
+        pageKey += ":" + m_music->searchKind;
     }
     using ScenePage = ResponsiveHudTransition::ScenePage;
     auto scenePage = ScenePage::Other;

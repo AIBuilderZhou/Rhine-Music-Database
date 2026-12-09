@@ -258,7 +258,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             m_lyricsBrowse.reset();
         }
         const auto source = selected["provider"].toString(music.provider);
-        const bool spotlight = PlatformFeatures::DesktopMusicSearch && modal == "search" && lane == 0;
+        const bool spotlight = lane == 0 && spotlightSearchOpen();
         if (spotlight && source != music.provider) {
             if (selected["kind"] == "song") {
                 playSearchResult(selected, true);
@@ -335,12 +335,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         listOffset = 0;
         resetResultViews();
         music.search(query);
-    } else if (PlatformFeatures::DesktopMusicSearch && name == "search-tag") {
-        ++m_searchGeneration;
-        m_searchTag = parts.value(2) == "all" ? QString() : parts.value(2);
-        listOffset = 0;
-        resetResultViews();
-        ensureSearchFilled();
+    } else if (spotlightSearchOpen() && name == "search-tag") {
+        selectSearchTag(parts.value(2));
     } else if (name == "kind") {
         ++m_searchGeneration;
         listOffset = 0;
