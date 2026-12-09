@@ -97,6 +97,27 @@ int main(int argc, char **argv) {
               "closing a restored standby MV disables it without resolving or decoding media");
         host.offline = true;
     }
+    {
+        music.current = song("playing");
+        music.state = {{"playing", true}, {"seekable", true}, {"duration", 6000}, {"position", 4000}};
+        const auto audioState = music.state;
+        QList<QJsonObject> requested;
+        MvController choice(&host, &music, nullptr, [&](const QJsonObject &track, MusicApi::Reply) {
+            requested.append(track);
+        });
+        choice.openTrackVersion(song("browsed"), "first-match");
+        check(!requested.isEmpty() && requested.last()["id"] == "browsed" &&
+                  requested.last()["videoID"] == "first-match" && music.current["id"] == "playing" &&
+                  music.state == audioState && !choice.playing() && !choice.seekable(),
+              "opening a browsed MV selects its exact version and leaves unrelated audio alone");
+        music.current = song("next");
+        emit music.changed();
+        check(!requested.isEmpty() && requested.last()["id"] == "next" && choice.playing(),
+              "a later audio track selection resumes companion MV following");
+        choice.setEnabled(false);
+        music.current = {};
+        music.state = {};
+    }
     MvController mv(&host, &music, nullptr, resolve);
     music.current = song("1");
     emit music.changed();

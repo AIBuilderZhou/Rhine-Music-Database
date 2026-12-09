@@ -315,6 +315,7 @@ class NativeHud : public QObject {
     void localImportRequested(bool folder);
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
 
   private:
@@ -486,6 +487,12 @@ class NativeHud : public QObject {
     void modalBody(double x, double y, double usable);
     bool m_modalControls = false;
     LyricPronunciation::Display m_lyricDisplay;
+    MusicApi m_songOverviewApi;
+    CommentsController *m_songCommentPreview = nullptr;
+    QString m_songOverviewScope;
+    QString m_songOverviewVideo;
+    QString m_songOverviewPoster;
+    bool m_songOverviewShowComments = false;
     QJsonObject m_lyricsDocument;
     QJsonObject m_lyricsColors;
     QJsonObject m_lyricsColorFrom;
@@ -579,6 +586,12 @@ class NativeHud : public QObject {
     void songDetailTabs(double x, double width, bool comments, bool album);
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy);
+    void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
+    QString songOverviewScope(const QJsonObject &track) const;
+    void prepareSongOverview(const QJsonObject &track);
+    void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,
+                               const MusicApi::Valid &valid);
+    void loadSongCommentPreview(const QJsonObject &track);
     void songAlbumPanel(double x, double width);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);

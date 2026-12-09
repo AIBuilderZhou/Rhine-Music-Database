@@ -136,7 +136,10 @@ double paintOverview(const Model &model, const Canvas &canvas) {
     }
 
     const double headingY = actionsY + 196;
-    canvas.text(model.local ? "文件信息" : "歌曲百科", model.x, headingY, 14, "demibold", foreground);
+    const auto heading = model.local                      ? QStringLiteral("文件信息")
+                         : model.overviewTitle.isEmpty() ? QStringLiteral("歌曲百科")
+                                                         : model.overviewTitle;
+    canvas.text(canvas.fit(heading, 14, model.width, "demibold"), model.x, headingY, 14, "demibold", foreground);
     rule(model, canvas, headingY + 26, 0.22);
     return headingY + 38;
 }

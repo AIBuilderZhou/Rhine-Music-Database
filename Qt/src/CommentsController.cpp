@@ -107,8 +107,8 @@ QString CommentsController::compactCount(int value) {
     return text + QStringLiteral(" 万");
 }
 
-CommentsController::CommentsController(Host *host, QObject *parent)
-    : QObject(parent), m_host(host), m_api(host) {
+CommentsController::CommentsController(Host *host, QObject *parent, bool preloadAvatars)
+    : QObject(parent), m_host(host), m_api(host), m_preloadAvatars(preloadAvatars) {
 }
 
 MusicApi::Valid CommentsController::valid(quint64 generation) {
@@ -447,7 +447,9 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
         }
         seen.insert(id);
         items.append(item);
-        ensureAvatar(item["avatarUrl"].toString());
+        if (m_preloadAvatars) {
+            ensureAvatar(item["avatarUrl"].toString());
+        }
     }
     ++m_pages;
     const auto reportedTotal =
@@ -463,6 +465,16 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
     status = items.isEmpty() ? "empty" : "ready";
     message.clear();
     emit changed();
+}
+
+QString CommentsController::hotExcerpt(const QJsonObject &track) const {
+    if (sort != "hot" || status != "ready" || m_trackKey != trackKey(track)) {
+        return {};
+    }
+    const auto hottest = std::max_element(items.cbegin(), items.cend(), [](const auto &left, const auto &right) {
+        return left["likedCount"].toInt() < right["likedCount"].toInt();
+    });
+    return hottest == items.cend() ? QString{} : hottest->value("content").toString().simplified();
 }
 
 void CommentsController::failFirstPage(const QString &error) {

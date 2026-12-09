@@ -132,6 +132,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
     });
     connect(&app->hud, &NativeHud::mvRequested, this, &Engine::mvRequested);
+    connect(&app->hud, &NativeHud::songMvRequested, this, &Engine::songMvRequested);
 #ifdef Q_OS_DARWIN
     renderConfiguration.initialize([this](const QString &key) { return host.preference(key); });
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {

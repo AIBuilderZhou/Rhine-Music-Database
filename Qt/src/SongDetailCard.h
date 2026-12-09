@@ -22,6 +22,7 @@ struct Model {
     QString artist;
     QString album;
     QString duration;
+    QString overviewTitle;
     QString playback;
     QString quality;
     QString badgeKey;

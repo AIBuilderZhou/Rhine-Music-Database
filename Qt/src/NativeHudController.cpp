@@ -39,7 +39,7 @@ QString decode(const QString &value) {
 /** 建立原生界面状态与音乐通知；所有延迟动作都绑定控制器生命周期和查询代数。 */
 NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneActions scene, QObject *parent)
     : QObject(parent), m_host(host), m_glyphs(glyphs), m_music(music), m_scene(std::move(scene)),
-      m_lyricDisplay(host) {
+      m_lyricDisplay(host), m_songOverviewApi(host) {
     m_queueFeedbackTimer.setSingleShot(true);
     connect(&m_queueFeedbackTimer, &QTimer::timeout, this, [this] {
         m_queueFeedback.clear();
@@ -1168,6 +1168,16 @@ void NativeHud::action(QString value) {
     if (m_responsive.compact() && value == "mobile:comments-release") {
         if (m_mobileTransition.release()) {
             commentsMode = false;
+        }
+        return;
+    }
+    if (value == "song-overview:mv") {
+        const auto &track = m_music->current;
+        if (PlatformFeatures::PagedSongDetail && !m_responsive.compact() && !lyricsMode && !commentsMode &&
+            modal.isEmpty() && frame["mode"] == "detail" && tab == "overview" &&
+            m_songOverviewScope == songOverviewScope(track) && !m_songOverviewVideo.isEmpty() &&
+            !m_host->image(m_songOverviewPoster).isNull()) {
+            emit songMvRequested(track, m_songOverviewVideo);
         }
         return;
     }

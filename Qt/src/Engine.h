@@ -309,6 +309,7 @@ class Engine : public QObject {
     void localImportRequested(bool folder);
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

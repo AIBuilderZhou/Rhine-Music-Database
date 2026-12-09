@@ -14,7 +14,7 @@
 class CommentsController : public QObject {
   Q_OBJECT
   public:
-    explicit CommentsController(Host *host, QObject *parent = nullptr);
+    explicit CommentsController(Host *host, QObject *parent = nullptr, bool preloadAvatars = true);
     void clear();
     void load(const QJsonObject &track, bool retry = false);
     void refresh();
@@ -25,6 +25,7 @@ class CommentsController : public QObject {
     void loadMoreReplies(const QString &commentId);
     void ensureAvatar(const QString &url);
     QString avatar(const QString &url) const;
+    QString hotExcerpt(const QJsonObject &track) const;
     QJsonObject state() const;
 
     static QString trackKey(const QJsonObject &track);
@@ -49,6 +50,7 @@ class CommentsController : public QObject {
   private:
     Host *m_host;
     MusicApi m_api;
+    bool m_preloadAvatars;
     QString m_trackKey;
     QString m_trackProvider;
     QString m_commentProvider;

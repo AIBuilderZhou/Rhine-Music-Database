@@ -1347,6 +1347,119 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
     return true;
 }
 
+bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    if (!PlatformFeatures::PagedSongDetail) {
+        return true;
+    }
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString provider = "song-overview-fixture";
+    auto manifests = previous;
+    manifests.append(QJsonObject{{"manifest", QJsonObject{{"id", provider},
+        {"display", QJsonObject{{"name", "Overview fixture"}}},
+        {"capabilities", QJsonObject{{"mv", true}}},
+        {"operations", QJsonObject{{"mv", true}, {"mvVersions", true}, {"comments", true}}}}}});
+    registry.load(root, manifests);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = provider;
+    music.current = MusicData::item("song", "100", "示例歌曲", "示例歌手", provider);
+    music.current["wiki"] = "曲风：摇滚\n影视节目：示例动画\n来源：音乐百科";
+    const auto poster = QUrl::fromLocalFile(root + "/song-overview-mv-fixture.png").toString();
+    QImage art(320, 180, QImage::Format_RGB32);
+    art.fill(QColor("#476374"));
+    host.fixtureImage(poster, art);
+    QString resolvedVideo;
+    QString commentSort;
+    int versionsCalls = 0;
+    int commentsCalls = 0;
+    const auto reply = [](const QJsonValue &value) {
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters["args"].toArray();
+        if (route.endsWith("/mvVersions")) {
+            ++versionsCalls;
+            const QJsonArray candidates = args.at(0).toObject()["id"] == "100"
+                ? QJsonArray{QJsonObject{{"id", "123"}}, QJsonObject{{"id", "456"}}} : QJsonArray{};
+            return reply(QJsonObject{{"versions", candidates}});
+        }
+        if (route.endsWith("/mv")) {
+            resolvedVideo = args.at(0).toObject()["videoID"].toString();
+            return reply(QJsonObject{{"id", resolvedVideo}, {"cover", poster}});
+        }
+        if (route.endsWith("/comments")) {
+            ++commentsCalls;
+            commentSort = args.at(2).toString();
+            const QJsonArray comments = args.at(1) == "101"
+                ? QJsonArray{QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
+                             QJsonObject{{"id", "352"}, {"content", "点赞最多的评论"}, {"likedCount", 50}}}
+                : QJsonArray{};
+            return reply(QJsonObject{{"comments", comments}});
+        }
+        return reply({});
+    };
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    const auto draw = [&] { hud.draw(frame, 1920, 50); };
+    const auto wait = [&](auto ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 3500) {
+            QCoreApplication::processEvents();
+            draw();
+            QThread::msleep(1);
+        }
+        return ready();
+    };
+    draw();
+    const auto fullWidth = hud.m_songTextViewport.width();
+    if (!hasHudText(hud, "音乐百科") || !hasHudText(hud, "相关节目：示例动画") ||
+        hasHudText(hud, "来源：音乐百科") || hasAction(hud.hits, "song-overview:mv") ||
+        !wait([&] { return hasAction(hud.hits, "song-overview:mv"); }) ||
+        hud.m_songTextViewport.width() >= fullWidth || resolvedVideo != "123" || commentsCalls != 0) {
+        qCritical() << "Song overview has the wrong wiki labels, MV order or split layout";
+        return false;
+    }
+    QString openedID;
+    QString openedTrack;
+    QObject::connect(&hud, &NativeHud::songMvRequested, &hud, [&](const QJsonObject &track, const QString &id) {
+        openedID = id;
+        openedTrack = track["id"].toString();
+    });
+    hud.action("song-overview:mv");
+    if (openedID != "123" || openedTrack != "100" || !music.player.current.isEmpty()) {
+        qCritical() << "The overview poster did not request the viewed song's MV";
+        return false;
+    }
+
+    music.current["id"] = "101";
+    draw();
+    if (hasAction(hud.hits, "song-overview:mv") ||
+        !wait([&] { return hasHudText(hud, "点赞最多的评论"); }) ||
+        commentSort != "hot" || hasHudText(hud, "先返回的评论")) {
+        qCritical() << "Song overview did not replace the old poster with the hottest comment";
+        return false;
+    }
+    music.current["id"] = "102";
+    draw();
+    if (!wait([&] { return commentsCalls == 2; }) || hasHudText(hud, "热门评论 ↗") ||
+        hasAction(hud.hits, "song-overview:mv") || hud.m_songTextViewport.width() != fullWidth ||
+        versionsCalls != 3) {
+        qCritical() << "Song overview did not reclaim the right column with no available preview";
+        return false;
+    }
+    return true;
+}
+
 /** 200% 禁用画质选项，恢复默认也要清除被覆盖的 AA 请求。 */
 bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     const QList<QPair<const char *, QByteArray>> environment{
@@ -8346,6 +8459,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
+    ok &= record("song overview extras", checkSongOverviewExtras(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("archive overview detail levels", checkArchiveOverviewDetail(root));
