@@ -19,6 +19,7 @@ constexpr float silenceRms = 0.001f;
 constexpr int maximumAnalysisChannels = 8;
 constexpr double maximumBpmDifference = 12.0;
 constexpr double maximumTempoRatio = 1.08;
+constexpr double beatPeriodFitStep = 0.05;
 constexpr qint64 rhythmFirstAlignedSpanMs = 750;
 constexpr int localGridFrames = 1400;
 using SpectralFrame = std::array<float, 3>;
@@ -330,7 +331,7 @@ BeatGrid estimateGrid(const AudioWindow &window, BeatRegion region = BeatRegion:
     double bestPeriod = bestLag;
     // 整数帧周期累计后会偏离实际起音，围绕粗估结果重新拟合周期与相位。
     for (int step = -14; step <= 14; ++step) {
-        const double period = bestLag + step * 0.05;
+        const double period = bestLag + step * beatPeriodFitStep;
         for (int phase = 0; phase < qRound(period); ++phase) {
             std::array<double, 4> firstHalf{};
             std::array<double, 4> secondHalf{};
@@ -393,12 +394,23 @@ double beatsPerMinute(const BeatGrid &grid) {
 
 bool compatibleTempos(const BeatGrid &a, const BeatGrid &b, double tempoFactor = 1.0) {
     // 倍拍匹配时将较快的网格折算到较慢的拍速层级，两种播放顺序使用相同的门槛。
-    const auto aBpm = beatsPerMinute(a) * std::min(1.0, tempoFactor);
-    const auto bBpm = beatsPerMinute(b) / std::max(1.0, tempoFactor);
+    const auto aScale = 1.0 / std::min(1.0, tempoFactor);
+    const auto bScale = std::max(1.0, tempoFactor);
+    const auto aBpm = beatsPerMinute(a) / aScale;
+    const auto bBpm = beatsPerMinute(b) / bScale;
     const auto slowerBpm = std::min(aBpm, bBpm);
     const auto fasterBpm = std::max(aBpm, bBpm);
-    return slowerBpm > 0 && fasterBpm <= slowerBpm + maximumBpmDifference &&
-           fasterBpm <= slowerBpm * maximumTempoRatio;
+    if (slowerBpm <= 0 || fasterBpm > slowerBpm + maximumBpmDifference) {
+        return false;
+    }
+
+    // 周期以离散步长拟合。仅在 8% 边界处允许每个周期有半步的量化误差。
+    constexpr auto halfStep = beatPeriodFitStep / 2;
+    const auto slowPeriodLowerBound =
+        std::max((a.period - halfStep) * aScale, (b.period - halfStep) * bScale);
+    const auto fastPeriodUpperBound =
+        std::min((a.period + halfStep) * aScale, (b.period + halfStep) * bScale);
+    return slowPeriodLowerBound <= fastPeriodUpperBound * maximumTempoRatio;
 }
 
 double rmsBetween(const AudioWindow &window, int first, int end) {

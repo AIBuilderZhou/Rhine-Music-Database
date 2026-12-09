@@ -50,6 +50,33 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    const auto slowPath = directory.filePath("75-bpm.wav");
+    const auto limitPath = directory.filePath("81-bpm.wav");
+    const auto aboveLimitPath = directory.filePath("81.2-bpm.wav");
+    if (!check(writePulseTrack(slowPath, 75) && writePulseTrack(limitPath, 81) &&
+                   writePulseTrack(aboveLimitPath, 81.2),
+               "无法写入 8% 边界测试音轨")) {
+        return 1;
+    }
+    const auto slowUrl = QUrl::fromLocalFile(slowPath);
+    const auto limitUrl = QUrl::fromLocalFile(limitPath);
+    const auto aboveLimitUrl = QUrl::fromLocalFile(aboveLimitPath);
+    for (const bool reverse : {false, true}) {
+        const auto atLimit = AppleTransitionPlan::analyze(reverse ? limitUrl : slowUrl,
+                                                          reverse ? slowUrl : limitUrl, cancelled);
+        const double expectedRate = reverse ? 81.0 / 75 : 75.0 / 81;
+        if (!check(atLimit.kind == AppleTransitionPlan::Kind::BeatMatch &&
+                       std::abs(atLimit.incomingRate - expectedRate) < 0.002,
+                   reverse ? "81 到 75 BPM 应在 8% 边界对拍" : "75 到 81 BPM 应在 8% 边界对拍")) {
+            return 1;
+        }
+        const auto aboveLimit = AppleTransitionPlan::analyze(reverse ? aboveLimitUrl : slowUrl,
+                                                             reverse ? slowUrl : aboveLimitUrl, cancelled);
+        if (!check(aboveLimit.kind == AppleTransitionPlan::Kind::Fade && aboveLimit.incomingRate == 1.0,
+                   reverse ? "81.2 到 75 BPM 超过 8%，应原速淡化" : "75 到 81.2 BPM 超过 8%，应原速淡化")) {
+            return 1;
+        }
+    }
     const auto plan = AppleTransitionPlan::analyze(aUrl, QUrl::fromLocalFile(bPath), cancelled);
     qInfo("mode=%d outgoing=%lldms incoming=%lldms overlap=%lldms rate=%.5f", int(plan.kind), plan.outgoingMs,
           plan.incomingMs, plan.overlapMs, plan.incomingRate);
