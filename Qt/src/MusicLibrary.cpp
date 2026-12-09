@@ -14,6 +14,13 @@ namespace {
 int wrap(int value, int count) {
     return ((value % count) + count) % count;
 }
+
+void keepTrackTranslation(QJsonObject &track, const QJsonObject &previous) {
+    if (track["kind"] == "song" && track["translatedTitle"].toString().isEmpty() &&
+        !previous["translatedTitle"].toString().isEmpty()) {
+        track["translatedTitle"] = previous["translatedTitle"];
+    }
+}
 }
 
 /** 建立原生资料库和各类请求的独立代数，物理槽位保持原有五列八行映射。 */
@@ -709,6 +716,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
         return;
     }
     current = details.value(input.value("key").toString(), input);
+    keepTrackTranslation(current, input);
     loadCover(current);
     if (isLocal()) {
         detailLoading = false;
@@ -751,6 +759,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
                     return;
                 }
                 auto value = values.at(0).toObject();
+                keepTrackTranslation(value, current);
                 if (value["kind"] == "song") {
                     value["description"] = current.value("description").isUndefined()
                                                ? value["description"]
@@ -1223,6 +1232,7 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
 
     // 同一条目仍在当前视图中：原地刷新元数据，避免重置封面、百科或详情加载状态。
     auto updated = targetItem;
+    keepTrackTranslation(updated, current);
     if (current.value("kind") == "song") {
         if (updated.value("wiki").toString().isEmpty() && !current.value("wiki").toString().isEmpty()) {
             updated["wiki"] = current.value("wiki");

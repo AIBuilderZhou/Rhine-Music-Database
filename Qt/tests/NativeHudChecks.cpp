@@ -1150,6 +1150,7 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         music.keyword = "  breeze  ";
         auto matchedTrack = music.tracks.at(2).toObject();
         matchedTrack["title"] = "Sea Breeze";
+        matchedTrack["translatedTitle"] = "海风";
         music.tracks.replace(2, matchedTrack);
         auto artistMatch = music.tracks.at(3).toObject();
         artistMatch["artist"] = "Breeze";
@@ -1279,7 +1280,7 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         for (const auto &value : hud.commands) {
             const auto command = value.toArray();
             if (command.at(0) == "text") {
-                boldTitle |= command.at(1) == "Sea Breeze" && command.at(5) == "bold";
+                boldTitle |= command.at(1) == "Sea Breeze（海风）" && command.at(5) == "bold";
                 shiftedNumber |= command.at(1) == "03" && command.at(3) == rowY + 11. &&
                                  command.at(2).toDouble() >= stableRow["x"].toDouble() + 8;
             } else if (command.at(0) == "fill" && command.at(1) == yellow && command.at(5) == 2 &&
@@ -1370,7 +1371,8 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     registry.load(root, manifests);
     MusicLibrary music(&host, content);
     music.provider = music.api.provider = provider;
-    music.current = MusicData::item("song", "100", "示例歌曲", "示例歌手", provider);
+    music.current = MusicData::item("song", "100", "Sea Breeze", "示例歌手", provider);
+    music.current["translatedTitle"] = "海风";
     music.current["wiki"] = "曲风：摇滚\n影视节目：示例动画\n来源：音乐百科";
     const auto poster = QUrl::fromLocalFile(root + "/song-overview-mv-fixture.png").toString();
     QImage art(320, 180, QImage::Format_RGB32);
@@ -1422,7 +1424,8 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     };
     draw();
     const auto fullWidth = hud.m_songTextViewport.width();
-    if (!hasHudText(hud, "音乐百科") || !hasHudText(hud, "相关节目：示例动画") ||
+    if (!hasHudText(hud, "Sea Breeze（海风）") || !hasHudText(hud, "音乐百科") ||
+        !hasHudText(hud, "相关节目：示例动画") ||
         hasHudText(hud, "来源：音乐百科") || hasAction(hud.hits, "song-overview:mv") ||
         !wait([&] { return hasAction(hud.hits, "song-overview:mv"); }) ||
         hud.m_songTextViewport.width() >= fullWidth || resolvedVideo != "123" || commentsCalls != 0) {
@@ -1442,16 +1445,19 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     }
 
     music.current["id"] = "101";
+    music.current["title"] = "Sea Breeze（海风）";
     draw();
-    if (hasAction(hud.hits, "song-overview:mv") ||
+    if (!hasHudText(hud, "Sea Breeze（海风）") || hasAction(hud.hits, "song-overview:mv") ||
         !wait([&] { return hasHudText(hud, "点赞最多的评论"); }) ||
         commentSort != "hot" || hasHudText(hud, "先返回的评论")) {
         qCritical() << "Song overview did not replace the old poster with the hottest comment";
         return false;
     }
     music.current["id"] = "102";
+    music.current["title"] = "示例歌曲";
+    music.current.remove("translatedTitle");
     draw();
-    if (!wait([&] { return commentsCalls == 2; }) || hasHudText(hud, "热门评论 ↗") ||
+    if (!hasHudText(hud, "示例歌曲") || !wait([&] { return commentsCalls == 2; }) || hasHudText(hud, "热门评论 ↗") ||
         hasAction(hud.hits, "song-overview:mv") || hud.m_songTextViewport.width() != fullWidth ||
         versionsCalls != 3) {
         qCritical() << "Song overview did not reclaim the right column with no available preview";

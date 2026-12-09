@@ -319,6 +319,8 @@ export interface Track extends EntityRef, EntityExtensionFields {
     kind: 'song';
     key: string;
     title: string;
+    /** 中文译名（来源提供时填写）。 */
+    translatedTitle?: string;
     artist: string;
     artists: ArtistRef[];
     creatorID?: string;

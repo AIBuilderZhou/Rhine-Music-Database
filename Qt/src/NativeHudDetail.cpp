@@ -13,6 +13,19 @@
 #include <cmath>
 
 namespace {
+QString displayTrackTitle(const QJsonObject &track) {
+    const auto title = track["title"].toString();
+    const auto translation = track["translatedTitle"].toString().simplified();
+    if (translation.isEmpty() || title.trimmed() == translation) {
+        return title;
+    }
+    const auto suffix = QStringLiteral("（") + translation + QStringLiteral("）");
+    if (title.trimmed().endsWith(suffix) || title.trimmed().endsWith("(" + translation + ")")) {
+        return title;
+    }
+    return title + suffix;
+}
+
 struct SongWiki {
     QString source;
     QString text;
@@ -368,7 +381,7 @@ void NativeHud::songAlbumPanel(double x, double width) {
     for (int row = visible.first; row <= visible.last; ++row) {
         const auto song = music.tracks.at(row).toObject();
         const auto y = listTop + row * rowHeight - m_songTrackScroll;
-        const auto title = song["title"].toString();
+        const auto title = displayTrackTitle(song);
         const auto performer = song["artist"].toString();
         if (PlaybackQueue::identity(song) == current) {
             auto selected = ink();
@@ -615,7 +628,7 @@ void NativeHud::detail(double width, double opacity) {
     card.dark = dark;
     card.local = music.isLocal();
     card.id = item["id"].toString();
-    card.title = item["title"].toString();
+    card.title = paged ? displayTrackTitle(item) : item["title"].toString();
     card.textScale = textScale();
     const auto titleSize = paged ? std::min(32., 40. / card.textScale) : 32.;
     const auto titleLines =
