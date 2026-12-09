@@ -4334,28 +4334,34 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
         return false;
     }
 
-    // 校验 3 条双击判定边界：单击切页延迟不拦截双击、点空白清除候选、遵循系统时间/窗口逻辑坐标距离阈值。
+    // 校验 0.5s 单击引信与双击判定边界：开启双击时首次点击进入引信避免重复播放或切页，点空白清除候选，距离按窗口逻辑坐标判定。
     ArchiveDoubleClick detector;
-    if (detector.tap(2, 1000, {100., 100.}, 900, 5., true, true) !=
+    constexpr int fuseMs = ArchiveDoubleClick::DefaultFuseMs;
+    if (detector.tap(2, 1000, {100., 100.}, fuseMs, 5., true) !=
             ArchiveDoubleClick::Outcome::DeferSingleClick ||
-        detector.tap(2, 1700, {103., 104.}, 900, 5., true, true) !=
+        detector.tap(2, 1450, {103., 104.}, fuseMs, 5., true) !=
             ArchiveDoubleClick::Outcome::DoubleClick) {
-        qCritical() << "Double-click failed to respect 900ms interval, 5px logical distance, or deferred details click";
+        qCritical() << "Double-click failed within 0.5s fuse or logical distance threshold";
         return false;
     }
-    if (detector.tap(2, 2000, {100., 100.}, 900, 5., true, false) !=
-        ArchiveDoubleClick::Outcome::SingleClick) {
+    if (detector.tap(2, 2000, {100., 100.}, fuseMs, 5., true) !=
+        ArchiveDoubleClick::Outcome::DeferSingleClick) {
         return false;
     }
     detector.clear(); // 模拟点空白处清除候选
-    if (detector.tap(2, 2200, {100., 100.}, 900, 5., true, false) !=
-        ArchiveDoubleClick::Outcome::SingleClick) {
+    if (detector.tap(2, 2200, {100., 100.}, fuseMs, 5., true) !=
+        ArchiveDoubleClick::Outcome::DeferSingleClick) {
         qCritical() << "Blank tap did not clear double-click candidate";
         return false;
     }
-    if (detector.tap(2, 2300, {106., 100.}, 900, 5., true, false) !=
-        ArchiveDoubleClick::Outcome::SingleClick) {
+    if (detector.tap(2, 2300, {106., 100.}, fuseMs, 5., true) !=
+        ArchiveDoubleClick::Outcome::DeferSingleClick) {
         qCritical() << "Double-click exceeded logical distance threshold";
+        return false;
+    }
+    if (detector.tap(2, 3000, {100., 100.}, fuseMs, 5., false) !=
+        ArchiveDoubleClick::Outcome::SingleClick) {
+        qCritical() << "Disabled double-click should trigger single-click immediately";
         return false;
     }
     return true;

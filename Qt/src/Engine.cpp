@@ -2187,23 +2187,20 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                     }
                 }
                 const auto *hints = QGuiApplication::styleHints();
-                const int doubleClickMs = hints ? std::max(0, hints->mouseDoubleClickInterval()) : 400;
+                constexpr int fuseMs = ArchiveDoubleClick::DefaultFuseMs;
                 const double doubleClickDistance = hints ? std::max(0, hints->mouseDoubleClickDistance()) : 5.;
                 const double stageScale = m_height > 0. ? m_height / 1080. : 1.;
                 const QPointF logicalPoint = point * stageScale;
                 const bool hasDoubleClick = app->hud.hasArchiveDiscDoubleClickAction();
-                const bool deferSingleClick =
-                    app->hud.archiveDiscClickAction() == MusicLibrary::TrackAction::Details;
-                const auto outcome = m_archiveDoubleClick.tap(target, clock.elapsed(), logicalPoint,
-                                                              doubleClickMs, doubleClickDistance,
-                                                              hasDoubleClick, deferSingleClick);
+                const auto outcome = m_archiveDoubleClick.tap(target, clock.elapsed(), logicalPoint, fuseMs,
+                                                              doubleClickDistance, hasDoubleClick);
                 if (outcome == ArchiveDoubleClick::Outcome::DoubleClick) {
                     m_archiveClickTimer.stop();
                     m_archivePendingClick.reset();
                     app->hud.doubleClickArchiveDisc(target);
                 } else if (outcome == ArchiveDoubleClick::Outcome::DeferSingleClick) {
                     m_archivePendingClick = PendingArchiveClick{target, music.directory};
-                    m_archiveClickTimer.start(doubleClickMs);
+                    m_archiveClickTimer.start(fuseMs);
                 } else {
                     m_archiveClickTimer.stop();
                     m_archivePendingClick.reset();
