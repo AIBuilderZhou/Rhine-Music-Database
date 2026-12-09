@@ -458,6 +458,13 @@ if(RHINE_FFX_DX12_AVAILABLE)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_FSR3_DX12=1)
     target_compile_definitions(RhineCore PRIVATE RHINE_FSR3_DX12=1)
 endif()
+# 没有 Vulkan SDK 的开发机也要把 Vulkan 后端编进来，否则 main.cpp 的 __has_include
+# 判负、vulkanUsable() 恒假，程序会静默回退到平台默认后端。子模块只提供头文件；
+# 系统装了 SDK 时优先用系统版本，避免两套头文件混用。运行期是否有可用设备仍由
+# vulkanDeviceAvailable() 探测决定。
+if(NOT Vulkan_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
+    target_include_directories(RhineMusicDatabase PRIVATE third_party/vulkan-headers/include)
+endif()
 set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase PROPERTIES QT_RESOURCE_ALIAS
                                                                                            Main.qml)
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
@@ -890,6 +897,9 @@ if(WIN32)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_scaled_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -1168,6 +1178,15 @@ endif()
 add_test(NAME qt_native_hud_regression COMMAND RhineNativeHudRegression
                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_native_hud_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME qt_settings_category_highlight_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --settings-category-highlight)
+    set_tests_properties(qt_settings_category_highlight_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --archive-playback-source)
+set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -35,68 +35,6 @@ QString roundedRectPath(const QRectF &rect, double radius) {
         .arg(l + r - c)
         .arg(l);
 }
-
-QString roundedTrianglePath(double cx, double cy, double height, double radius, double direction) {
-    constexpr double halfSqrt3 = 0.8660254037844386;
-    constexpr double arcKappa = 0.769800358919501;
-    const double r = std::clamp(radius, 0.08, height * 0.28);
-    const double side = std::max(0.1, height - 2. * r);
-    const double width = halfSqrt3 * side + 2. * r;
-    const double kr = arcKappa * r;
-    const double d = direction < 0. ? -1. : 1.;
-    const auto px = [&](double lx) { return cx + d * lx; };
-    const auto py = [&](double ly) { return cy + ly; };
-
-    const double c1x = -width / 2. + r;
-    const double c1y = -side / 2.;
-    const double c2x = c1x;
-    const double c2y = side / 2.;
-    const double c3x = width / 2. - r;
-
-    const double l1x = -width / 2.;
-    const double l1y = c1y;
-    const double l2x = -width / 2.;
-    const double l2y = c2y;
-    const double u1x = c1x + 0.5 * r;
-    const double u1y = c1y - halfSqrt3 * r;
-    const double u3x = c3x + 0.5 * r;
-    const double u3y = -halfSqrt3 * r;
-    const double b3x = c3x + 0.5 * r;
-    const double b3y = halfSqrt3 * r;
-    const double b2x = c2x + 0.5 * r;
-    const double b2y = c2y + halfSqrt3 * r;
-
-    return QStringLiteral("M %1 %2 L %3 %4 "
-                          "C %5 %6 %7 %8 %9 %10 "
-                          "L %11 %12 "
-                          "C %13 %14 %15 %16 %17 %18 "
-                          "L %19 %20 "
-                          "C %21 %22 %23 %24 %1 %2 Z")
-        .arg(px(l2x), 0, 'f', 2)
-        .arg(py(l2y), 0, 'f', 2)
-        .arg(px(l1x), 0, 'f', 2)
-        .arg(py(l1y), 0, 'f', 2)
-        .arg(px(l1x), 0, 'f', 2)
-        .arg(py(l1y - kr), 0, 'f', 2)
-        .arg(px(u1x - halfSqrt3 * kr), 0, 'f', 2)
-        .arg(py(u1y - 0.5 * kr), 0, 'f', 2)
-        .arg(px(u1x), 0, 'f', 2)
-        .arg(py(u1y), 0, 'f', 2)
-        .arg(px(u3x), 0, 'f', 2)
-        .arg(py(u3y), 0, 'f', 2)
-        .arg(px(u3x + halfSqrt3 * kr), 0, 'f', 2)
-        .arg(py(u3y + 0.5 * kr), 0, 'f', 2)
-        .arg(px(b3x + halfSqrt3 * kr), 0, 'f', 2)
-        .arg(py(b3y - 0.5 * kr), 0, 'f', 2)
-        .arg(px(b3x), 0, 'f', 2)
-        .arg(py(b3y), 0, 'f', 2)
-        .arg(px(b2x), 0, 'f', 2)
-        .arg(py(b2y), 0, 'f', 2)
-        .arg(px(b2x - halfSqrt3 * kr), 0, 'f', 2)
-        .arg(py(b2y + 0.5 * kr), 0, 'f', 2)
-        .arg(px(l2x), 0, 'f', 2)
-        .arg(py(l2y + kr), 0, 'f', 2);
-}
 } // namespace
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
@@ -341,44 +279,6 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         commands.append(QJsonArray{"path", paths.value(name, paths["more"]), 1.5, resolved});
     }
     commands.append(QJsonArray{"restore"});
-}
-void ResponsiveHudCanvas::roundedSkipIcon(QPointF center, double height, double radius, double step,
-                                          double direction, QJsonArray color) {
-    const auto resolved = color.isEmpty() ? ink : color;
-    const double d = direction < 0. ? -1. : 1.;
-    commands.append(QJsonArray{
-        "fill-path", roundedTrianglePath(center.x() - d * step * .5, center.y(), height, radius, d), resolved});
-    commands.append(QJsonArray{
-        "fill-path", roundedTrianglePath(center.x() + d * step * .5, center.y(), height, radius, d), resolved});
-}
-void ResponsiveHudCanvas::roundedPlayButton(QPointF center, double height, bool playing, bool loading,
-                                           QJsonArray color) {
-    const auto resolved = color.isEmpty() ? ink : color;
-    if (loading) {
-        const double dot = std::max(4., height * .14);
-        const double gap = height * .28;
-        for (const double dx : {-gap, 0., gap}) {
-            commands.append(
-                QJsonArray{"ellipse", resolved, center.x() + dx - dot / 2., center.y() - dot / 2., dot, dot});
-        }
-        return;
-    }
-    if (!playing) {
-        commands.append(QJsonArray{
-            "fill-path", roundedTrianglePath(center.x(), center.y(), height, height * .075, 1.), resolved});
-        return;
-    }
-    const double barHeight = height * .96;
-    const double barWidth = height * .28;
-    const double barGap = height * .25;
-    const double barRadius = barWidth * .28;
-    const double leftX = center.x() - barGap / 2. - barWidth;
-    const double rightX = center.x() + barGap / 2.;
-    const double topY = center.y() - barHeight / 2.;
-    commands.append(
-        QJsonArray{"fill-path", roundedRectPath({leftX, topY, barWidth, barHeight}, barRadius), resolved});
-    commands.append(
-        QJsonArray{"fill-path", roundedRectPath({rightX, topY, barWidth, barHeight}, barRadius), resolved});
 }
 void ResponsiveHudCanvas::image(QString key, QRectF r) {
     if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {

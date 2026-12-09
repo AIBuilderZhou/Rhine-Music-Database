@@ -45,10 +45,6 @@ class PlaybackService : public QObject {
 #endif
     InterfaceSession m_interfaceSession;
     QTimer m_poll;
-    QTimer m_save;
-#ifdef Q_OS_WIN
-    QTimer m_seekSave;
-#endif
 #ifdef Q_OS_WIN
     QTimer m_interfaceDeadline;
 #endif

@@ -345,14 +345,20 @@ void NativeApplication::saveSession() {
         return;
     }
     const auto directory = AppStorage::dataDirectory();
-    QSaveFile file(directory + "/session.json");
+    const auto path = directory + "/session.json";
     const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;
     }
+    if (bytes == m_lastSavedSession && QFile::exists(path)) {
+        return;
+    }
+    QSaveFile file(path);
     if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
         !file.commit()) {
         qWarning("无法保存上次会话");
+        return;
     }
+    m_lastSavedSession = bytes;
 }

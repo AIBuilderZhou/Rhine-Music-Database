@@ -392,7 +392,7 @@ QRectF NativeHud::desktopSettingsViewport() const {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const double sidebar = desktopSettingsWide() ? SettingsSidebarWidth : 0.;
     return {bounds.x() + 24. + sidebar, bounds.y() + SettingsViewportTop, bounds.width() - 52. - sidebar,
-            SettingsViewportBottom - SettingsViewportTop};
+            bounds.height() - SettingsViewportTop};
 }
 
 QRectF NativeHud::desktopSettingsSearchRect() const {
@@ -759,7 +759,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
     fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
     QScopedValueRollback<bool> controls(m_modalControls, true);
     if (!expandedPreference.isEmpty()) {
-        hit(0, 0, m_settingsStageWidth, 984, "settings:dismiss-options", "收起选项");
+        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
     }
     const auto wide = desktopSettingsWide();
     if (wide) {
@@ -783,10 +783,12 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         const auto width = wide ? SettingsSidebarWidth - 18. : viewport.width();
         double y = viewport.top();
         for (const auto &item : SettingsCategories) {
-            const bool active =
-                !m_settingsShowCategories && item.id == m_settingsCategory && search.isEmpty();
+            // 所有分类走同一套画法，唯一区别是"是不是当前分类"。原来这里叠加了
+            // m_settingsShowCategories 与搜索态两个条件，非当前分类根本画不到底色块，
+            // 于是靠另一层画的焦点描边来区分，看起来就和「播放与音频」不一致（#124）。
+            const bool active = item.id == m_settingsCategory;
             if (active) {
-                fill(left, y, width, 56, soft);
+                fill(left, y, width, 56, fade(color, .16));
                 fill(left, y, 3, 56, accent);
             }
             const auto route = "settings:category:" + QString::fromLatin1(item.id);
@@ -881,36 +883,6 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         settingsScroll = 0.;
     }
 
-    if (!m_settingsFocus.isEmpty() && m_settingsFocus != "settings:search") {
-        QRectF focusRect;
-        if (settingsFocusControl) {
-            focusRect = *settingsFocusControl;
-        } else {
-            for (const auto &entry : hits) {
-                const auto element = entry.toObject();
-                if (element.value("action").toString() != m_settingsFocus) {
-                    continue;
-                }
-                focusRect = QRectF(element.value("x").toDouble(), element.value("y").toDouble(),
-                                   element.value("width").toDouble(),
-                                   element.value("height").toDouble());
-                break;
-            }
-        }
-        if (!focusRect.isEmpty() && (!settingsFocusControl || viewport.intersects(focusRect))) {
-            if (settingsFocusControl) {
-                save();
-                clip(viewport.left(), viewport.top(), viewport.width(), viewport.height());
-            }
-            fill(focusRect.left(), focusRect.top(), focusRect.width(), 2., accent);
-            fill(focusRect.left(), focusRect.bottom() - 2., focusRect.width(), 2., accent);
-            fill(focusRect.left(), focusRect.top(), 2., focusRect.height(), accent);
-            fill(focusRect.right() - 2., focusRect.top(), 2., focusRect.height(), accent);
-            if (settingsFocusControl) {
-                restore();
-            }
-        }
-    }
 }
 
 QStringList NativeHud::providerPlaylistEditors() const {

@@ -1,4 +1,5 @@
 #include "PlayerBar.h"
+#include "GlassPlayerBar.h"
 #include <QJsonObject>
 #include <algorithm>
 #include <cmath>
@@ -111,13 +112,23 @@ class Painter {
             drawing.commands.append(QJsonArray{"text", value, x, y, size * glyphs.textScale(), weight, 0, color});
         }
     }
-    void controls(const State &state, double x, double y) {
-        drawing.commands.append(QJsonArray{"save"});
-        drawing.commands.append(QJsonArray{"translate", x, y});
-        path("M -57 -9 L -69 0 L -57 9 Z M -73 -10 L -73 10", ink);
-        path("M 57 -9 L 69 0 L 57 9 Z M 73 -10 L 73 10", ink);
-        drawing.commands.append(QJsonArray{"restore"});
-        appendPlayButton(drawing.commands, state, {x, y}, 46, ink, paper);
+    void controls(const State &state, double x, double y, bool glass) {
+        if (glass) {
+            const QJsonArray color = ink.at(0).toDouble() >= .5 ? QJsonArray{1., 1., 1., 1.} : ink;
+            constexpr double iconScale = .8;
+            constexpr double skipHeight = GlassPlayerBar::SkipHeight * iconScale;
+            constexpr double playHeight = GlassPlayerBar::PlayHeight * iconScale;
+            GlassPlayerBar::appendSkipIcon(drawing.commands, {x - 67, y}, skipHeight, -1., color);
+            GlassPlayerBar::appendPlayIcon(drawing.commands, {x, y}, playHeight, state, color);
+            GlassPlayerBar::appendSkipIcon(drawing.commands, {x + 67, y}, skipHeight, 1., color);
+        } else {
+            drawing.commands.append(QJsonArray{"save"});
+            drawing.commands.append(QJsonArray{"translate", x, y});
+            path("M -57 -9 L -69 0 L -57 9 Z M -73 -10 L -73 10", ink);
+            path("M 57 -9 L 69 0 L 57 9 Z M 73 -10 L 73 10", ink);
+            drawing.commands.append(QJsonArray{"restore"});
+            appendPlayButton(drawing.commands, state, {x, y}, 46, ink, paper);
+        }
         hit({x - 89, y - 24, 44, 48}, "player:prev", "上一首");
         hit({x - 23, y - 23, 46, 46}, "player:toggle", state.playing ? "暂停" : "播放");
         hit({x + 45, y - 24, 44, 48}, "player:next", "下一首");
@@ -154,17 +165,19 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
             paint.drawing.commands.append(QJsonArray{"image", state.cover, x, coverTop, coverSize, coverSize});
         }
     } else {
+        const double discScale = std::min(1., heightScale);
+        const double discTop = row.center().y() - coverSize * discScale / 2.;
         const auto disc = [&](double dx, double dy, double diameter, const QJsonArray &color) {
-            const auto size = diameter * heightScale;
-            paint.drawing.commands.append(QJsonArray{"ellipse", color, x + dx * heightScale, yAt(dy),
-                                                     size, size});
+            const auto size = diameter * discScale;
+            paint.drawing.commands.append(
+                QJsonArray{"ellipse", color, x + dx * discScale, discTop + dy * discScale, size, size});
         };
-        disc(0, 21, 54, paint.line);
-        disc(2, 23, 50, paint.paper);
-        disc(10, 31, 34, paint.line);
-        disc(11, 32, 32, paint.paper);
-        disc(23, 44, 8, paint.ink);
-        disc(37, 27, 5, paint.amber);
+        disc(0, 0, 54, paint.line);
+        disc(2, 2, 50, paint.paper);
+        disc(10, 10, 34, paint.line);
+        disc(11, 11, 32, paint.paper);
+        disc(23, 23, 8, paint.ink);
+        disc(37, 6, 5, paint.amber);
     }
     const auto infoX = x + 74;
     const auto infoWidth = width - 74;
@@ -363,7 +376,7 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     song(paint, state, row.x() + 28, row, songWidth, cornerRadius);
     const auto centerY = row.center().y();
     favorite(paint, state, favoriteX, centerY);
-    paint.controls(state, center, centerY);
+    paint.controls(state, center, centerY, cornerRadius > 0.);
     const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
     sleepTimer(paint, state, lyricsX - 58, centerY);
     lyrics(paint, state, lyricsX, centerY);
@@ -377,8 +390,9 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
 }
 
 /** 共用歌曲信息、图标和命中坐标，外壳与进度条由各主题组合。 */
-Drawing renderControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs, double cornerRadius,
-                       const QJsonArray &muted, const QJsonArray &line, const QJsonArray &accent) {
+Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
+                            double cornerRadius, const QJsonArray &muted, const QJsonArray &line,
+                            const QJsonArray &accent) {
     Painter paint(glyphs, dark);
     if (!muted.isEmpty()) {
         paint.muted = muted;
@@ -401,7 +415,8 @@ Drawing render(const State &state, const QRectF &bounds, bool dark, Glyphs &glyp
         paint.chrome(state, bounds);
         y += HeaderHeight;
     }
-    const QRectF row(bounds.x(), y, bounds.width(), RowHeight);
+    const QRectF row(bounds.x(), y, bounds.width(),
+                     surface == Surface::Floating ? RowHeight : bounds.height());
     paintControls(paint, state, row);
     timeline(paint, state, row);
     output(paint, state, row);

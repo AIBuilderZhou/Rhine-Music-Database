@@ -21,8 +21,12 @@
 #include <QPointer>
 #include <array>
 #include <atomic>
+#include <optional>
 #ifdef Q_OS_DARWIN
 class AppleHudGlass;
+#endif
+#ifdef Q_OS_WIN
+class QShortcut;
 #endif
 class Engine : public QObject {
     Q_OBJECT
@@ -131,6 +135,9 @@ class Engine : public QObject {
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void toggleFullscreen();
+#ifdef Q_OS_WIN
+    bool nativeFullscreenRequested() const;
+#endif
     Q_INVOKABLE void minimizeWindow();
     // FG 路径呈现层是裸 QWindow（无 QQuickWindow），所以这里只要求 QWindow。
     void setWindow(QWindow *window, QQuickWindow *renderWindow = nullptr);
@@ -583,10 +590,19 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    QMetaObject::Connection m_playerScreenChanged;
+    QMetaObject::Connection m_playerScreenGeometryChanged;
+#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
+#ifdef Q_OS_WIN
+    void syncWindowCorners();
+    std::optional<bool> m_fullscreenTarget;
+    QPointer<QShortcut> m_fullscreenShortcut;
+#endif
     QString m_loginMethod;
     QString m_cover;
     QImage m_coverImage;

@@ -313,8 +313,8 @@ host 包成 Promise，非允许 code 会 reject 并附带 `safeLoginDetails`。�
 
 ## 6. 统一模型与校验
 
-worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`，`request` 与原始路由除外。
-校验失败会变成结构化错误，所以返回值必须严格符合模型。
+worker 在每个 native operation 返回后先归一化可缺失的平台元数据，再调用 `models.cjs` 的
+`assertValid`；`request` 与原始路由除外。校验失败会变成结构化错误，所以其余字段必须严格符合模型。
 
 ### 6.1 Entity / Track / Album / Artist / Playlist
 
@@ -325,7 +325,7 @@ worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`
 - `id`、`key`：`key` 必须是 `<provider>:<kind>:<id>` 形式
 - `title`
 - `artist`：单一展示字符串
-- `artists[]`：`{id, name}` 数组，可为空
+- `artists[]`：`{id, name}` 数组，可为空；空或纯空白的 `name` 会被宿主移除，而不是拒绝整页数据
 
 常用可选字段：`creatorID`、`albumID`、`album`、`albumAudioID`、`mediaId`、`cover`、`description`、
 `wiki`、`date`、`duration`（毫秒）、`trackCount`、`mvID`、`special`、`owned`、`dirId`、`listid`、

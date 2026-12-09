@@ -107,6 +107,7 @@ API_AVAILABLE(ios(26.0))
 @interface RhineHudMiniPlayer : UIView {
     UIButton *_details;
     UIButton *_play;
+    NSString *_playSymbol;
     UIButton *_next;
     UIImageView *_artwork;
     UILabel *_title;
@@ -136,7 +137,10 @@ API_AVAILABLE(ios(26.0))
     _next.tintColor = UIColor.labelColor;
 
     _artwork = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
-    _artwork.contentMode = UIViewContentModeScaleAspectFill;
+    _artwork.contentMode = UIViewContentModeCenter;
+    _artwork.preferredSymbolConfiguration =
+        [UIImageSymbolConfiguration configurationWithPointSize:16. weight:UIImageSymbolWeightMedium];
+    _artwork.backgroundColor = UIColor.tertiarySystemFillColor;
     _artwork.clipsToBounds = YES;
     _artwork.layer.cornerRadius = 6.;
     _artwork.tintColor = UIColor.secondaryLabelColor;
@@ -193,15 +197,25 @@ API_AVAILABLE(ios(26.0))
     _play.enabled = state.hasTrack;
     _next.enabled = state.hasTrack;
     NSString *symbol = [NSString stringWithUTF8String:state.playSymbol()];
-    [_play setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    if (![_playSymbol isEqualToString:symbol]) {
+        _playSymbol = symbol;
+        [_play setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    }
+    const auto pose = state.loading ? GlassPlayPose{} : state.playPose.value_or(GlassPlayPose{});
+    _play.imageView.transform = CGAffineTransformMakeScale(pose.scale, pose.scale);
+    _play.imageView.alpha = pose.opacity * std::max(pose.pauseMix, 1. - pose.pauseMix);
     _play.accessibilityLabel = [NSString stringWithUTF8String:state.playLabel()];
     if (artwork.cacheKey() != _coverKey) {
         _coverKey = artwork.cacheKey();
         if (CGImageRef pixels = artwork.toCGImage()) {
             _artwork.image = [UIImage imageWithCGImage:pixels];
+            _artwork.contentMode = UIViewContentModeScaleAspectFill;
+            _artwork.backgroundColor = UIColor.clearColor;
             CGImageRelease(pixels);
         } else {
             _artwork.image = [UIImage systemImageNamed:@"music.note"];
+            _artwork.contentMode = UIViewContentModeCenter;
+            _artwork.backgroundColor = UIColor.tertiarySystemFillColor;
         }
     }
 }

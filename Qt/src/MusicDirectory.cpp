@@ -57,6 +57,10 @@ void MusicLibrary::setDirectorySort(QString field, bool descending) {
 }
 
 QString MusicLibrary::collectionPlaybackKey(const QJsonObject &item) const {
+    const auto id = item["id"].toString();
+    if (item["virtual"].toBool() && id.startsWith("archive:source:")) {
+        return id;
+    }
     auto key = archiveItemKey(item);
     if (!key.isEmpty() && item["virtual"].toBool()) {
         key += ":" + item["title"].toString();
@@ -77,8 +81,10 @@ bool MusicLibrary::directoryIsPlaybackSource() const {
 
 void MusicLibrary::playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart) {
     rememberArchivePlaybackSource(directory);
+    const auto key = collectionPlaybackKey(directory->item);
+    const bool temporary = directory->item["virtual"].toBool() && !key.startsWith("archive:source:");
     player.play(song, source.items, std::nullopt, false, std::nullopt,
-                MusicPlayer::CollectionSource{collectionPlaybackKey(directory->item), source.ids, restart});
+                MusicPlayer::CollectionSource{key, source.ids, restart, temporary});
 }
 
 /** 从当前歌单显示顺序播放指定曲目，沿用“单曲播放”对队列的替换或保留规则。 */
@@ -378,6 +384,22 @@ void MusicLibrary::openSongArtist(int index) {
     if (!artist.isEmpty() && identifier.match(artist["id"].toString()).hasMatch()) {
         enterDirectory(
             MusicData::item("artist", artist["id"].toString(), artist["name"].toString(), {}, provider));
+    }
+}
+
+/** 切回竖屏槽位时沿用当前目录曲目，避免物理槽位被当成用户翻页。 */
+void MusicLibrary::anchorDirectorySelectionToSlot(int physical) {
+    if (!directory || directoryInfo || directory->index < 0 || directory->index >= directory->songs.size()) {
+        return;
+    }
+    for (int lane = 0; lane < int(physicalSlots.size()); ++lane) {
+        const auto row = int(physicalSlots[lane].indexOf(physical));
+        if (row >= 0) {
+            directory->anchor = (lane * 8 + row - directory->index % 40 + 40) % 40;
+            selectedLane = lane;
+            selectedPhysical = physical;
+            return;
+        }
     }
 }
 

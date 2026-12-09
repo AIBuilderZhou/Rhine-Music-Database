@@ -48,5 +48,6 @@ class NativeApplication : public QObject {
     void traceProtectedStartup(const char *event) const;
     void finishDesktopStartup();
     QString m_startupDetailKey;
+    QByteArray m_lastSavedSession;
     void playViewerTransition(bool wasVisible);
 };

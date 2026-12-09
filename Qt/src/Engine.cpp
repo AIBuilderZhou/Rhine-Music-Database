@@ -10,6 +10,11 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "RhiScene.h"
+#ifdef Q_OS_WIN
+#include "WindowsRoundedCorners.h"
+#include <QScopedValueRollback>
+#include <QShortcut>
+#endif
 #include "fg/FgCapability.h"
 #include "fg/FgStats.h"
 #include "render/MemoryProbe.h"
@@ -1131,6 +1136,12 @@ void Engine::resize(double width, double height) {
     }
     m_width = width;
     m_height = height;
+    // 竖屏/紧凑布局下关闭桌面版档案列：它那套换页路径与竖屏导航不是同一套状态机，
+    // 快速点击（返回打断动画未结束就点页签）会出现「点了页签但页面没换」（issue #134）。
+    // 竖屏改用移动端同一套处理，和平台上其它桌面档案功能的门控保持一致。
+    if (app && !PlatformFeatures::isIPad()) {
+        app->music.setDesktopArchiveEnabled(m_width >= m_height);
+    }
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
     const bool nextCompact = (width / (height / 1080.)) < 1080.;
@@ -1217,6 +1228,12 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#ifdef Q_OS_WIN
+    if (m_window && m_window != window) {
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+    }
+    delete m_fullscreenShortcut.data();
+#endif
 #ifdef Q_OS_DARWIN
     if (m_window != window || !m_appleHudGlass) {
         m_appleHudGlass = window ? std::make_unique<AppleHudGlass>([this](QString route) {
@@ -1228,6 +1245,32 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_WIN
+    if (window) {
+        // The MV window has its own F11 shortcut.
+        m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+                Qt::UniqueConnection);
+        syncWindowCorners();
+    }
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    disconnect(m_playerScreenChanged);
+    disconnect(m_playerScreenGeometryChanged);
+    if (window) {
+        const auto watchScreen = [this](QScreen *screen) {
+            disconnect(m_playerScreenGeometryChanged);
+            if (screen) {
+                m_playerScreenGeometryChanged =
+                    connect(screen, &QScreen::geometryChanged, this, [this] { wake(false); });
+            }
+            wake(false);
+        };
+        m_playerScreenChanged = connect(window, &QWindow::screenChanged, this, watchScreen);
+        watchScreen(window->screen());
+    }
+#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -1257,11 +1300,32 @@ void Engine::minimizeWindow() {
     m_window->setWindowStates(m_window->windowStates() | Qt::WindowMinimized);
     m_window->setVisible(true);
 }
+
+#ifdef Q_OS_WIN
+bool Engine::nativeFullscreenRequested() const {
+    return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
+}
+
+void Engine::syncWindowCorners() {
+    if (m_window) {
+        const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
+        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+    }
+}
+#endif
+
 void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
-    if (m_window->visibility() == QWindow::FullScreen) {
+#ifdef Q_OS_WIN
+    const bool fullscreen = nativeFullscreenRequested();
+    // Win32 sends WM_NCCALCSIZE before Qt publishes the new window state.
+    const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{!fullscreen});
+#else
+    const bool fullscreen = m_window->visibility() == QWindow::FullScreen;
+#endif
+    if (fullscreen) {
         m_window->setVisibility(m_windowedVisibility);
     } else {
         m_windowedVisibility =
@@ -1610,12 +1674,15 @@ bool Engine::archiveInputHit(QPointF point) const {
 }
 
 void Engine::syncArchiveScene() {
-    const auto &music = app->music;
+    auto &music = app->music;
     const bool active = music.desktopArchiveViewing();
     if (!active) {
         if (m_archiveScene) {
             cancelArchiveInput();
             scene.clearArchiveColumns();
+            if (!music.desktopArchiveEnabled()) {
+                music.anchorDirectorySelectionToSlot(scene.selection());
+            }
             m_archiveDirty = true;
         }
         m_archiveScene = false;
@@ -2407,6 +2474,10 @@ void Engine::step(double time) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto *screen = m_window ? m_window->screen() : nullptr;
+    app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
+#endif
     const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
@@ -3076,6 +3147,66 @@ int Engine::selfTest() {
         }
     }
 #if !RHINE_MOBILE
+    const auto compactArchiveNavigation = [&] {
+        Engine probe(root(), true);
+        auto &music = probe.app->music;
+        auto &hud = probe.app->hud;
+        double time = 2.;
+        const auto advance = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                time += 1. / 60.;
+                probe.step(time);
+            }
+        };
+        probe.resize(1280, 720);
+        probe.scene.setMode("archive");
+        advance(1);
+        if (!music.desktopArchiveViewing()) {
+            qCritical() << "Landscape must start with desktop archive navigation";
+            return false;
+        }
+        probe.resize(393, 852);
+        advance(1);
+        if (music.desktopArchiveEnabled() || !probe.m_frame["mobileHud"].toBool()) {
+            qCritical() << "Portrait must use compact archive navigation";
+            return false;
+        }
+        music.discover->items = {
+            MusicData::item("song", "compact-nav", "Compact navigation", {}, music.provider)};
+        if (!music.openDaily() || !music.directory || music.directory->item["id"] != "daily") {
+            qCritical() << "Compact daily recommendations must open a directory";
+            return false;
+        }
+        advance(90);
+        probe.action("open");
+        advance(90);
+        if (probe.scene.mode() != "detail" || probe.m_frame["detail"].toDouble() < .9) {
+            qCritical() << "Compact song detail did not open before testing back navigation";
+            return false;
+        }
+        probe.action("back");
+        advance(1);
+        if (probe.scene.mode() != "archive" || probe.m_frame["detail"].toDouble() <= 0.) {
+            qCritical() << "Compact tab input must be tested during the return animation";
+            return false;
+        }
+        probe.action("search");
+        advance(45);
+        if (hud.state()["modal"] != "search" || hud.state()["closing"].toBool() ||
+            probe.scene.mode() != "archive") {
+            qCritical() << "Search tab was lost while returning from compact song detail";
+            return false;
+        }
+        probe.resize(900, 900);
+        advance(1);
+        if (!music.desktopArchiveEnabled()) {
+            qCritical() << "Square window must restore desktop archive navigation";
+            return false;
+        }
+        return true;
+    };
+    ok &= compactArchiveNavigation();
+
     app->music.setDesktopArchiveEnabled(true);
     const QJsonObject song{{"kind", "song"}, {"id", "archive-hold"}, {"title", "Archive hold"},
                            {"key", "archive-hold"}, {"provider", app->music.provider}};
@@ -3478,7 +3609,8 @@ int Engine::selfTest() {
             qCritical() << "Opening the playing song did not locate its original source rack";
             return false;
         }
-        music.player.current = searchSong;
+        music.player.queue.syncSnapshot({discoveredSong, searchSong}, 0);
+        probe.action("player:next");
         probe.action("player:detail");
         if (!checkSpine(searchSong)) {
             return false;
@@ -3495,9 +3627,28 @@ int Engine::selfTest() {
             qCritical() << "Transparent cover viewer did not draw the focused spine";
             return false;
         }
+        const auto portraitFolder = music.directory;
+        const auto portraitIndex = music.libraryIndex();
         probe.resize(393, 852);
-        if (!checkSpine(searchSong, true) || !probe.m_frame["mobileHud"].toBool()) {
+        const bool portraitSpineMatches = checkSpine(searchSong, true);
+        if (music.desktopArchiveEnabled() || music.directory != portraitFolder ||
+            music.libraryIndex() != portraitIndex || music.current["key"] != searchSong["key"] ||
+            music.player.current["key"] != searchSong["key"]) {
+            qCritical() << "Portrait resize changed the selected song or directory position"
+                        << music.current["key"] << music.player.current["key"]
+                        << portraitIndex << music.libraryIndex();
+            return false;
+        }
+        if (!portraitSpineMatches || !probe.m_frame["mobileHud"].toBool() ||
+            !probe.m_frame["viewer"].toBool() ||
+            music.archiveSlotSpines().value(probe.scene.selection())["key"] != searchSong["key"]) {
             qCritical() << "Portrait transparent spine must keep cover color without its title";
+            return false;
+        }
+        probe.action("viewer:close");
+        time += .3;
+        if (!checkSpine(searchSong, true) || probe.m_frame.value("viewer").toBool()) {
+            qCritical() << "Closing the portrait cover viewer must return to the same song";
             return false;
         }
 

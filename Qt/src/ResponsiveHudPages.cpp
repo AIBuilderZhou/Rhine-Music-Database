@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include "ProviderRegistry.h"
 #include <algorithm>
@@ -366,7 +367,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         const double blockCenterY = (titleY + artistY + artistSize) * .5;
         const double likeTop = blockCenterY - likeSize * .5;
         c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
-               liked.toBool() ? c.amber : c.ink);
+               liked.toBool() ? c.likedColor() : c.ink);
         if (infoOut > .05) {
             for (const auto &action : model.primaryActions) {
                 if (action.route == "music:like") {
@@ -435,7 +436,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.text(playbackFailed ? m_player.status : model.artist, 80, layout.infoTop + 28., 11, 252,
                "regular", c.muted);
         c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
-               liked.toBool() ? c.amber : c.ink);
+               liked.toBool() ? c.likedColor() : c.ink);
         if (infoIn > .5) {
             for (const auto &action : model.primaryActions) {
                 if (action.route == "music:like") {
@@ -530,9 +531,13 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 c.centered(qualityDisplay, 196.5, badgeRect.center().y(), 9.5, "demibold", badgeFg);
             }
             const double centerY = layout.transportTop + 38.;
-            c.roundedSkipIcon({85., centerY}, 23.4, 1.82, 20., -1., playedColor);
-            c.roundedPlayButton({196.5, centerY}, 36.4, playing, current && m_player.loading, playedColor);
-            c.roundedSkipIcon({308., centerY}, 23.4, 1.82, 20., 1., playedColor);
+            const PlayerBar::State idlePlayer;
+            GlassPlayerBar::appendSkipIcon(c.commands, {85., centerY}, GlassPlayerBar::SkipHeight, -1.,
+                                           playedColor);
+            GlassPlayerBar::appendPlayIcon(c.commands, {196.5, centerY}, GlassPlayerBar::PlayHeight,
+                                           current ? m_player : idlePlayer, playedColor);
+            GlassPlayerBar::appendSkipIcon(c.commands, {308., centerY}, GlassPlayerBar::SkipHeight, 1.,
+                                           playedColor);
             c.hit({57., centerY - 26., 56., 52.}, "player:prev", "上一首");
             c.hit({160., centerY - 32., 73., 64.}, current ? "player:toggle" : "music:play",
                   playing ? "暂停" : "播放");
