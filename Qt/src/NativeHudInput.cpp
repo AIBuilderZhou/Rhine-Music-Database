@@ -146,12 +146,15 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
     auto &music = *m_music;
     if (modal == "settings") {
         const auto bounds = modalBounds(width);
+        const double viewportHeight = desktopSettingsOpen() ? desktopSettingsViewport().height()
+                                                            : SettingsViewportBottom - SettingsViewportTop;
         const auto localY = y - motion.offset;
         if (!closing && x >= bounds.x() + 53 && x <= bounds.right() - 53 &&
-            localY >= bounds.top() + SettingsViewportTop && localY <= bounds.top() + SettingsViewportBottom) {
+            localY >= bounds.top() + SettingsViewportTop &&
+            localY <= bounds.top() + SettingsViewportTop + viewportHeight) {
             settingsScroll =
                 HudScroll::applyWheel(settingsScroll, settingsContentBottom - SettingsViewportTop,
-                                      SettingsViewportBottom - SettingsViewportTop, distance, step, 66.);
+                                      viewportHeight, distance, step, 66.);
         }
         return;
     }

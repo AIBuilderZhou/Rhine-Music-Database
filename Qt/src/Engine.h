@@ -590,6 +590,10 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    QMetaObject::Connection m_playerScreenChanged;
+    QMetaObject::Connection m_playerScreenGeometryChanged;
+#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
 #endif

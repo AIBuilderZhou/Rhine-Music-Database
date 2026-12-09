@@ -1255,6 +1255,22 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
         syncWindowCorners();
     }
 #endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    disconnect(m_playerScreenChanged);
+    disconnect(m_playerScreenGeometryChanged);
+    if (window) {
+        const auto watchScreen = [this](QScreen *screen) {
+            disconnect(m_playerScreenGeometryChanged);
+            if (screen) {
+                m_playerScreenGeometryChanged =
+                    connect(screen, &QScreen::geometryChanged, this, [this] { wake(false); });
+            }
+            wake(false);
+        };
+        m_playerScreenChanged = connect(window, &QWindow::screenChanged, this, watchScreen);
+        watchScreen(window->screen());
+    }
+#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -2458,6 +2474,10 @@ void Engine::step(double time) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto *screen = m_window ? m_window->screen() : nullptr;
+    app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
+#endif
     const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
