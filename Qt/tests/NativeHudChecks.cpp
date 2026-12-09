@@ -5912,29 +5912,37 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     return containsText(QStringLiteral("检索失败")) && !containsText(accountNotice);
 }
 
+struct SearchProviderFixture {
+    QString root;
+    QJsonArray manifests;
+
+    SearchProviderFixture(const QString &path, const QJsonObject &fixture) : root(path) {
+        auto &registry = ProviderRegistry::instance();
+        for (const auto &id : registry.ids()) {
+            const auto manifest = registry.manifest(id);
+            if (!manifest.isEmpty()) {
+                manifests.append(QJsonObject{{"manifest", manifest}});
+            }
+        }
+        registry.load(root, {QJsonObject{{"manifest", fixture}}});
+    }
+
+    ~SearchProviderFixture() {
+        ProviderRegistry::instance().load(root, manifests);
+    }
+};
+
 bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
-    const auto manifestFixture = QJsonObject{
-        {"id", "netease"},
-        {"display", QJsonObject{{"name", "网易云音乐"}}},
-        {"capabilities", QJsonObject{{"search", true}, {"likedAlbums", true}}},
-        {"operations", QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}}}};
-    auto &registry = ProviderRegistry::instance();
-    QJsonArray existing;
-    for (const auto &id : registry.ids()) {
-        const auto manifest = registry.manifest(id);
-        if (!manifest.isEmpty()) {
-            existing.append(QJsonObject{{"manifest", manifest}});
-        }
-    }
-    struct RestoreRegistry {
-        QString root;
-        QJsonArray manifests;
-        ~RestoreRegistry() {
-            ProviderRegistry::instance().load(root, manifests);
-        }
-    } restore{root, existing};
-    registry.load(root, {QJsonObject{{"manifest", manifestFixture}}});
+    const SearchProviderFixture providers(
+        root,
+        {{"id", "netease"},
+         {"display", QJsonObject{{"name", "网易云音乐"}}},
+         {"capabilities", QJsonObject{{"search", true},
+                                      {"likedAlbums", true},
+                                      {"playlistManagement", QJsonObject{{"renamePlaylist", true}}}}},
+         {"operations",
+          QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}, {"mutate", true}}}});
 
     QTemporaryDir artwork;
     const auto coverPath = artwork.filePath("cover.png");
@@ -5961,13 +5969,16 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     delayed["id"] = "3";
     delayed["key"] = item("song", "3", {})["key"];
     delayed["title"] = "Delayed Track";
-    const auto playlist = item("playlist", "100", "Indexed Shelf");
+    auto playlist = item("playlist", "100", "Indexed Shelf");
+    playlist["creatorID"] = "search-account";
     const auto album = item("album", "44", "Spotlight Album");
     const auto page = [](QJsonArray items) {
         return QJsonObject{
             {"items", items}, {"rawCount", items.size()}, {"total", items.size()}, {"more", false}};
     };
     QList<qint64> indexRequests;
+    QList<int> retrySongOffsets;
+    int retryAlbumRequests = 0;
     QStringList playbackRequests;
     QElapsedTimer clock;
     clock.start();
@@ -5981,6 +5992,22 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
             } else if (args.at(1) == "song" && args.at(0) == "Delayed") {
                 reply = page({delayed});
             } else if (args.at(1) == "album" && args.at(0) == "Spotlight") {
+                reply = page({album});
+            } else if (args.at(1) == "song" && args.at(0) == "Retry") {
+                const auto offset = args.at(2).toInt();
+                retrySongOffsets.append(offset);
+                if (offset == 0) {
+                    auto firstPage = page({first});
+                    firstPage["more"] = true;
+                    reply = firstPage;
+                } else if (retrySongOffsets.size() == 2) {
+                    return QJsonObject{
+                        {"body", QJsonObject{{"code", 503}, {"message", "test search unavailable"}}}};
+                } else {
+                    reply = page({delayed});
+                }
+            } else if (args.at(1) == "album" && args.at(0) == "Retry") {
+                ++retryAlbumRequests;
                 reply = page({album});
             } else {
                 reply = page({});
@@ -6005,6 +6032,9 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
             reply = QJsonArray{last};
         } else if (operation == "playback") {
             playbackRequests.append(args.at(0).toObject()["id"].toString());
+        } else if (operation == "mutate" && args.at(0) == "/playlist/name/update") {
+            playlist["title"] = args.at(1).toObject()["name"];
+            reply = QJsonObject{{"name", playlist["title"]}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
     };
@@ -6135,6 +6165,47 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Spotlight Enter did not wait for the first online candidate" << playbackRequests;
         return false;
     }
+    hud.openModal("search");
+    hud.setQuery("Retry", true);
+    if (!waitFor([&] { return music.searchCanRetry(); }) || retrySongOffsets != QList<int>{0, 1}) {
+        qCritical() << "Spotlight did not report the failed second song page" << retrySongOffsets;
+        return false;
+    }
+    hud.draw(frame, 520., 13.);
+    if (!hasAction(hud.hits, "music:search-retry") || music.lists[0].size() != 2) {
+        qCritical() << "Spotlight did not retain partial results and expose retry";
+        return false;
+    }
+    hud.action("music:search-retry");
+    if (!waitFor([&] { return !music.searchLoading && music.lists[0].size() == 3; }) ||
+        retrySongOffsets != QList<int>{0, 1, 1} || retryAlbumRequests != 1 || music.searchCanRetry()) {
+        qCritical() << "Spotlight retry did not resume only the failed category at its original offset"
+                    << retrySongOffsets << retryAlbumRequests;
+        return false;
+    }
+
+    music.searchAll("Indexed Shelf", false);
+    if (!music.lists[2].isEmpty() || music.lists[0].size() != 1 ||
+        music.lists[0].first().toObject()["id"] != playlist["id"]) {
+        qCritical() << "Search rename fixture requires a playlist known only to the index";
+        return false;
+    }
+    music.enterDirectory(music.lists[0].first().toObject());
+    if (!waitFor([&] { return music.directory && music.directory->item["id"] == playlist["id"]; })) {
+        qCritical() << "Search rename fixture could not open the indexed playlist";
+        return false;
+    }
+    bool renamed = false;
+    music.playlistForm("rename", "Renamed Shelf", playlist["id"].toString(), [&](bool ok) { renamed = ok; });
+    if (!waitFor([&] { return renamed; }) || !music.lists[0].isEmpty()) {
+        qCritical() << "Spotlight kept the old playlist name after rename";
+        return false;
+    }
+    music.searchAll("Renamed Shelf", false);
+    if (music.lists[0].size() != 1 || music.lists[0].first().toObject()["title"] != playlist["title"]) {
+        qCritical() << "Spotlight did not index the new name of a playlist opened from search";
+        return false;
+    }
     return true;
 }
 
@@ -6145,6 +6216,9 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         return false;
     }
     Host host(root, true);
+    const SearchProviderFixture providers(root, {{"id", "netease"},
+                                                 {"capabilities", QJsonObject{{"search", true}}},
+                                                 {"operations", QJsonObject{{"search", true}}}});
     const auto query = QStringLiteral("Siren Spotlight");
     const auto artist = QJsonObject{{"id", "siren-spotlight-artist"}, {"name", query + " Ensemble"}};
     auto album = MusicData::item("album", "62001", query + " Album", artist["name"].toString(), "siren");
@@ -6159,6 +6233,7 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
     second["key"] = "siren:song:62003";
     second["title"] = "Second Movement";
     int catalogRequests = 0;
+    int onlineRequests = 0;
     QStringList playbackRequests;
     host.fixture = [&](const QString &route, const QJsonObject &params) {
         QJsonValue value;
@@ -6167,6 +6242,10 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
                 return QJsonObject{{"body", QJsonObject{{"code", 503}, {"message", "test catalog unavailable"}}}};
             }
             value = QJsonObject{{"songs", QJsonArray{first, second}}, {"albums", QJsonArray{album}}};
+        } else if (route == "/native/netease/search") {
+            ++onlineRequests;
+            const auto other = MusicData::item("song", "99999", query, {}, "netease");
+            value = QJsonObject{{"items", QJsonArray{other}}, {"rawCount", 1}, {"more", false}};
         } else if (route == "/native/siren/playback") {
             playbackRequests.append(params["args"].toArray().at(0).toObject()["id"].toString());
         } else if (route == "/native/siren/detail") {
@@ -6225,8 +6304,9 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         return false;
     }
     if (!waitFor([&] { return !playbackRequests.isEmpty(); }) || catalogRequests != 2 ||
-        playbackRequests != QStringList{first["id"].toString()} || music.player.current["id"] != first["id"] ||
-        !hud.closing) {
+        playbackRequests != QStringList{first["id"].toString()} ||
+        music.player.current["id"] != first["id"] || !hud.closing || onlineRequests != 0 ||
+        music.provider != "siren") {
         qCritical() << "Siren Enter did not play the first song after the catalog arrived" << playbackRequests;
         return false;
     }
@@ -6252,6 +6332,16 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
     if (!hasAction(hud.hits, resultAction(album)) || hasAction(hud.hits, resultAction(first)) ||
         hasAction(hud.hits, resultAction(second))) {
         qCritical() << "Siren album tag did not filter the result list";
+        return false;
+    }
+    // A stale action must not switch sources even if an old row is still present.
+    const auto queue = music.player.queue.items();
+    const auto foreign = MusicData::item("album", "99998", query, {}, "netease");
+    music.lists[0].append(foreign);
+    hud.action(resultAction(foreign));
+    if (music.provider != "siren" || music.player.current["id"] != first["id"] ||
+        music.player.queue.items() != queue) {
+        qCritical() << "Spotlight stale result switched sources and interrupted playback";
         return false;
     }
     return true;

@@ -362,7 +362,7 @@ Item {
                         }
                     }
                     onPressed: {
-                        if (modelData.action.startsWith("music:search-tag:")) {
+                        if (modelData.action.startsWith("music:search-tag:") || modelData.action === "music:search-retry") {
                             searchInput.forceActiveFocus();
                         } else {
                             inputLayer.forceActiveFocus();

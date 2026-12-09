@@ -141,6 +141,7 @@ class MusicLibrary : public QObject {
     void searchAll(QString text, bool commit = true);
     void loadMoreSearch(const QString &tag);
     bool searchHasMore(const QString &tag) const;
+    bool searchCanRetry() const;
     QString searchOnlineName() const;
     QJsonObject searchIndexProgress() const;
     void suggest(QString text);
@@ -451,7 +452,7 @@ class MusicLibrary : public QObject {
     QJsonArray m_searchOnlineMatches;
     std::array<QJsonArray, 4> m_searchLibraryLanes;
     QJsonArray m_searchLibraryMatches;
-    void loadSearchPages(const QString &tag);
+    void loadSearchPages(const QString &tag, bool retryFailed = false);
     void refreshSearchLibrary();
     QJsonArray sirenArtistMatches(const QString &query) const;
     void mergeSearchResults();

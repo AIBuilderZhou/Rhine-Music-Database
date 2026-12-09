@@ -82,6 +82,9 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
     }
     auto &music = *m_music;
     const auto source = selected["provider"].toString(music.provider);
+    if (PlatformFeatures::DesktopMusicSearch && source != music.provider) {
+        return false;
+    }
     QJsonArray songs;
     for (const auto &row : rows(0)) {
         const bool sameSource = row.value["provider"].toString(music.provider) == source;
@@ -98,14 +101,8 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
         suspendLyricsControls();
         m_lyricsBrowse.reset();
     }
-    const auto title = music.keyword.isEmpty() ? QStringLiteral("检索")
-                                               : QStringLiteral("检索 · %1").arg(music.keyword);
-    if (PlatformFeatures::DesktopMusicSearch && source != music.provider) {
-        music.switchProvider(source);
-        if (music.provider != source) {
-            return false;
-        }
-    }
+    const auto title =
+        music.keyword.isEmpty() ? QStringLiteral("检索") : QStringLiteral("检索 · %1").arg(music.keyword);
     bool opened = music.openArchiveSnapshot(title, songs, selected, play);
     if (opened) {
         music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
@@ -243,6 +240,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         const auto selected = music.lists[lane].at(index).toObject();
+        const bool spotlight = lane == 0 && spotlightSearchOpen();
+        if (spotlight && selected["provider"].toString(music.provider) != music.provider) {
+            return;
+        }
         const bool archiveSong = music.desktopArchiveEnabled() && lane == 0 && selected["kind"] == "song";
         if (name == "search-play" || archiveSong) {
             if (PlatformFeatures::DesktopMusicSearch || archiveSong) {
@@ -257,19 +258,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             suspendLyricsControls();
             m_lyricsBrowse.reset();
         }
-        const auto source = selected["provider"].toString(music.provider);
-        const bool spotlight = lane == 0 && spotlightSearchOpen();
-        if (spotlight && source != music.provider) {
-            if (selected["kind"] == "song") {
-                playSearchResult(selected, true);
-                return;
-            }
-            music.switchProvider(source);
-            if (music.provider != source) {
-                return;
-            }
-            music.enterDirectory(selected);
-        } else if (spotlight && selected["kind"] != "song") {
+        if (spotlight && selected["kind"] != "song") {
             music.enterDirectory(selected);
         } else {
             music.selectResult(index, lane);
@@ -337,6 +326,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         music.search(query);
     } else if (spotlightSearchOpen() && name == "search-tag") {
         selectSearchTag(parts.value(2));
+    } else if (spotlightSearchOpen() && name == "search-retry") {
+        if (music.searchCanRetry()) {
+            music.searchAll(query);
+        }
     } else if (name == "kind") {
         ++m_searchGeneration;
         listOffset = 0;

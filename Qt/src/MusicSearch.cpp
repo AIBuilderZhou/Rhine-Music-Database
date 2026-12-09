@@ -52,10 +52,7 @@ void MusicLibrary::searchAll(QString text, bool commit) {
         return;
     }
     const auto query = text.trimmed();
-    const QString online = registry.capability("netease", "search", false) ? QStringLiteral("netease")
-                           : !isLocal() && !isSiren() && registry.capability(provider, "search", false)
-                               ? provider
-                               : QString();
+    const bool online = !isLocal() && !isSiren() && registry.capability(provider, "search", false);
     if (!m_searchAll || keyword != query) {
         ++m_generation;
         m_searchAll = true;
@@ -73,7 +70,7 @@ void MusicLibrary::searchAll(QString text, bool commit) {
         lists[0] = {};
         totals[0] = offsets[0] = rowMemory[0] = 0;
         hasMore[0] = false;
-        m_searchQueryLimit = registry.maxQueryLength(online.isEmpty() ? provider : online);
+        m_searchQueryLimit = registry.maxQueryLength(provider);
         refreshSearchLibrary();
         mergeSearchResults();
     }
@@ -84,17 +81,23 @@ void MusicLibrary::searchAll(QString text, bool commit) {
     if (isSiren() && hasMore[3] && lists[3].isEmpty()) {
         loadSirenCatalog();
     }
-    if (m_searchCommitted && (searchLoading || !m_searchOnlineMatches.isEmpty())) {
-        return;
+    if (m_searchCommitted) {
+        if (searchCanRetry()) {
+            loadSearchPages({}, true);
+            return;
+        }
+        if (searchLoading || !m_searchOnlineMatches.isEmpty()) {
+            return;
+        }
     }
 
     m_searchCommitted = true;
     rememberSearch(query);
-    if (!online.isEmpty() && (!host->offline || host->fixture)) {
+    if (online && (!host->offline || host->fixture)) {
         if (!m_searchOnlineApi) {
             m_searchOnlineApi = std::make_unique<MusicApi>(host);
         }
-        m_searchOnlineApi->provider = online;
+        m_searchOnlineApi->provider = provider;
         for (const auto &kind : OnlineKinds) {
             m_searchPages.insert(kind, {});
         }
@@ -124,15 +127,22 @@ bool MusicLibrary::searchHasMore(const QString &tag) const {
     return false;
 }
 
+bool MusicLibrary::searchCanRetry() const {
+    return m_searchAll && !searchLoading &&
+           std::any_of(m_searchPages.cbegin(), m_searchPages.cend(),
+                       [](const SearchPage &page) { return !page.error.isEmpty(); });
+}
+
 QString MusicLibrary::searchOnlineName() const {
     return m_searchAll && m_searchOnlineApi ? MusicApi::providerName(m_searchOnlineApi->provider) : QString();
 }
 
-void MusicLibrary::loadSearchPages(const QString &tag) {
+void MusicLibrary::loadSearchPages(const QString &tag, bool retryFailed) {
     QStringList requests;
     for (const auto &kind : OnlineKinds) {
         auto page = m_searchPages.find(kind);
-        if (page != m_searchPages.end() && page->more && !page->loading && includesPage(tag, kind)) {
+        if (page != m_searchPages.end() && !page->loading && includesPage(tag, kind) &&
+            (retryFailed ? !page->error.isEmpty() : page->more)) {
             page->loading = true;
             page->error.clear();
             requests.append(kind);
@@ -215,6 +225,9 @@ void MusicLibrary::mergeSearchResults() {
     QHash<QString, QJsonObject> results;
     QStringList order;
     const auto merge = [&](QJsonObject item, const QString &source) {
+        if (item["provider"].toString(provider) != provider) {
+            return;
+        }
         const auto key = searchIdentity(item);
         auto match = results.find(key);
         if (match == results.end()) {

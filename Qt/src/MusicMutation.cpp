@@ -545,16 +545,23 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
             }
             if (kind == "rename") {
                 const auto verifiedName = body["name"].toString(name);
+                QJsonObject renamed;
                 for (qsizetype i = 0; i < lists[2].size(); ++i) {
                     auto value = lists[2].at(i).toObject();
                     if (value["id"] == id) {
                         value["title"] = verifiedName;
                         lists[2].replace(i, value);
-                        refreshSearchCollection(value);
+                        renamed = value;
                     }
                 }
                 if (directory && directory->item["id"] == id) {
                     directory->item["title"] = verifiedName;
+                    if (renamed.isEmpty()) {
+                        renamed = directory->item;
+                    }
+                }
+                if (!renamed.isEmpty()) {
+                    refreshSearchCollection(renamed);
                 }
                 archivePlaylistEdited(id, false);
             }

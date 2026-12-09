@@ -513,6 +513,9 @@ void NativeHud::finishSearchPlay() {
         m_pendingSearchPlay.reset();
         return;
     }
+    if (m_music->sirenCatalogLoading) {
+        return;
+    }
     for (const auto &row : rows(0)) {
         if (row.value["kind"] == "song") {
             m_pendingSearchPlay.reset();
@@ -520,7 +523,7 @@ void NativeHud::finishSearchPlay() {
             return;
         }
     }
-    if (!m_music->searchLoading && !m_music->sirenCatalogLoading) {
+    if (!m_music->searchLoading) {
         m_pendingSearchPlay.reset();
     }
 }

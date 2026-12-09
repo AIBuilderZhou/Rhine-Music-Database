@@ -600,6 +600,7 @@ class NativeHud : public QObject {
         double height = 88.;
         double resultsTop = 88.;
         QJsonObject progress;
+        bool retryOnline = false;
         QJsonArray tags;
         QVector<QRectF> tagAreas;
     };

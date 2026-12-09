@@ -385,9 +385,13 @@ void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
     SpotlightLayout layout;
     if (!query.trimmed().isEmpty()) {
         layout.progress = m_music->searchIndexProgress();
+        layout.retryOnline = query.trimmed() == m_music->keyword && m_music->searchCanRetry();
         layout.tags = searchTags();
         double top = SpotlightHeaderHeight + SpotlightBodyGap;
         if (layout.progress["active"].toBool()) {
+            top += 30.;
+        }
+        if (layout.retryOnline) {
             top += 30.;
         }
         const auto available = std::max(1., spotlightPanelWidth(stageWidth) - SpotlightInset * 2.);
@@ -511,6 +515,11 @@ void NativeHud::spotlightToolbar(const QRectF &bounds) {
             text(QStringLiteral("%1 / %2").arg(done).arg(total), trackX + trackWidth + 12., top, 12,
                  "regular", 0, muted);
         }
+    }
+    if (m_spotlightLayout.retryOnline) {
+        const auto top = body.y() + 7. + (progress["active"].toBool() ? 30. : 0.);
+        button(QStringLiteral("重试在线检索"), left, top, std::min(usable, 128.), 26., "music:search-retry",
+               12);
     }
     for (int index = 0; index < m_spotlightLayout.tags.size(); ++index) {
         const auto tag = m_spotlightLayout.tags.at(index).toObject();
