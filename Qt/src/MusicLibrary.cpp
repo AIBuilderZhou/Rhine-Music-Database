@@ -137,6 +137,12 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             (directoryInfo || current["kind"] != "song") && !followPlaybackForLyrics) {
             return;
         }
+        // 用户在浏览另一首歌时切歌，页面留在原处：只有正看着上一首播放曲目时才跟随。
+        const bool viewingOutgoing = !lastPlayingIdentity.isEmpty() &&
+                                     PlaybackQueue::identity(current) == lastPlayingIdentity;
+        if (!viewingOutgoing && !followPlaybackForLyrics) {
+            return;
+        }
         // 资料库主动播放已选中的唱片时，沿用点击或导航动作指定的页面。
         const bool selectedArchiveDisc = desktopArchiveViewing() && frame["mode"] == "archive" &&
                                          PlaybackQueue::identity(current) == PlaybackQueue::identity(track);
@@ -168,6 +174,7 @@ void MusicLibrary::changed() {
 }
 
 void MusicLibrary::changed(Change change) {
+    lastPlayingIdentity = PlaybackQueue::identity(player.current);
     if (change == Change::General) {
         if (!m_desktopArchiveEnabled && !directory && selectedLane == 1 && frame["mode"] == "archive" &&
             !laneVisible(1) && laneVisible(2)) {
