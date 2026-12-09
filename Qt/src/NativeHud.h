@@ -66,6 +66,7 @@ class NativeHud : public QObject {
         return m_sleepTimer;
     }
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
+    void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
@@ -244,8 +245,9 @@ class NativeHud : public QObject {
         if (compactSettingsOpen()) {
             return m_responsive.settingsScrollMaximum();
         }
-        return HudScroll::maximum(settingsContentBottom - SettingsViewportTop,
-                                  SettingsViewportBottom - SettingsViewportTop);
+        const double viewportHeight = desktopSettingsOpen() ? desktopSettingsViewport().height()
+                                                            : SettingsViewportBottom - SettingsViewportTop;
+        return HudScroll::maximum(settingsContentBottom - SettingsViewportTop, viewportHeight);
     }
     double desktopLyricsScrollMaximum() const {
         return HudScroll::maximum(desktopLyricsContentBottom - DesktopLyricsViewportTop,
@@ -598,7 +600,9 @@ class NativeHud : public QObject {
     void ensureSearchFilled();
     void discoverPanel(double x, double y, double width, bool glass = false);
     void localPanel(double x, double y, double width);
-    void playerBar(double x, double y, double width);
+    double desktopPlayerTop() const;
+    void playerBar(double width);
+    std::optional<double> m_desktopPlayerHeight;
     void playerPanel(double x, double y, double width);
     QStringList providerPlaylistEditors() const;
     QRectF pluginMarketViewport(double width) const;
