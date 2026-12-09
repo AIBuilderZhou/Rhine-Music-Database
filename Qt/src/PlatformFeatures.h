@@ -47,6 +47,11 @@ inline constexpr bool AutomaticTransition = true;
 #else
 inline constexpr bool AutomaticTransition = NativeAppleAudio;
 #endif
+#if !RHINE_MOBILE && !defined(Q_OS_ANDROID) && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
+inline constexpr bool DesktopMusicSearch = true;
+#else
+inline constexpr bool DesktopMusicSearch = false;
+#endif
 #if !RHINE_MOBILE && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
 inline constexpr bool MusicVideo = true;
 #else

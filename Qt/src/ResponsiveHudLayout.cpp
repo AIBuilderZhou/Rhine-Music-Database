@@ -886,8 +886,9 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     return false;
 }
 
-QPair<int, int> ResponsiveHudLayout::resultWindow(int count, bool search, bool gallery, bool liked) const {
-    const double top = search ? 266 : liked ? 413 : gallery ? 211 : 294;
+QPair<int, int> ResponsiveHudLayout::resultWindow(int count, bool search, bool gallery, bool liked,
+                                                  double searchTop) const {
+    const double top = search ? searchTop : liked ? 413 : gallery ? 211 : 294;
     const int columns = gallery ? 2 : 1;
     const double stride = gallery ? 224 : 68;
     const int rows = (count + columns - 1) / columns;

@@ -396,6 +396,12 @@ void NativeHud::paintModal(double width, bool glass) {
         restore();
         return;
     }
+    if (PlatformFeatures::DesktopMusicSearch && modal == "search") {
+        spotlightSearchPanel(x, y, usable);
+        m_modalControls = false;
+        restore();
+        return;
+    }
     QString category = "MUSIC DIRECTORY";
     if (modal == "settings") {
         category = "SYSTEM PREFERENCES";

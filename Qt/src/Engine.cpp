@@ -1488,7 +1488,7 @@ void Engine::searchAccepted(QString text, int modifiers) {
     if (modifiers & Qt::ControlModifier) {
         key("Enter", true);
     } else {
-        app->hud.setQuery(text, true);
+        app->hud.submitSearchAndPlay(text);
         wake();
     }
 }

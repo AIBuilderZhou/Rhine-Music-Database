@@ -5880,6 +5880,365 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     return containsText(QStringLiteral("检索失败")) && !containsText(accountNotice);
 }
 
+bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    const auto manifestFixture = QJsonObject{
+        {"id", "netease"},
+        {"display", QJsonObject{{"name", "网易云音乐"}}},
+        {"capabilities", QJsonObject{{"search", true}, {"likedAlbums", true}}},
+        {"operations", QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}}}};
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray existing;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            existing.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    struct RestoreRegistry {
+        QString root;
+        QJsonArray manifests;
+        ~RestoreRegistry() {
+            ProviderRegistry::instance().load(root, manifests);
+        }
+    } restore{root, existing};
+    registry.load(root, {QJsonObject{{"manifest", manifestFixture}}});
+
+    QTemporaryDir artwork;
+    const auto coverPath = artwork.filePath("cover.png");
+    QImage cover(64, 64, QImage::Format_RGBA8888);
+    cover.fill(QColor("darkcyan"));
+    if (!cover.save(coverPath)) {
+        return false;
+    }
+
+    const auto item = [](const QString &kind, const QString &id, const QString &title) {
+        return MusicData::item(kind, id, title, {}, "netease");
+    };
+    auto first = item("song", "1", "Spotlight One");
+    first["artist"] = "Test Artist";
+    first["album"] = "Test Album";
+    first["albumID"] = "44";
+    first["cover"] = QUrl::fromLocalFile(coverPath).toString();
+    first["duration"] = 180000;
+    auto last = first;
+    last["id"] = "2";
+    last["key"] = item("song", "2", {})["key"];
+    last["title"] = "Spotlight Two";
+    auto delayed = first;
+    delayed["id"] = "3";
+    delayed["key"] = item("song", "3", {})["key"];
+    delayed["title"] = "Delayed Track";
+    const auto playlist = item("playlist", "100", "Indexed Shelf");
+    const auto album = item("album", "44", "Spotlight Album");
+    const auto page = [](QJsonArray items) {
+        return QJsonObject{
+            {"items", items}, {"rawCount", items.size()}, {"total", items.size()}, {"more", false}};
+    };
+    QList<qint64> indexRequests;
+    QStringList playbackRequests;
+    QElapsedTimer clock;
+    clock.start();
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters["args"].toArray();
+        const auto operation = route.section('/', 3, 3);
+        QJsonValue reply = QJsonObject{};
+        if (operation == "search") {
+            if (args.at(1) == "song" && args.at(0) == "Spotlight") {
+                reply = page({first});
+            } else if (args.at(1) == "song" && args.at(0) == "Delayed") {
+                reply = page({delayed});
+            } else if (args.at(1) == "album" && args.at(0) == "Spotlight") {
+                reply = page({album});
+            } else {
+                reply = page({});
+            }
+        } else if (operation == "userPlaylists") {
+            indexRequests.append(clock.elapsed());
+            reply = page({playlist});
+        } else if (operation == "likedAlbums") {
+            indexRequests.append(clock.elapsed());
+            reply = page({album});
+        } else if (operation == "detail") {
+            const auto request = args.at(0).toObject();
+            if (request["kind"] == "playlist") {
+                indexRequests.append(clock.elapsed());
+                reply = QJsonArray{playlist, QJsonArray{first}, QJsonArray{"1", "2"}};
+            } else if (request["kind"] == "album") {
+                indexRequests.append(clock.elapsed());
+                reply = QJsonArray{album, QJsonArray{last}, QJsonArray{"2"}};
+            }
+        } else if (operation == "songs") {
+            indexRequests.append(clock.elapsed());
+            reply = QJsonArray{last};
+        } else if (operation == "playback") {
+            playbackRequests.append(args.at(0).toObject()["id"].toString());
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
+    };
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    host.setProvider("netease");
+    music.uid = "search-account";
+    music.lists[1] = {first};
+    music.hasMore.fill(false);
+    music.setDesktopArchiveEnabled(true);
+    music.changed();
+
+    const auto waitFor = [](const auto &predicate, int timeout = 3000) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!predicate() && elapsed.elapsed() < timeout) {
+            QCoreApplication::processEvents();
+            QThread::msleep(2);
+        }
+        return predicate();
+    };
+
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    hud.openModal("search");
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    hud.setQuery("Spotlight");
+    if (music.lists[0].size() != 1 || !music.lists[0].at(0).toObject()["searchLibrary"].toBool()) {
+        qCritical() << "Spotlight typing did not immediately show the library match";
+        return false;
+    }
+    if (!waitFor([&] { return !music.searchLoading && music.lists[0].size() == 2; }) ||
+        !music.searchIndexProgress()["active"].toBool() ||
+        !music.lists[0].at(0).toObject()["searchOnline"].toBool()) {
+        qCritical() << "Spotlight search did not merge online and indexed results during indexing";
+        return false;
+    }
+    const auto showsArtwork = [&] {
+        hud.draw(frame, 1920, 10.);
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(),
+                           [](const auto &entry) { return entry.toArray().at(0) == "rounded-image"; });
+    };
+    if (!waitFor(showsArtwork)) {
+        qCritical() << "Spotlight did not paint the matching track's artwork";
+        return false;
+    }
+    const auto hasTag = [&](QString tag) { return hasAction(hud.hits, "music:search-tag:" + tag); };
+    const auto paintsProgress = [&] {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "text" && command.at(1) == QStringLiteral("正在索引");
+        });
+    };
+    if (!paintsProgress() || !hasTag("song") || !hasTag("album") || !hasTag("online") || hasTag("artist")) {
+        qCritical() << "Spotlight did not paint indexing progress and the matching tags";
+        return false;
+    }
+    hud.action("music:search-tag:album");
+    hud.draw(frame, 1920, 11.);
+    if (hasAction(hud.hits, "music:search-play:0:0") || !hasAction(hud.hits, "music:result:0:1")) {
+        qCritical() << "Spotlight album filtering did not preserve result actions";
+        return false;
+    }
+    if (!waitFor([&] { return !music.searchIndexProgress()["active"].toBool(); }, 12500) ||
+        music.lists[0].size() != 3 || indexRequests.size() != 5) {
+        qCritical() << "Spotlight did not index playlist and album pages" << indexRequests << music.lists[0];
+        return false;
+    }
+    for (int i = 1; i < indexRequests.size(); ++i) {
+        if (indexRequests.at(i) - indexRequests.at(i - 1) < 1250) {
+            qCritical() << "Spotlight indexing sent background requests too close together" << indexRequests;
+            return false;
+        }
+    }
+    hud.action("music:search-tag:song");
+    hud.submitSearchAndPlay("Spotlight");
+    if (music.player.current["id"] != "1" || !hud.closing) {
+        qCritical() << "Spotlight Enter did not play the first visible song";
+        return false;
+    }
+    hud.openModal("search");
+    hud.submitSearchAndPlay("Delayed");
+    if (!waitFor([&] { return music.player.current["id"] == "3" && hud.closing; })) {
+        qCritical() << "Spotlight Enter did not wait for the first online candidate" << playbackRequests;
+        return false;
+    }
+    return true;
+}
+
+
+bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    QTemporaryDir storage;
+    if (!storage.isValid()) {
+        return false;
+    }
+    Host host(root, true);
+    const auto query = QStringLiteral("Siren Spotlight");
+    const auto artist = QJsonObject{{"id", "siren-spotlight-artist"}, {"name", query + " Ensemble"}};
+    auto album = MusicData::item("album", "62001", query + " Album", artist["name"].toString(), "siren");
+    auto first = MusicData::item("song", "62002", "First Movement", artist["name"].toString(), "siren");
+    first["album"] = album["title"];
+    first["albumID"] = album["id"];
+    first["artists"] = QJsonArray{artist};
+    first["duration"] = 120000;
+    first["cover"] = "file:///rhine-offline/siren-spotlight.png";
+    auto second = first;
+    second["id"] = "62003";
+    second["key"] = "siren:song:62003";
+    second["title"] = "Second Movement";
+    int catalogRequests = 0;
+    QStringList playbackRequests;
+    host.fixture = [&](const QString &route, const QJsonObject &params) {
+        QJsonValue value;
+        if (route == "/native/siren/catalog") {
+            if (++catalogRequests == 1) {
+                return QJsonObject{{"body", QJsonObject{{"code", 503}, {"message", "test catalog unavailable"}}}};
+            }
+            value = QJsonObject{{"songs", QJsonArray{first, second}}, {"albums", QJsonArray{album}}};
+        } else if (route == "/native/siren/playback") {
+            playbackRequests.append(params["args"].toArray().at(0).toObject()["id"].toString());
+        } else if (route == "/native/siren/detail") {
+            value = QJsonArray{first, QJsonArray{first, second}, QJsonArray{first["id"], second["id"]}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+
+    const auto provider = host.preference("provider");
+    host.setPreference("provider", "siren");
+    MusicLibrary music(&host, content);
+    host.setPreference("provider", provider);
+    music.collections = std::make_unique<LocalCollections>("siren", storage.path(), &music);
+    music.reloadSirenCollections();
+    music.playlistForm("create", query + " Mix");
+    music.setDesktopArchiveEnabled(true);
+
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!predicate() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(2);
+        }
+        return predicate();
+    };
+    const auto containsText = [](const NativeHud &hud, const QString &text) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "text" && command.at(1).toString().contains(text);
+        });
+    };
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+
+    hud.openModal("search");
+    hud.setQuery(query);
+    hud.draw(frame, 1920, 10.);
+    if (!containsText(hud, QStringLiteral("正在索引")) ||
+        !hasAction(hud.hits, "music:search-tag:playlist") ||
+        hasAction(hud.hits, "music:search-tag:song")) {
+        qCritical() << "Siren search did not show its saved playlist during catalog loading";
+        return false;
+    }
+    if (!waitFor([&] { return !music.sirenCatalogLoading; }) || catalogRequests != 1) {
+        qCritical() << "Siren search fixture did not surface the first catalog failure";
+        return false;
+    }
+
+    hud.submitSearchAndPlay(query);
+    if (!music.sirenCatalogLoading || !playbackRequests.isEmpty()) {
+        qCritical() << "Siren Enter did not retry the unavailable catalog before playing";
+        return false;
+    }
+    if (!waitFor([&] { return !playbackRequests.isEmpty(); }) || catalogRequests != 2 ||
+        playbackRequests != QStringList{first["id"].toString()} || music.player.current["id"] != first["id"] ||
+        !hud.closing) {
+        qCritical() << "Siren Enter did not play the first song after the catalog arrived" << playbackRequests;
+        return false;
+    }
+
+    hud.openModal("search");
+    hud.draw(frame, 1920, 11.);
+    if (music.searchIndexProgress()["active"].toBool() ||
+        !hasAction(hud.hits, "music:search-tag:song") ||
+        !hasAction(hud.hits, "music:search-tag:album") ||
+        !hasAction(hud.hits, "music:search-tag:artist") ||
+        !hasAction(hud.hits, "music:search-tag:playlist") ||
+        !containsText(hud, artist["name"].toString() + " / " + album["title"].toString())) {
+        qCritical() << "Siren search lost a catalog tag or the track subtitle after indexing";
+        return false;
+    }
+    hud.action("music:search-tag:album");
+    hud.draw(frame, 1920, 12.);
+    const auto resultAction = [&](const QJsonObject &item) {
+        return QStringLiteral("music:result:0:%1")
+            .arg(MusicData::indexOfId(music.lists[0], item["id"].toString()));
+    };
+    if (!hasAction(hud.hits, resultAction(album)) || hasAction(hud.hits, resultAction(first)) ||
+        hasAction(hud.hits, resultAction(second))) {
+        qCritical() << "Siren album tag did not filter the result list";
+        return false;
+    }
+    return true;
+}
+
+bool checkLegacyMusicSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    const auto album = MusicData::item("album", "63001", "Legacy Search Album", {}, "siren");
+    auto track = MusicData::item("song", "63002", "Legacy Search Song", {}, "siren");
+    track["albumID"] = album["id"];
+    track["duration"] = 120000;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        const auto catalog = QJsonObject{{"songs", QJsonArray{track}}, {"albums", QJsonArray{album}}};
+        const auto value = route == "/native/siren/catalog" ? catalog : QJsonObject{};
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    const auto provider = host.preference("provider");
+    host.setPreference("provider", "siren");
+    MusicLibrary music(&host, content);
+    host.setPreference("provider", provider);
+    music.setDesktopArchiveEnabled(true);
+
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    hud.openModal("search");
+    if (music.searchIndexProgress()["active"].toBool()) {
+        qCritical() << "Legacy search started the desktop index";
+        return false;
+    }
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (music.sirenCatalogLoading && elapsed.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+    }
+
+    hud.submitSearchAndPlay("Legacy Search");
+    if (music.searchKind != "song" || music.lists[0] != QJsonArray{track} ||
+        !music.player.current.isEmpty() || hud.closing) {
+        qCritical() << "Legacy Enter did not submit a song search without playback";
+        return false;
+    }
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    for (const double width : {1920., 600.}) {
+        hud.draw(frame, width, 10.);
+        if (hud.state()["desktopMusicSearch"].toBool() ||
+            !hasAction(hud.hits, "music:kind:1") || hasAction(hud.hits, "music:search-tag:all")) {
+            qCritical() << "Legacy search did not show its category tabs at stage width" << width;
+            return false;
+        }
+    }
+    hud.action("music:kind:1");
+    if (music.searchKind != "album" || music.lists[0] != QJsonArray{album}) {
+        qCritical() << "Legacy search did not preserve its album search";
+        return false;
+    }
+    return true;
+}
+
 bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObject &content) {
     Host host(root, true);
     MusicLibrary music(&host, content);
@@ -8198,6 +8557,12 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        ok &= record("Spotlight music search", checkSpotlightSearch(root, glyphs, content));
+        ok &= record("Siren Spotlight music search", checkSirenSpotlightSearch(root, glyphs, content));
+    } else {
+        ok &= record("Legacy music search", checkLegacyMusicSearch(root, glyphs, content));
+    }
     ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(root, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
@@ -9371,6 +9736,18 @@ int main(int argc, char **argv) {
         return checkSettingsCategoryHighlight(host, glyphs, content) ? 0 : 1;
     }
 #endif
+    if (application.arguments().contains("--legacy-music-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkLegacyMusicSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--siren-spotlight-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkSirenSpotlightSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--spotlight-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkSpotlightSearch(root, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;

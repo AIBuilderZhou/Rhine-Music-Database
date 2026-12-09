@@ -47,8 +47,8 @@ void NativeHud::continueCompactScroll(double movement, bool archive) {
     if (modal == "search" && isPlaylistSearchScoped()) {
         ensurePlaylistSearchLoaded();
     } else if (modal == "search" && query.trimmed() == music.keyword && !music.searchLoading &&
-               music.hasMore[0]) {
-        music.loadMoreSource(0);
+               music.searchHasMore(m_searchTag)) {
+        music.loadMoreSearch(m_searchTag);
     } else if (modal == "saved" && !music.sourceLoading() && music.hasMore[musicCollection]) {
         music.loadMoreSource(musicCollection);
     } else if (commentsMode && music.comments.hasMore && !music.comments.loadingMore) {
@@ -214,18 +214,19 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             const auto bounds = modalBounds(width);
             y -= motion.offset;
             const auto inside = x >= bounds.x() + 53 && x <= bounds.right() - 10 &&
-                                y >= bounds.y() + ResultListTop && y <= bounds.y() + ResultListBottom;
+                                y >= bounds.y() + SearchListTop && y <= bounds.y() + ResultListBottom;
             if (!inside) {
                 return;
             }
             const auto movement = distance.value_or(step * ResultRowHeight);
             searchScroll =
                 HudScroll::applyWheel(searchScroll, searchRowCount * ResultRowHeight,
-                                      ResultListBottom - ResultListTop, distance, step, ResultRowHeight);
+                                      ResultListBottom - SearchListTop, distance, step, ResultRowHeight);
             // 接近已载入内容末尾时预取下一页；加载标志会阻止连续请求。
             if (movement > 0 && searchScroll >= searchScrollMaximum() - 160 &&
-                query.trimmed() == music.keyword && !music.searchLoading && music.hasMore[0]) {
-                music.loadMoreSource(0);
+                query.trimmed() == music.keyword && !music.searchLoading &&
+                music.searchHasMore(m_searchTag)) {
+                music.loadMoreSearch(m_searchTag);
             }
             return;
         }

@@ -351,11 +351,12 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     const double width = state["inputWidth"].toDouble();
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
-        // 横屏搜索条左侧刻度和顶部说明仍由面板绘制。
-        const double left = playlistSearch ? 0. : 3.;
-        const double top = playlistSearch ? 0. : 12.;
-        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
-             width - left, state["inputHeight"].toDouble(54.) - top});
+        // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
+        const bool inset = !playlistSearch && !(modal == "search" && state["desktopMusicSearch"].toBool());
+        const double left = inset ? 3. : 0.;
+        const double top = inset ? 12. : 0.;
+        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,
+             state["inputHeight"].toDouble(54.) - top});
     }
     const bool phoneLogin = modal == "login" && state["loginMethod"] == "phone";
     if (phoneLogin || modal == "playlist-form") {

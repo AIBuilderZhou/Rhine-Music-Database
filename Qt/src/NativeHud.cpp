@@ -489,7 +489,9 @@ QRectF NativeHud::modalBounds(double width) const {
     if (modal == "search") {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
     }
-    const auto left = modal == "search" ? width - modalWidth - 59 : (width - modalWidth) / 2;
+    const auto left = modal == "search" && !PlatformFeatures::DesktopMusicSearch
+                          ? width - modalWidth - 59
+                          : (width - modalWidth) / 2;
     return abovePlayer({left, 122, modalWidth, 836});
 }
 NativeHud::Layout NativeHud::containerLayout(double width) const {
@@ -524,6 +526,12 @@ QJsonObject NativeHud::sourceState() const {
     auto inputY = bounds.y() + 180;
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
+    if (PlatformFeatures::DesktopMusicSearch && modal == "search") {
+        inputX = bounds.x() + 91;
+        inputY = bounds.y() + 44;
+        inputWidth = bounds.width() - 224;
+        inputHeight = 60;
+    }
     if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
         const auto layout = containerLayout(width);
         const auto search = CollectionDetailCard::searchBounds(layout.x, layout.width);
@@ -582,9 +590,9 @@ QJsonObject NativeHud::sourceState() const {
         // QML 手势层与原生结果视口共用同一组舞台坐标。
         {"resultListHasRows", modal == "saved" ? savedRowCount > 0 : modal == "search" && searchRowCount > 0},
         {"searchListX", bounds.x() + 53},
-        {"searchListY", bounds.y() + ResultListTop},
+        {"searchListY", bounds.y() + (modal == "search" ? SearchListTop : ResultListTop)},
         {"searchListWidth", bounds.width() - 106},
-        {"searchListHeight", ResultListBottom - ResultListTop},
+        {"searchListHeight", ResultListBottom - (modal == "search" ? SearchListTop : ResultListTop)},
         {"playerBounds", rect(playerBounds)},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
@@ -621,6 +629,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveTrackList", trackListMode && m_music->desktopArchiveViewing() && supportsTrackList()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
+        {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
         {"searchStatus", m_music->sourceMessage(0)},
         {"searchLoading", m_music->searchLoading},
         {"playlistSearchActive", playlistSearchActive},
@@ -958,7 +967,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (m_responsive.compact() && frame["mode"] != "boot") {
         const auto searchViewScope = m_playlistSearchScope
                                          ? QStringLiteral("playlist:") + m_playlistSearchScope->key
-                                         : QStringLiteral("global");
+                                         : PlatformFeatures::DesktopMusicSearch
+                                               ? QStringLiteral("global:") + m_searchTag
+                                               : QStringLiteral("global");
         const auto discoverScope =
             m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":sections";
         const auto scope =
@@ -1187,6 +1198,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["userName"] = m_music->nickname;
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
+    if (PlatformFeatures::DesktopMusicSearch && modal == "search" && !isPlaylistSearchScoped()) {
+        mobile["searchTags"] = searchTags();
+        mobile["searchTag"] = m_searchTag;
+        mobile["searchIndex"] = m_music->searchIndexProgress();
+    }
     QJsonArray collectionLabels;
     for (int lane = 0; lane < m_music->columns.size(); ++lane) {
         collectionLabels.append(m_music->laneVisible(lane) ? QJsonValue(m_music->columns.at(lane)) : QJsonValue{});
@@ -1304,11 +1320,17 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         const auto values = rows(lane);
         const bool gallery =
             modal == "saved" && lane >= 2 && !values.isEmpty() && values.first().value["kind"] != "song";
-        const auto [first, last] = m_responsive.resultWindow(int(values.size()), modal == "search", gallery,
-                                                             modal == "saved" && lane == 1);
+        const bool search = modal == "search";
+        const bool spotlight = PlatformFeatures::DesktopMusicSearch && search;
+        const double searchTop = spotlight
+                                     ? 184. + (mobile["searchIndex"].toObject()["active"].toBool() ? 34. : 0.) +
+                                           (mobile["searchTags"].toArray().isEmpty() ? 0. : 46.)
+                                     : 266.;
+        const auto [first, last] = m_responsive.resultWindow(int(values.size()), search, gallery,
+                                                             modal == "saved" && lane == 1, searchTop);
         mobile["resultTotalCount"] = values.size();
         mobile["resultGallery"] = gallery;
-        auto *artwork = modal == "saved" && !m_responsive.savedOverview()
+        auto *artwork = (spotlight || (modal == "saved" && !m_responsive.savedOverview()))
                             ? &prepareLibraryArtwork(values, lane, first, last, gallery)
                             : nullptr;
         for (int index = first; index < last; ++index) {
@@ -1353,7 +1375,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     if (!lyricsMode && modal.isEmpty() && frame["mode"] == "archive") {
         pageKey += ":" + QString::number(mobile["archiveColumnIndex"].toInt()) + ":" + m_music->libraryName();
     } else if (modal == "search") {
-        pageKey += ":" + m_music->searchKind;
+        pageKey += ":" + (PlatformFeatures::DesktopMusicSearch ? m_searchTag : m_music->searchKind);
     }
     using ScenePage = ResponsiveHudTransition::ScenePage;
     auto scenePage = ScenePage::Other;

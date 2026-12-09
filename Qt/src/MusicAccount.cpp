@@ -311,6 +311,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     albumCursor = 0;
     playlistCursor = 0;
     searchCursor = 0;
+    m_searchAll = false;
     searchLoading = false;
     m_searchStatus.clear();
     personalLoading = false;

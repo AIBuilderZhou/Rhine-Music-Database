@@ -19,4 +19,5 @@ int indexOf(const QJsonArray &values, const QJsonValue &value);
 int indexOfId(const QJsonArray &values, const QString &id);
 QString pad(int value, int width = 2);
 QString time(const QJsonObject &track);
+QString searchSubtitle(const QJsonObject &item);
 }

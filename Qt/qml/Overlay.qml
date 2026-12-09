@@ -757,6 +757,9 @@ Item {
             if (playlistSearch) {
                 return "搜索当前歌单内的歌曲";
             }
+            if (rhine.state.desktopMusicSearch && rhine.state.modal === "search") {
+                return "搜索歌曲、歌手、专辑或歌单";
+            }
             if (rhine.state.localMusic) {
                 return "检索本地歌曲、歌手、专辑或文件夹";
             }

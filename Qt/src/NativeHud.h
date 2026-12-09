@@ -9,6 +9,7 @@
 #include "HudGlassSurface.h"
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
+#include "PlatformFeatures.h"
 #include "SettingsSchema.h"
 #include "SleepTimerController.h"
 #include "UiMotion.h"
@@ -101,6 +102,7 @@ class NativeHud : public QObject {
     void pageResults(int direction);
     // 重新测量设置页内容高度；会话恢复和展开下拉前必须调用。
     void refreshSettingsLayout();
+    void submitSearchAndPlay(QString value);
     void setSettingsSearch(const QString &text);
     bool stopSettingsFlick();
     void dragSettings(double stageDistance);
@@ -184,6 +186,7 @@ class NativeHud : public QObject {
     int musicCollection = 1;
     // 检索与个人库共用同一结果视口和行高。
     static constexpr double ResultListTop = 328;
+    static constexpr double SearchListTop = PlatformFeatures::DesktopMusicSearch ? 216 : ResultListTop;
     static constexpr double ResultListBottom = 758;
     static constexpr double ResultRowHeight = 72;
     static constexpr double LibraryCoverSize = 48;
@@ -348,6 +351,11 @@ class NativeHud : public QObject {
     QString m_secretKeys;
     // 首屏不足一屏时自动补页，记录上次自动补页后的条数，避免空页循环请求。
     int m_searchAutoFillSize = -1;
+    QString m_searchTag;
+    std::optional<quint64> m_pendingSearchPlay;
+    QJsonArray searchTags() const;
+    bool playSearchResult(const QJsonObject &selected, bool play);
+    void finishSearchPlay();
     int m_savedAutoFillSize = -1;
     std::optional<Page> m_page;
     QString m_trackListScope;
@@ -588,6 +596,10 @@ class NativeHud : public QObject {
     void ensureSavedFilled();
     // 检索面板按工具条、结果列表和页脚拆分，外框几何仍由弹窗宿主决定。
     void searchPanel(double x, double y, double width);
+    void spotlightSearchPanel(double x, double y, double width);
+    void spotlightToolbar(double x, double y, double width);
+    void spotlightResultList(double x, double y, double width);
+    void spotlightFooter(double x, double y, double width);
     void searchToolbar(double x, double y, double width);
     void searchResultList(double x, double y, double width);
     void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,

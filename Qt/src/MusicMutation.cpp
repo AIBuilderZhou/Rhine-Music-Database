@@ -286,7 +286,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
     m_playbackLikeContext.clear();
     ++m_subscriptionGeneration;
     changed();
-    const auto complete = [this, success, done](MusicReply result) {
+    const auto complete = [this, success, done, route, values](MusicReply result) {
         // 写入期间启动的状态读取也必须作废，不能在确认结果后回填旧状态。
         ++m_subscriptionGeneration;
         bool ok = result.ok();
@@ -299,6 +299,10 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             host->invalidateMetadata();
             if (success) {
                 success(body);
+            }
+            if (route == "/playlist/delete") {
+                refreshSearchCollection(
+                    MusicData::item("playlist", values["id"].toString(), {}, {}, provider), true);
             }
             status = QStringLiteral("已同步至") + providerName();
         } else {
@@ -462,6 +466,7 @@ void MusicLibrary::subscribe(QJsonObject value) {
                }
                if (kind != "artist") {
                    totals[lane] = int(lists[lane].size());
+                   refreshSearchCollection(value, !enabled);
                }
            });
 }
@@ -535,6 +540,7 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
                 if (!value.isEmpty()) {
                     value["creatorID"] = uid;
                     lists[2] = MusicData::unique(lists[2], {value});
+                    refreshSearchCollection(value);
                 }
             }
             if (kind == "rename") {
@@ -544,6 +550,7 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
                     if (value["id"] == id) {
                         value["title"] = verifiedName;
                         lists[2].replace(i, value);
+                        refreshSearchCollection(value);
                     }
                 }
                 if (directory && directory->item["id"] == id) {
@@ -629,6 +636,12 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
         "/playlist/tracks", {{"pid", id}, {"tracks", value["id"]}, {"op", remove ? "del" : "add"}},
         [this, id, value, remove](QJsonObject) {
             archivePlaylistEdited(id, true);
+            const auto index = MusicData::indexOfId(lists[2], id);
+            if (index >= 0) {
+                refreshSearchCollection(lists[2].at(index).toObject());
+            } else if (directory && directory->item["id"] == id) {
+                refreshSearchCollection(directory->item);
+            }
             if (!directory || directory->item["id"] != id || directory->item["kind"] != "playlist") {
                 return;
             }
