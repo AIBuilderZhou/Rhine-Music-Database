@@ -157,6 +157,18 @@ void NativeHud::playerPanel(double x, double y, double width) {
     m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
                             ? PlaybackQueueCard::scrollRail(model)
                             : QRectF();
+    m_queueScrollThumb = QRectF();
+    if (!m_queueScrollRail.isEmpty()) {
+        const int count = int(player.queue.size());
+        const int reach = PlaybackQueueCard::maximumOffset(count);
+        const double thumbHeight = std::clamp(
+            m_queueScrollRail.height() * PlaybackQueueCard::VisibleRows / double(count), 28., 40.);
+        const double travel = reach > 0 ? std::clamp(double(queueOffset) / reach, 0., 1.) : 0.;
+        m_queueScrollThumb =
+            QRectF(m_queueScrollRail.x(),
+                   m_queueScrollRail.top() + travel * (m_queueScrollRail.height() - thumbHeight),
+                   m_queueScrollRail.width(), thumbHeight);
+    }
     if (m_responsive.compact()) {
         m_responsive.setQueue(model);
         return;
@@ -170,6 +182,9 @@ void NativeHud::scrollQueueRailTo(double y) {
     if (m_queueScrollRail.isEmpty() || count <= PlaybackQueueCard::VisibleRows || reach <= 0) {
         return;
     }
-    const double fraction = std::clamp((y - m_queueScrollRail.top()) / m_queueScrollRail.height(), 0., 1.);
+    const double fraction =
+        std::clamp((y - m_queueScrollRail.top()) /
+                       std::max(1., m_queueScrollRail.height() - m_queueScrollThumb.height()),
+                   0., 1.);
     queueOffset = std::clamp(int(std::lround(fraction * reach)), 0, reach);
 }

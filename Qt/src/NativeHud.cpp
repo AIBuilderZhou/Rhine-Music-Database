@@ -806,6 +806,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_cardScrollRail = QRectF();
     m_albumScrollRail = QRectF();
     m_bodyScrollRail = QRectF();
+    m_queueScrollThumb = QRectF();
+    m_commentsScrollThumb = QRectF();
+    m_cardScrollThumb = QRectF();
+    m_albumScrollThumb = QRectF();
+    m_bodyScrollThumb = QRectF();
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
         musicCollection = 2;
         activeGroup.clear();

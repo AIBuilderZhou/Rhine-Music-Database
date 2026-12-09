@@ -129,6 +129,27 @@ class NativeHud : public QObject {
     QRectF bodyScrollRail() const {
         return m_bodyScrollRail;
     }
+    /// 滑块矩形：按下滑块只进入拖动态、不立刻跳转，否则鼠标没动列表就跳（#120 反馈）。
+    QRectF queueScrollThumb() const {
+        return m_queueScrollThumb;
+    }
+    QRectF commentsScrollThumb() const {
+        return m_commentsScrollThumb;
+    }
+    QRectF cardScrollThumb() const {
+        return m_cardScrollThumb;
+    }
+    QRectF albumScrollThumb() const {
+        return m_albumScrollThumb;
+    }
+    /// 同专辑曲目列表当前像素偏移，供回归测试校验拖动与翻页。
+    double albumScrollOffset() const {
+        return albumScrollPx;
+    }
+    QRectF bodyScrollThumb() const {
+        return m_bodyScrollThumb;
+    }
+    /// 参数为滑块顶端的绘制坐标；轨道命中与拖动共用同一份几何。
     void scrollQueueRailTo(double y);
     void scrollCommentsRailTo(double y);
     void scrollAlbumRailTo(double y);
@@ -383,6 +404,11 @@ class NativeHud : public QObject {
     QRectF m_queueScrollRail;
     QRectF m_commentsScrollRail;
     QRectF m_cardScrollRail;
+    QRectF m_queueScrollThumb;
+    QRectF m_commentsScrollThumb;
+    QRectF m_cardScrollThumb;
+    QRectF m_albumScrollThumb;
+    QRectF m_bodyScrollThumb;
     int m_cardScrollReach = 0;
     QRectF m_albumScrollRail;
     QRectF m_bodyScrollRail;

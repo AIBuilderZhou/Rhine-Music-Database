@@ -420,17 +420,45 @@ void NativeApplication::mediaAction(QString action) {
     }
 }
 
+QRectF NativeApplication::railThumb(int drag) const {
+    if (drag == 1) {
+        return hud.queueScrollThumb();
+    }
+    if (drag == 2) {
+        return hud.commentsScrollThumb();
+    }
+    if (drag == 3) {
+        return hud.albumScrollThumb();
+    }
+    if (drag == 4) {
+        return hud.bodyScrollThumb();
+    }
+    return drag == 5 ? hud.cardScrollThumb() : QRectF();
+}
+
+/** 按在滑块上只记抓取偏移，指针移动后才滚动；按在轨道上才立刻跳到该处。 */
+void NativeApplication::beginRailDrag(double y) {
+    const auto thumb = railThumb(m_railDrag);
+    if (!thumb.isEmpty() && y >= thumb.top() && y <= thumb.bottom()) {
+        m_railGrab = y - thumb.top();
+        return;
+    }
+    m_railGrab = thumb.isEmpty() ? 0. : thumb.height() / 2.;
+    applyRailDrag(y);
+}
+
 void NativeApplication::applyRailDrag(double y) {
+    const double thumbTop = y - m_railGrab;
     if (m_railDrag == 1) {
-        hud.scrollQueueRailTo(y);
+        hud.scrollQueueRailTo(thumbTop);
     } else if (m_railDrag == 2) {
-        hud.scrollCommentsRailTo(y);
+        hud.scrollCommentsRailTo(thumbTop);
     } else if (m_railDrag == 3) {
-        hud.scrollAlbumRailTo(y);
+        hud.scrollAlbumRailTo(thumbTop);
     } else if (m_railDrag == 4) {
-        hud.scrollBodyRailTo(y);
+        hud.scrollBodyRailTo(thumbTop);
     } else if (m_railDrag == 5) {
-        hud.scrollCardRailTo(y);
+        hud.scrollCardRailTo(thumbTop);
     }
 }
 
@@ -496,7 +524,7 @@ void NativeApplication::pointer(QString type, double x, double y) {
                 m_railDrag = 2;
             }
             if (m_railDrag != 0) {
-                applyRailDrag(y);
+                beginRailDrag(y);
                 m_dragging = false;
                 m_moved = false;
                 return;
@@ -545,7 +573,7 @@ void NativeApplication::pointer(QString type, double x, double y) {
                 m_railDrag = 5;
             }
             if (m_railDrag != 0) {
-                applyRailDrag(y);
+                beginRailDrag(y);
                 m_scene->pointer("pointercancel", 0, 0);
                 return;
             }

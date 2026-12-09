@@ -270,8 +270,11 @@ void NativeHud::commentsPanel(double x, double width) {
         fill(x + width + 8, ListTop, 2, listHeight, railTrack);
         fill(x + width + 8, ListTop + travel * (listHeight - thumb), 2, thumb, railThumb);
         m_commentsScrollRail = QRectF(x + width + 8, ListTop, 2, listHeight);
+        m_commentsScrollThumb =
+            QRectF(x + width + 8, ListTop + travel * (listHeight - thumb), 2, thumb);
     } else {
         m_commentsScrollRail = QRectF();
+        m_commentsScrollThumb = QRectF();
     }
 }
 
@@ -280,6 +283,9 @@ void NativeHud::scrollCommentsRailTo(double y) {
     if (m_commentsScrollRail.isEmpty() || maximum <= 0) {
         return;
     }
-    const double fraction = std::clamp((y - m_commentsScrollRail.top()) / m_commentsScrollRail.height(), 0., 1.);
+    const double fraction =
+        std::clamp((y - m_commentsScrollRail.top()) /
+                       std::max(1., m_commentsScrollRail.height() - m_commentsScrollThumb.height()),
+                   0., 1.);
     commentsScroll = fraction * maximum;
 }
