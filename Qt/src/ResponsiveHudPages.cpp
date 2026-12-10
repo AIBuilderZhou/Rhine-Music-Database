@@ -74,6 +74,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         maskOffset = appleGlass ? 104. : 112.;
         fadeHeight = appleGlass ? 112. : 118.;
     }
+    const double titleY = overview ? 95. : 76.;
     const double maskStart = listTop - maskOffset;
     const double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
     if (maskEnd > maskStart) {
@@ -82,13 +83,18 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.commands.append(
             QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
     }
-    if (!overview) {
-        c.text("RHINE LAB", 23, 22, 17, 235, "bold");
-        c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
-        c.rightText("AUDIO TERMINAL / RL–004", 370, 29, 7, "regular", c.muted);
-        c.fill({23, 58, 347, .6}, c.line);
+    if (overview) {
+        // 顶部遮罩自上向下淡出，终点对齐标题行底部。
+        constexpr double topFade = 36.;
+        const double topEnd = titleY + 26.;
+        auto paper = c.paper;
+        paper[3] = 1.;
+        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
     }
-    const double titleY = overview ? 95. : 76.;
+    c.text("RHINE LAB", 23, 22, 17, 235, "bold");
+    c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
+    c.rightText("AUDIO TERMINAL / RL–004", 370, 29, 7, "regular", c.muted);
+    c.fill({23, 58, 347, .6}, c.line);
     if (overview || canSwitch) {
         c.text(overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案"),
                23, titleY, 23, 276, "bold");

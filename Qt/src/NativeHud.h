@@ -75,6 +75,13 @@ class NativeHud : public QObject {
     HudGlassSurface glassQueueFeedbackSurface;
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
+    /** 竖屏选择专辑页的列表顶部占舞台高度的比例；其他页面返回 0。 */
+    double archiveTextClip() const {
+        if (!m_responsive.compact() || !m_archiveOverviewSelection.has_value()) {
+            return 0.;
+        }
+        return m_responsive.archiveListY() / 1080.;
+    }
     bool compactLayout() const {
         return m_responsive.compact();
     }

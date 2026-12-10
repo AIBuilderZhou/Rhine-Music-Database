@@ -355,6 +355,8 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     }
 #endif
     hud.draw(frame, width, time, windowWidth);
+    // 下一帧采样时生效：竖屏选择专辑页的 3D 文字层不越过列表顶部。
+    m_scene->setArchiveTextClip(hud.archiveTextClip());
     const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;
     if (m_scene->isProfiling()) {
         m_scene->timings.hudDrawMs = drawMs;

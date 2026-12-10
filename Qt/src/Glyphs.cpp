@@ -972,7 +972,10 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             const auto baseColor = color(a[1]);
             auto transparentColor = baseColor;
             transparentColor.setAlpha(0);
-            QLinearGradient gradient(rect.topLeft(), rect.topLeft() + QPointF(0, n(6)));
+            // 渐变长度为负时改为自底边向上由透明过渡到实色，用于顶部遮罩。
+            const double fade = n(6);
+            const QPointF origin = fade < 0 ? rect.bottomLeft() : rect.topLeft();
+            QLinearGradient gradient(origin, origin + QPointF(0, fade));
             gradient.setColorAt(0., transparentColor);
             gradient.setColorAt(1., baseColor);
             c.fillRect(rect, gradient);
