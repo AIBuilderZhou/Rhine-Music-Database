@@ -99,6 +99,7 @@ class MusicLibrary : public QObject {
     bool selectArchiveTrack(qint64 index, TrackAction action, bool cyclic, bool explicitSelection = true);
     bool archiveHasReturn() const;
     bool archiveBack();
+    bool restoreArchiveView();
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
     bool openArchiveSnapshot(QString title, QJsonArray songs, QJsonObject selected, bool play,
                              bool fromDiscovery = false);

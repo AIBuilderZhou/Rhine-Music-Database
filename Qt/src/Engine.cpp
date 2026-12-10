@@ -2478,6 +2478,10 @@ void Engine::step(double time) {
     if (frameTimer.isValid()) {
         applicationTimer.start();
     }
+    // 竖屏档案页异常脱离列式视图时，先回到歌曲列，避免出现歌单枚举页与缺失的工具栏。
+    if (compact && scene.mode() == "archive" && app->hud.modal.isEmpty()) {
+        app->music.restoreArchiveView();
+    }
     syncArchiveScene();
     if (applicationTimer.isValid()) {
         scene.timings.archiveSyncMs = applicationTimer.nsecsElapsed() / 1e6;

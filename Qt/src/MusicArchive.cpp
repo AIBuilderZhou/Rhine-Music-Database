@@ -1498,6 +1498,29 @@ bool MusicLibrary::archiveBack() {
     return true;
 }
 
+/**
+ * 竖屏档案页只能展示歌曲列，不能落入按栏目枚举歌单的旧资料库视图。
+ * 目录丢失而列条目仍在时，回到当前、最近或首个可用的歌曲列；成功恢复返回 true。
+ */
+bool MusicLibrary::restoreArchiveView() {
+    if (!m_archiveInitialized || directory || archiveViewing() || m_archiveEntries.isEmpty()) {
+        return false;
+    }
+    // 优先沿用用户所在列，其次是最近浏览的普通列，最后退回第一列。
+    QString target = m_archiveKey;
+    if (!m_archiveEntries.contains(target)) {
+        target = m_archiveLastRegularKey;
+    }
+    if (!m_archiveEntries.contains(target)) {
+        target = m_archiveOrder.value(0);
+    }
+    if (!m_archiveEntries.contains(target)) {
+        return false;
+    }
+    activateArchiveColumn(target);
+    return archiveViewing();
+}
+
 bool MusicLibrary::archiveHasReturn() const {
     return archiveViewing() && !m_archiveReturnDestination.isEmpty() &&
            m_archiveReturnDestination == m_archiveKey;
