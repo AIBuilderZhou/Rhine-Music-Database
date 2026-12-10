@@ -540,6 +540,8 @@ class Engine : public QObject {
     double m_discAngle = 0;
     double m_discTime = 0;
     bool m_discRotating = false;
+    /// 关闭唱片旋转后正在回正：与 m_discRotating 一样让引擎保持调度，收敛到 0 即结束。
+    bool m_discResetting = false;
     QString m_discIdentity;
     quint64 m_steps = 0, m_sceneUpdates = 0, m_hudUpdates = 0;
     int m_stableFrames = 0;
