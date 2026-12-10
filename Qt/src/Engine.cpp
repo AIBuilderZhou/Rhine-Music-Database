@@ -39,6 +39,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QQuickWindow>
@@ -56,6 +57,9 @@ constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
 constexpr int ArchiveSwipePlaybackDelayMs = 160;
 constexpr double ArchiveTrackDragPitch = 52.;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr qint64 SearchShiftIntervalMs = 450;
+#endif
 
 #ifdef Q_OS_WIN
 bool waitingForBootGeometry(const QJsonObject &frame) {
@@ -367,7 +371,60 @@ bool equivalent(const QByteArray &a, const QByteArray &b) {
     return true;
 }
 }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+bool Engine::handleSearchShortcut(QEvent &event) {
+    const auto type = event.type();
+    if (type == QEvent::WindowDeactivate || type == QEvent::FocusOut || type == QEvent::MouseButtonPress) {
+        m_searchShift = {};
+    }
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease && type != QEvent::ShortcutOverride) {
+        return false;
+    }
+    const auto &key = static_cast<const QKeyEvent &>(event);
+    if (key.key() != Qt::Key_Shift || (key.modifiers() & ~Qt::ShiftModifier)) {
+        m_searchShift = {};
+        return false;
+    }
+    if (type == QEvent::ShortcutOverride || key.isAutoRepeat()) {
+        return false;
+    }
+    const auto now = clock.elapsed();
+    if (type == QEvent::KeyPress) {
+        if (m_searchShift.pressedAt) {
+            m_searchShift = {};
+        } else {
+            m_searchShift.pressedAt = now;
+        }
+        return false;
+    }
+    // 等 Shift 完全点按结束，组合键和长按都不会打开搜索。
+    const auto pressedAt = std::exchange(m_searchShift.pressedAt, std::nullopt);
+    if (!pressedAt || now - *pressedAt > SearchShiftIntervalMs) {
+        m_searchShift = {};
+        return false;
+    }
+    if (!m_searchShift.lastTapAt || now - *m_searchShift.lastTapAt > SearchShiftIntervalMs) {
+        m_searchShift.lastTapAt = now;
+        return false;
+    }
+    m_searchShift = {};
+    if (scene.mode() == "boot" || scene.viewerOpen()) {
+        return false;
+    }
+    if (!app->hud.spotlightSearchOpen() || app->hud.closing) {
+        action(QStringLiteral("search"));
+    }
+    event.accept();
+    return true;
+}
+#endif
+
 bool Engine::eventFilter(QObject *watched, QEvent *event) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (watched == m_window && handleSearchShortcut(*event)) {
+        return true;
+    }
+#endif
 #if !RHINE_MOBILE
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove ||
         event->type() == QEvent::Drop) {
@@ -1238,6 +1295,11 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (m_window != window) {
+        m_searchShift = {};
+    }
+#endif
 #ifdef Q_OS_WIN
     if (m_window && m_window != window) {
         disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
@@ -3443,6 +3505,70 @@ int Engine::selfTest() {
         qCritical() << "Desktop archive Enter shortcuts or custom binding failed";
     }
     ok &= archiveShortcuts;
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto checkSearchShortcut = [&] {
+        QWindow window;
+        Engine probe(root(), true);
+        probe.setWindow(&window);
+        probe.scene.setMode("archive");
+        window.installEventFilter(&probe);
+        auto &hud = probe.app->hud;
+        const auto key = [&](QEvent::Type type, Qt::Key code = Qt::Key_Shift,
+                             Qt::KeyboardModifiers modifiers = Qt::ShiftModifier, bool repeat = false) {
+            QKeyEvent event(type, code, modifiers, {}, repeat);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        const auto tap = [&] {
+            key(QEvent::KeyPress);
+            key(QEvent::KeyRelease);
+        };
+
+        tap();
+        key(QEvent::KeyPress);
+        key(QEvent::ShortcutOverride, Qt::Key_Tab);
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier, true);
+        probe.m_searchShift.pressedAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty() || probe.m_searchShift.lastTapAt) {
+            return false;
+        }
+        tap();
+        probe.m_searchShift.lastTapAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&window, &deactivate);
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyRelease);
+        if (!hud.spotlightSearchOpen() || hud.closing) {
+            return false;
+        }
+        hud.query = "Already editing";
+        tap();
+        tap();
+        return hud.spotlightSearchOpen() && hud.query == "Already editing" && !hud.closing;
+    };
+    const bool searchShortcut = checkSearchShortcut();
+    if (!searchShortcut) {
+        qCritical() << "Double Shift did not open Spotlight or interrupted normal keyboard input";
+    }
+    ok &= searchShortcut;
+#endif
 
     const auto hotSpineCache = [&] {
         if (!spineCacheStorage.isValid() || !AppStorage::initializePortable(spineCacheStorage.path()).isEmpty()) {

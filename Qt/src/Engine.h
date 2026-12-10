@@ -318,6 +318,9 @@ class Engine : public QObject {
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
     bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    bool handleSearchShortcut(QEvent &event);
+#endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
     bool archiveInputHit(QPointF point) const;
@@ -592,6 +595,10 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    struct {
+        std::optional<qint64> pressedAt;
+        std::optional<qint64> lastTapAt;
+    } m_searchShift;
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
 #endif

@@ -748,6 +748,7 @@ Item {
         readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
         readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
         readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
+        readonly property bool spotlightSearch: rhine.state.spotlightSearch === true
         readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
         readonly property real searchFontSize: {
             if (playlistSearch) {
@@ -818,7 +819,13 @@ Item {
             }
         }
         onEnabledChanged: {
-            if (enabled && visible && rhine.state.spotlightSearch) {
+            if (enabled && visible && spotlightSearch) {
+                syncTextFromState();
+                forceActiveFocus();
+            }
+        }
+        onSpotlightSearchChanged: {
+            if (spotlightSearch && visible && enabled) {
                 syncTextFromState();
                 forceActiveFocus();
             }
