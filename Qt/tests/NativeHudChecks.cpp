@@ -7626,7 +7626,7 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
 static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     auto track = song(71);
     track["provider"] = music.provider;
     if (!music.openArchiveSnapshot("Portrait collection", {track}, track, true, true)) {
