@@ -139,6 +139,7 @@ class MusicLibrary : public QObject {
                 std::optional<bool> showDetails = std::nullopt);
     void search(QString text, QString kind = {}, bool more = false);
     void searchAll(QString text, bool commit = true);
+    void resumePendingSearch();
     void loadMoreSearch(const QString &tag);
     bool searchHasMore(const QString &tag) const;
     bool searchCanRetry() const;

@@ -375,11 +375,11 @@ void NativeHud::openModal(QString kind, bool returning) {
         m_music->cancelPersonalRefresh();
     }
     if (kind == "search") {
+        query = m_music->keyword;
         if (spotlightSearchOpen()) {
             m_spotlightLayout = {};
             m_spotlightReveal.reset();
-        } else {
-            query = m_music->keyword;
+            m_music->resumePendingSearch();
         }
     }
     if (kind == "settings") {

@@ -6322,6 +6322,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     QList<qint64> indexRequests;
     QList<int> retrySongOffsets;
     int retryAlbumRequests = 0;
+    int pendingSongRequests = 0;
     QStringList playbackRequests;
     QElapsedTimer clock;
     clock.start();
@@ -6333,6 +6334,9 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
             if (args.at(1) == "song" && args.at(0) == "Spotlight") {
                 reply = page({first});
             } else if (args.at(1) == "song" && args.at(0) == "Delayed") {
+                reply = page({delayed});
+            } else if (args.at(1) == "song" && args.at(0) == "Pending") {
+                ++pendingSongRequests;
                 reply = page({delayed});
             } else if (args.at(1) == "album" && args.at(0) == "Spotlight") {
                 reply = page({album});
@@ -6510,10 +6514,13 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Spotlight Enter did not play the first visible song";
         return false;
     }
+    const auto previousResults = music.lists[0];
     hud.openModal("search");
     hud.draw(frame, 520., 12.);
-    if (!hud.query.isEmpty() || hud.state()["searchListHeight"].toDouble() != 0.) {
-        qCritical() << "Reopening Spotlight on a narrow window showed stale results";
+    if (hud.state()["query"] != "Spotlight" || hud.state()["searchListHeight"].toDouble() <= 0. ||
+        music.lists[0] != previousResults || music.searchLoading ||
+        !hasAction(hud.hits, "music:search-play:0:0")) {
+        qCritical() << "Reopening Spotlight did not restore the input and existing results";
         return false;
     }
     hud.submitSearchAndPlay("Delayed");
@@ -6522,6 +6529,24 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         return false;
     }
     hud.openModal("search");
+    hud.setQuery("Pending");
+    hud.closeModal();
+    hud.openModal("search");
+    if (hud.state()["query"] != "Pending" ||
+        !waitFor([&] { return !music.searchLoading && music.lists[0].size() == 1; }) ||
+        pendingSongRequests != 1 || music.lists[0].first().toObject()["id"] != delayed["id"]) {
+        qCritical() << "Reopening Spotlight did not finish an input closed before the debounce elapsed";
+        return false;
+    }
+    hud.setQuery({});
+    hud.closeModal();
+    hud.openModal("search");
+    hud.draw(frame, 520., 12.5);
+    if (!hud.state()["query"].toString().isEmpty() || !music.lists[0].isEmpty() ||
+        hud.state()["searchListHeight"].toDouble() != 0.) {
+        qCritical() << "Reopening Spotlight restored a query after it was cleared";
+        return false;
+    }
     hud.setQuery("Retry", true);
     if (!waitFor([&] { return music.searchCanRetry(); }) || retrySongOffsets != QList<int>{0, 1}) {
         qCritical() << "Spotlight did not report the failed second song page" << retrySongOffsets;

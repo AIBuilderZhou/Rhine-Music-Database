@@ -107,6 +107,13 @@ void MusicLibrary::searchAll(QString text, bool commit) {
     }
 }
 
+void MusicLibrary::resumePendingSearch() {
+    // 面板关闭时会取消输入防抖，重开时继续尚未提交的关键词。
+    if (m_searchAll && !m_searchCommitted && !keyword.isEmpty()) {
+        searchAll(keyword);
+    }
+}
+
 void MusicLibrary::loadMoreSearch(const QString &tag) {
     if (m_searchAll) {
         loadSearchPages(tag);
