@@ -7,7 +7,7 @@
 // 奇怪的角上或者引擎睡不着，只有用例拦得住。
 #pragma once
 
-#include "SceneLifetimePolicy.h"
+#include "../SceneLifetimePolicy.h"
 
 #include <QtCore/QtGlobal>
 
@@ -21,6 +21,9 @@ constexpr double TurnPeriodSeconds = 20;
 constexpr double Arc = 2 * 3.14159265358979323846; // 2π
 /// 单步最多吃掉 50ms：引擎休眠或节奏跳帧后不补转不可见期间的角度。
 constexpr double StepLimitSeconds = .05;
+/// 回正的角速度上限（半圈每秒）。指数衰减的初始角速度是速率×角度，从半圈起手会到
+/// 20 rad/s 以上（首帧就转 16°），看上去像抽搐回弹；超过上限的部分退化成恒速收回。
+constexpr double MaxReturnSpeed = Arc / 2;
 
 /// 设置是否要求旋转。平台能力与减弱动态同属设置语义，任一不满足都不该继续转，
 /// 也就都该回正——把角度冻在半路和开着转一样是"用户没要的静态歪斜"。
@@ -40,9 +43,25 @@ inline double advance(double angle, double seconds) {
 /**
  * 关闭旋转后的回正：与归位卡片共用 SceneLifetime 的指数衰减，落到阈值以下直接归零，
  * 引擎才能用 `settled()` 判定回正结束并允许休眠。
+ *
+ * 归位卡片可以一帧衰一大截（弹簧回弹就是那个观感），唱片不行：2.6 弧度起手时指数衰
+ * 减的初速约 18 rad/s，首帧就转 16°，比它本来转着的样子更像故障。这里给角速度加
+ * 上限，超过的部分退化成恒速收回；交接处 距离×rate == MaxReturnSpeed，速度连续，
+ * 末段仍是同一套指数收尾与阈值。减弱动态不做减速演出，直接走快速衰减。
  */
 inline double returnStep(double angle, double seconds, bool reduced) {
-    return SceneLifetime::returnAngleStep(angle, std::clamp(seconds, 0., StepLimitSeconds), reduced);
+    const auto dt = std::clamp(seconds, 0., StepLimitSeconds);
+    if (dt <= 0 || angle == 0) {
+        return angle;
+    }
+    if (reduced) {
+        return SceneLifetime::returnAngleStep(angle, dt, true);
+    }
+    const auto distance = angle < 0 ? -angle : angle;
+    const auto rate = std::min(SceneLifetime::ReturnRate, MaxReturnSpeed / distance);
+    const auto next = angle * std::exp(-rate * dt);
+    const auto remaining = next < 0 ? -next : next;
+    return remaining <= SceneLifetime::RestAngle ? 0 : next;
 }
 
 /// 一帧的角度更新。`rotating` 是「这一帧真的在转」（还要求可见、详情页、播放中……），

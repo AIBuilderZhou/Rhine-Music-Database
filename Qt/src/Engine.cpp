@@ -2444,7 +2444,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
     }
 }
 
-void Engine::step(double time) {
+void Engine::step(double seconds) {
     if (!ready()) {
         return;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -2529,7 +2529,7 @@ void Engine::step(double time) {
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
 #endif
-    const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2687,9 +2687,9 @@ void Engine::step(double time) {
                      (!compact || (compactSong && !app->hud.lyricsMode)) &&
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
-    m_discAngle = DiscRotation::step(m_discAngle, time - m_discTime, m_discRotating, rotationRequested,
+    m_discAngle = DiscRotation::step(m_discAngle, seconds - m_discTime, m_discRotating, rotationRequested,
                                      app->hud.reduced);
-    m_discTime = time;
+    m_discTime = seconds;
     // 回正同样是动画：引擎必须按旋转那套判据保持调度（workPending / 定时器 / 休眠），
     // 否则会在回正途中判「没有工作」直接休眠，角度就冻在半路。
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);

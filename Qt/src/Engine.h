@@ -155,7 +155,7 @@ class Engine : public QObject {
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
-    void step(double time);
+    void step(double seconds);
     QVariantMap performance() const;
     bool profilingFrames() const { return scene.isProfiling(); }
     bool idle() const { return m_sleeping; }
@@ -371,7 +371,12 @@ class Engine : public QObject {
         int wrapped(int index) const;
         int lane(int index) const;
         double indexForLane(double targetLane) const;
-        int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
+        int position() const {
+            if (columns.isEmpty()) {
+                return -1;
+            }
+            return columns.at(wrapped(selected)).position;
+        }
     };
     std::optional<ArchivePress> m_archivePress;
     std::optional<ArchiveOverview> m_archiveOverview;
