@@ -866,6 +866,10 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
         m_songOptionsExpanded = !m_songOptionsExpanded;
         return true;
     }
+    if (action == "viewer") {
+        // 封面查看页接管后收起操作面板，否则从 viewer 返回会停在铺开的操作页。
+        m_songOptionsExpanded = false;
+    }
     if (action.startsWith("music:") || action.startsWith("tab:")) {
         m_songOptionsExpanded = false;
     }

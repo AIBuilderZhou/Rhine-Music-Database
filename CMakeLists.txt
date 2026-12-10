@@ -1189,6 +1189,10 @@ add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegres
                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                               --archive-playback-source)
 set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --portrait-cover-viewer)
+set_tests_properties(qt_portrait_cover_viewer_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

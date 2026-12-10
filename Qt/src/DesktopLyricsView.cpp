@@ -1,12 +1,12 @@
 #include "DesktopLyricsView.h"
 #include "Glyphs.h"
 #include <QColor>
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QPointF>
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace {
@@ -14,39 +14,56 @@ namespace {
 const QColor FallbackColor(0xF5, 0xF6, 0xF2);
 const QColor FallbackOutline(0, 0, 0);
 constexpr double OutlineOpacity = 0.72;
-constexpr int OutlineDirections = 16;
-
-const std::array<QPointF, OutlineDirections> &outlineDirections() {
-    static const auto directions = [] {
-        std::array<QPointF, OutlineDirections> values;
-        for (int index = 0; index < OutlineDirections; ++index) {
-            const double angle = 2.0 * std::acos(-1.0) * index / OutlineDirections;
-            values[index] = QPointF(std::cos(angle), std::sin(angle));
-        }
-        return values;
-    }();
-    return directions;
-}
 
 QColor colorOr(const QString &value, const QColor &fallback) {
     const QColor color(value);
     return color.isValid() ? color : fallback;
 }
 
-void paintRow(QPainter &painter, Glyphs *glyphs, const QString &text, double x, double y, double size,
-              const QString &weight, const QColor &color, double outline, const QColor &outlineColor) {
+void paintRun(QPainter &painter, Glyphs *glyphs, const LyricPronunciation::Run &run, const QString &weight,
+              const QColor &color, double outline, QColor outlineColor) {
     if (!glyphs) {
         return;
     }
-    if (outline > 0.01) {
-        QColor stroke = outlineColor;
-        stroke.setAlphaF(OutlineOpacity);
-        for (const auto &direction : outlineDirections()) {
-            glyphs->text(painter, text, x + direction.x() * outline, y + direction.y() * outline, size,
-                           weight, 0, stroke);
-        }
+    if (!std::isfinite(outline) || outline <= 0) {
+        glyphs->text(painter, run.text, run.x, run.y, run.size, weight, 0, color);
+        return;
     }
-    glyphs->text(painter, text, x, y, size, weight, 0, color);
+    const auto path = glyphs->textPath(run.text, run.x, run.y, run.size, weight);
+    if (path.isEmpty()) {
+        return;
+    }
+
+    outlineColor.setAlphaF(OutlineOpacity);
+    // 画笔居中，描边设置表示字形外侧的宽度。
+    const QPen pen(outlineColor, 2 * outline, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    const auto paint = [&](QPainter &target) {
+        target.strokePath(path, pen);
+        target.fillPath(path, color);
+    };
+    if (painter.opacity() == 1.0) {
+        paint(painter);
+        return;
+    }
+
+    // 在设备像素中合成字面和描边，再统一应用当前文字的不透明度。
+    const auto device = painter.deviceTransform();
+    const auto bounds =
+        device.mapRect(path.controlPointRect().adjusted(-outline, -outline, outline, outline));
+    const auto pixels = bounds.adjusted(-1, -1, 1, 1).toAlignedRect();
+    QImage layer(pixels.size(), QImage::Format_ARGB32_Premultiplied);
+    if (layer.isNull()) {
+        paint(painter);
+        return;
+    }
+    layer.fill(Qt::transparent);
+    {
+        QPainter layerPainter(&layer);
+        layerPainter.setRenderHint(QPainter::Antialiasing);
+        layerPainter.setWorldTransform(device * QTransform::fromTranslate(-pixels.x(), -pixels.y()));
+        paint(layerPainter);
+    }
+    painter.drawImage(device.inverted().mapRect(QRectF(pixels)), layer);
 }
 
 void paintLockButton(QPainter &painter, const QRectF &rect, bool locked, bool hovered) {
@@ -195,8 +212,7 @@ void DesktopLyrics::paintFrame(QPainter &painter, Glyphs *glyphs, const Frame &f
         const double outline =
             translated ? frame.style.translationOutline : frame.style.lineOutline * (annotation ? .58 : 1.);
         painter.setOpacity(baseOpacity * (annotation ? .82 : 1.));
-        paintRow(painter, glyphs, run.text, run.x, run.y, run.size, weight,
-                 translated ? translationColor : lineColor, outline,
+        paintRun(painter, glyphs, run, weight, translated ? translationColor : lineColor, outline,
                  translated ? translationOutline : lineOutline);
     }
     painter.restore();
