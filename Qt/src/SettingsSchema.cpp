@@ -1202,7 +1202,7 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Rendering, 5, 50, "RENDERING SETTINGS", "渲染设置", {}, 0, alwaysVisible},
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
-        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 274, alwaysVisible},
+        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
 #if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
