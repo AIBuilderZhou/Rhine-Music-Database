@@ -93,6 +93,9 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (m_responsive.compact() && !spotlightSearchOpen()) {
+        if (compactSearchOpen() && !compactSearchViewport().contains(x, y)) {
+            return;
+        }
         if (lyricsMode && modal.isEmpty() &&
             (delta != 0 || steps.value_or(0) != 0 || distance.value_or(0.) != 0)) {
             revealLyricsControls();
@@ -217,13 +220,11 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
                 return;
             }
             const auto movement = distance.value_or(step * ResultRowHeight);
-            searchScroll = HudScroll::applyWheel(searchScroll, searchRowCount * ResultRowHeight,
+            searchScroll = HudScroll::applyWheel(searchScroll, searchContentHeight(),
                                                  viewport.height(), distance, step, ResultRowHeight);
             // 接近已载入内容末尾时预取下一页；加载标志会阻止连续请求。
-            if (movement > 0 && searchScroll >= searchScrollMaximum() - 160 &&
-                query.trimmed() == music.keyword && !music.searchLoading &&
-                music.searchHasMore(m_searchTag)) {
-                music.loadMoreSearch(m_searchTag);
+            if (movement > 0) {
+                loadMoreSearchNearEnd();
             }
             return;
         }

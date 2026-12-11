@@ -24,6 +24,7 @@ void MusicLibrary::reloadSirenCollections() {
 
 void MusicLibrary::refreshSirenPlaylists() {
     auto playlists = collections ? collections->playlists() : QJsonArray{};
+    QSet<QString> playlistIds;
     if (!playlists.isEmpty()) {
         QHash<QString, QString> covers;
         for (const auto &entry : lists[3]) {
@@ -35,8 +36,11 @@ void MusicLibrary::refreshSirenPlaylists() {
         }
         for (qsizetype index = 0; index < playlists.size(); ++index) {
             auto playlist = playlists.at(index).toObject();
+            const auto playlistId = playlist["id"].toString();
+            playlistIds.insert(playlistId);
+            const auto ids = collections->tracks(playlistId);
             // 本地歌单按加入时间倒序，使用最近一首有封面的曲目。
-            for (const auto &id : collections->tracks(playlist["id"].toString())) {
+            for (const auto &id : ids) {
                 const auto cover = covers.value(id);
                 if (!cover.isEmpty()) {
                     playlist["cover"] = cover;
@@ -44,6 +48,13 @@ void MusicLibrary::refreshSirenPlaylists() {
                     break;
                 }
             }
+            cacheSearchPlaylist(playlist, QJsonArray::fromStringList(ids));
+        }
+    }
+    for (const auto &value : lists[2]) {
+        const auto item = value.toObject();
+        if (!playlistIds.contains(item["id"].toString())) {
+            forgetSearchPlaylist(item);
         }
     }
     lists[2] = playlists;

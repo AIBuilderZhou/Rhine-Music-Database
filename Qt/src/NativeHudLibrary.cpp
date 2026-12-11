@@ -242,7 +242,10 @@ DiscoverArtwork &NativeHud::prepareLibraryArtwork(const QVector<Row> &rows, int 
     }
     QStringList urls;
     for (int index = first; index < last; ++index) {
-        urls.append(rows.at(index).value["cover"].toString());
+        const auto &row = rows.at(index);
+        if (!row.playlistMatch) {
+            urls.append(row.value["cover"].toString());
+        }
     }
     const auto scope = m_music->provider + ":" + QString::number(m_music->accountGeneration()) +
                        ":" + QString::number(lane);

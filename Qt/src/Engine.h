@@ -418,6 +418,7 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
+    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);

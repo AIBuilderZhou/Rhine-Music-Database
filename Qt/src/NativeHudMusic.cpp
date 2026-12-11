@@ -82,13 +82,13 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
     }
     auto &music = *m_music;
     const auto source = selected["provider"].toString(music.provider);
-    if (PlatformFeatures::DesktopMusicSearch && source != music.provider) {
+    if (aggregateSearchOpen() && source != music.provider) {
         return false;
     }
     QJsonArray songs;
     for (const auto &row : rows(0)) {
         const bool sameSource = row.value["provider"].toString(music.provider) == source;
-        if (row.value["kind"] == "song" && (!PlatformFeatures::DesktopMusicSearch || sameSource)) {
+        if (row.value["kind"] == "song" && (!aggregateSearchOpen() || sameSource)) {
             songs.append(row.value);
         }
     }
@@ -106,7 +106,7 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
     bool opened = music.openArchiveSnapshot(title, songs, selected, play);
     if (opened) {
         music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
-    } else if (PlatformFeatures::DesktopMusicSearch && play) {
+    } else if (aggregateSearchOpen() && play) {
         music.choose(selected);
         music.player.play(selected, songs);
         opened = true;
@@ -230,6 +230,27 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto raw = music.groupLane == music.selectedLane ? music.groupIndices.value(last) : last;
             music.selectResult(raw, music.selectedLane, false);
         }
+    } else if (name == "search-playlist") {
+        bool validIndex = false;
+        const auto index = parts.value(2).toInt(&validIndex);
+        if (!aggregateSearchOpen() || closing || query.trimmed() != music.keyword || !validIndex ||
+            index < 0 || index >= music.lists[0].size()) {
+            return;
+        }
+        const auto song = music.lists[0].at(index).toObject();
+        if (!music.openSearchPlaylistTrack(song, decode(parts.value(3)))) {
+            return;
+        }
+        if (lyricsMode) {
+            lyricsMode = false;
+            music.followPlaybackForLyrics = false;
+            suspendLyricsControls();
+            m_lyricsBrowse.reset();
+        }
+        tab = "overview";
+        trackOffset = 0;
+        bodyOffset = 0;
+        closeModal();
     } else if (name == "result" || name == "search-play") {
         bool validLane = false;
         bool validIndex = false;
@@ -240,8 +261,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         const auto selected = music.lists[lane].at(index).toObject();
-        const bool spotlight = lane == 0 && spotlightSearchOpen();
-        if (spotlight && selected["provider"].toString(music.provider) != music.provider) {
+        const bool aggregateSearch = lane == 0 && aggregateSearchOpen();
+        if (aggregateSearch && selected["provider"].toString(music.provider) != music.provider) {
             return;
         }
         const bool archiveSong = lane == 0 && selected["kind"] == "song";
@@ -259,7 +280,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             suspendLyricsControls();
             m_lyricsBrowse.reset();
         }
-        if (spotlight && selected["kind"] != "song") {
+        if (aggregateSearch && selected["kind"] != "song") {
             music.enterDirectory(selected);
         } else {
             music.selectResult(index, lane);
@@ -325,9 +346,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         listOffset = 0;
         resetResultViews();
         music.search(query);
-    } else if (spotlightSearchOpen() && name == "search-tag") {
+    } else if (aggregateSearchOpen() && name == "search-tag") {
         selectSearchTag(parts.value(2));
-    } else if (spotlightSearchOpen() && name == "search-retry") {
+    } else if (aggregateSearchOpen() && name == "search-retry") {
         if (music.searchCanRetry()) {
             music.searchAll(query);
         }

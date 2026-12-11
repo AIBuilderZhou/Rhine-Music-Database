@@ -46,6 +46,9 @@ class NativeHud : public QObject {
         int index = -1;
         QJsonObject value;
         QVector<int> indices;
+        QString spotlightKey;
+        double spotlightTop = 0.;
+        bool playlistMatch = false;
     };
     struct Layout {
         double left = 40;
@@ -111,6 +114,8 @@ class NativeHud : public QObject {
     void refreshSettingsLayout();
     void submitSearchAndPlay(QString value);
     bool spotlightSearchOpen() const;
+    bool aggregateSearchOpen() const;
+    bool compactSearchOpen() const;
     void setSettingsSearch(const QString &text);
     bool stopSettingsFlick();
     void dragSettings(double stageDistance);
@@ -704,12 +709,14 @@ class NativeHud : public QObject {
     struct SpotlightLayout {
         double height = 88.;
         double resultsTop = 88.;
+        double contentHeight = 0.;
         QJsonObject progress;
         bool retryOnline = false;
         QJsonArray tags;
         QVector<QRectF> tagAreas;
     };
     SpotlightLayout m_spotlightLayout;
+    QString m_spotlightSelection;
     std::optional<UiMotion::ReelCurve> m_spotlightReveal;
     void updateSpotlightLayout(double stageWidth, double time);
     QRectF spotlightBounds(double stageWidth) const;
@@ -719,6 +726,16 @@ class NativeHud : public QObject {
     void drawSpotlight(double width);
     void spotlightToolbar(const QRectF &bounds);
     void spotlightResultList(const QRectF &viewport);
+    QRectF compactSearchInput() const;
+    QRectF compactSearchViewport() const;
+    void drawCompactSearch();
+    double searchResultRowHeight(bool playlistMatch) const;
+    static constexpr double SpotlightPlaylistRowHeight = 44.;
+    double spotlightContentHeight(const QVector<Row> &values) const;
+    static QString spotlightResultAction(const Row &row);
+    int spotlightSelectedRow(const QVector<Row> &values) const;
+    void moveSpotlightSelection(int step);
+    bool activateSpotlightSelection();
     void selectSearchTag(QString id);
     void cycleSearchTag(bool backwards);
     void searchToolbar(double x, double y, double width);
@@ -729,6 +746,8 @@ class NativeHud : public QObject {
                        double width, const QString &weight = "demibold", const QJsonArray &underline = {});
     void searchFooter(double x, double y, double width);
     double searchScrollMaximum() const;
+    double searchContentHeight() const;
+    void loadMoreSearchNearEnd();
     void resetResultViews();
     void ensureSearchFilled();
     void discoverPanel(double x, double y, double width, bool glass = false);

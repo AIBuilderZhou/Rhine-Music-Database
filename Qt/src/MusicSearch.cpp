@@ -43,7 +43,7 @@ void MusicLibrary::rememberSearch(const QString &query) {
 
 void MusicLibrary::searchAll(QString text, bool commit) {
     const auto &registry = ProviderRegistry::instance();
-    if (!PlatformFeatures::DesktopMusicSearch || !registry.contains(provider) ||
+    if (!registry.contains(provider) ||
         (text.contains("://") && registry.capability(provider, "resolveLink", false))) {
         if (commit) {
             search(std::move(text));
@@ -214,6 +214,19 @@ void MusicLibrary::refreshSearchLibrary() {
             collect(value.toObject());
         }
     }
+    if constexpr (!PlatformFeatures::DesktopMusicSearch) {
+        // 移动端使用已经载入的资料库曲目，不启动后台索引扫描。
+        if (m_archiveAccountGeneration == m_accountGeneration) {
+            for (const auto &key : m_archiveOrder) {
+                const auto entry = m_archiveEntries.constFind(key);
+                if (entry != m_archiveEntries.cend() && entry->loaded && entry->folder && entry->lane == 0) {
+                    for (const auto &value : entry->folder->songs) {
+                        collect(value.toObject());
+                    }
+                }
+            }
+        }
+    }
     for (const auto &lane : m_searchLibraryLanes) {
         for (const auto &value : lane) {
             collect(value.toObject());
@@ -306,7 +319,79 @@ void MusicLibrary::resetSearchIndex() {
     }
 }
 
+void MusicLibrary::syncSearchPlaylistScope() {
+    const auto scope = accountKey() + ':' + QString::number(m_accountGeneration);
+    if (scope != m_searchPlaylistScope) {
+        m_searchPlaylistScope = scope;
+        m_cachedSearchPlaylists.clear();
+        m_cachedSongPlaylists.clear();
+        ++m_searchPlaylistRevision;
+    }
+}
+
+void MusicLibrary::cacheSearchPlaylist(const QJsonObject &item, const QJsonArray &ids, const QJsonArray &songs) {
+    if (item["kind"] != "playlist" || item["virtual"].toBool() ||
+        item["provider"].toString(provider) != provider || item["id"].toString().isEmpty()) {
+        return;
+    }
+    syncSearchPlaylistScope();
+    const auto key = archiveItemKey(item);
+    QSet<QString> members;
+    const auto &values = ids.isEmpty() ? songs : ids;
+    for (const auto &value : values) {
+        const auto id = value.isString() ? value.toString() : value.toObject()["id"].toString();
+        if (!id.isEmpty()) {
+            members.insert(id);
+        }
+    }
+    auto &cached = m_cachedSearchPlaylists[key];
+    if (cached.item == item && cached.songs == members) {
+        return;
+    }
+    for (const auto &id : cached.songs) {
+        if (!members.contains(id)) {
+            m_cachedSongPlaylists.remove(id, key);
+        }
+    }
+    for (const auto &id : members) {
+        if (!cached.songs.contains(id)) {
+            m_cachedSongPlaylists.insert(id, key);
+        }
+    }
+    cached = {item, std::move(members)};
+    ++m_searchPlaylistRevision;
+}
+
+void MusicLibrary::forgetSearchPlaylist(const QJsonObject &item) {
+    const auto key = archiveItemKey(item);
+    const auto cached = m_cachedSearchPlaylists.find(key);
+    if (cached == m_cachedSearchPlaylists.end()) {
+        return;
+    }
+    for (const auto &id : cached->songs) {
+        m_cachedSongPlaylists.remove(id, key);
+    }
+    m_cachedSearchPlaylists.erase(cached);
+    ++m_searchPlaylistRevision;
+}
+
+QList<QJsonObject> MusicLibrary::cachedSearchPlaylists(const QJsonObject &song) const {
+    QList<QJsonObject> matches;
+    if (song["kind"] != "song" || song["provider"].toString(provider) != provider) {
+        return matches;
+    }
+    for (const auto &key : m_cachedSongPlaylists.values(song["id"].toString())) {
+        matches.append(m_cachedSearchPlaylists.constFind(key)->item);
+    }
+    std::sort(matches.begin(), matches.end(), [](const QJsonObject &a, const QJsonObject &b) {
+        const auto byTitle = QString::compare(a["title"].toString(), b["title"].toString(), Qt::CaseInsensitive);
+        return byTitle == 0 ? a["id"].toString() < b["id"].toString() : byTitle < 0;
+    });
+    return matches;
+}
+
 void MusicLibrary::maintainSearchIndex() {
+    syncSearchPlaylistScope();
     if constexpr (!PlatformFeatures::DesktopMusicSearch) {
         return;
     }
@@ -341,9 +426,6 @@ void MusicLibrary::scheduleSearchIndex(int delay) {
 }
 
 QJsonObject MusicLibrary::searchIndexProgress() const {
-    if constexpr (!PlatformFeatures::DesktopMusicSearch) {
-        return {};
-    }
     const int total = m_searchCollections.size();
     const int done = int(std::count_if(m_searchCollections.cbegin(), m_searchCollections.cend(),
                                        [](const IndexedCollection &value) { return value.complete; }));
@@ -371,6 +453,7 @@ void MusicLibrary::addSearchCollections(const QJsonArray &items) {
 }
 
 void MusicLibrary::refreshSearchCollection(const QJsonObject &item, bool remove) {
+    forgetSearchPlaylist(item);
     if (m_searchIndexAccount.isEmpty() || item["id"].toString().isEmpty()) {
         return;
     }
@@ -496,6 +579,7 @@ void MusicLibrary::advanceSearchIndex() {
                         entry.songs = songs;
                         entry.ids = ids;
                         entry.cursor = MusicData::cursor(songs, ids);
+                        cacheSearchPlaylist(item, ids, songs);
                     }
                 } else {
                     success = reply.value.isArray();

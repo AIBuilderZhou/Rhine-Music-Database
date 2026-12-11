@@ -219,18 +219,14 @@ void MusicLibrary::reloadPluginState() {
         switchProvider(fallback.isEmpty() ? QStringLiteral("siren") : fallback);
         return;
     }
-    if constexpr (PlatformFeatures::DesktopMusicSearch) {
-        m_searchAll = false;
-        m_searchPages.clear();
-        resetSearchIndex();
-    }
+    m_searchAll = false;
+    m_searchPages.clear();
+    resetSearchIndex();
     if (isLocal() || isSiren()) {
         player.refreshQualityPreference();
-        if constexpr (PlatformFeatures::DesktopMusicSearch) {
-            ++m_generation;
-            searchLoading = false;
-            changed();
-        }
+        ++m_generation;
+        searchLoading = false;
+        changed();
         return;
     }
 
@@ -859,7 +855,7 @@ void MusicLibrary::setSearchStatus(QString message) {
 }
 
 void MusicLibrary::search(QString text, QString kind, bool more) {
-    if (PlatformFeatures::DesktopMusicSearch && more && searchKind == "all") {
+    if (more && searchKind == "all") {
         if (m_searchAll) {
             loadMoreSearch({});
         } else {
@@ -867,7 +863,7 @@ void MusicLibrary::search(QString text, QString kind, bool more) {
         }
         return;
     }
-    if (PlatformFeatures::DesktopMusicSearch && searchKind == "all") {
+    if (searchKind == "all") {
         searchKind = "song";
         lists[0] = {};
         searchLoading = false;

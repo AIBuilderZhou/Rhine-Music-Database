@@ -362,7 +362,8 @@ Item {
                         }
                     }
                     onPressed: {
-                        if (modelData.action.startsWith("music:search-tag:") || modelData.action === "music:search-retry") {
+                        if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
+                            modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
                         } else {
                             inputLayer.forceActiveFocus();
@@ -437,7 +438,8 @@ Item {
                     var area = overlay.hitArea(hit);
                     var inside = px >= area.x && px <= area.x + area.width && py >= area.y && py <= area.y + area.height;
                     var scrollable = hit.action.indexOf("music:result:") === 0 || hit.action.indexOf("music:expand:") === 0
-                                  || hit.action.indexOf("music:search-play:") === 0;
+                                  || hit.action.indexOf("music:search-play:") === 0
+                                  || hit.action.indexOf("music:search-playlist:") === 0;
                     if (inside && scrollable) {
                         rhine.action(hit.action);
                         break;
@@ -748,14 +750,14 @@ Item {
         readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
         readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
         readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
-        readonly property bool spotlightSearch: rhine.state.spotlightSearch === true
+        readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
         readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
         readonly property real searchFontSize: {
             if (playlistSearch) {
                 return 14;
             }
             if (overlay.compactLayout) {
-                return 14 * rhine.state.compactUnit;
+                return (rhine.state.compactAggregateSearch ? 16 : 14) * rhine.state.compactUnit;
             }
             return 22;
         }
@@ -813,21 +815,25 @@ Item {
         onVisibleChanged: {
             if (visible) {
                 syncTextFromState();
-                forceActiveFocus();
+                if (!rhine.state.compactAggregateSearch || !overlay.ios) {
+                    forceActiveFocus();
+                }
             } else {
                 inputLayer.forceActiveFocus();
             }
         }
         onEnabledChanged: {
-            if (enabled && visible && spotlightSearch) {
+            if (enabled && visible && aggregateSearch && !rhine.state.compactAggregateSearch) {
                 syncTextFromState();
                 forceActiveFocus();
             }
         }
-        onSpotlightSearchChanged: {
-            if (spotlightSearch && visible && enabled) {
+        onAggregateSearchChanged: {
+            if (aggregateSearch && visible && enabled) {
                 syncTextFromState();
-                forceActiveFocus();
+                if (!rhine.state.compactAggregateSearch) {
+                    forceActiveFocus();
+                }
             }
         }
         onPlaylistPageSearchChanged: {
@@ -855,10 +861,13 @@ Item {
                 rhine.action("music:playlist-search-close");
             } else {
                 rhine.searchAccepted(text, event.modifiers);
+                if (rhine.state.compactAggregateSearch) {
+                    Qt.inputMethod.hide();
+                }
             }
         }
         function cycleTag(event, backwards) {
-            if (!rhine.state.spotlightSearch || inputMethodComposing ||
+            if (!aggregateSearch || inputMethodComposing ||
                 (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
                 event.accepted = false;
                 return;
@@ -870,6 +879,17 @@ Item {
         }
         Keys.onTabPressed: function (event) { cycleTag(event, (event.modifiers & Qt.ShiftModifier) !== 0) }
         Keys.onBacktabPressed: function (event) { cycleTag(event, true) }
+        function moveSelection(event, key) {
+            if (!aggregateSearch || inputMethodComposing ||
+                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier))) {
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            rhine.key(key, false);
+        }
+        Keys.onUpPressed: function (event) { moveSelection(event, "ArrowUp") }
+        Keys.onDownPressed: function (event) { moveSelection(event, "ArrowDown") }
         Keys.onReturnPressed: function (event) { submitSearch(event) }
         Keys.onEnterPressed: function (event) { submitSearch(event) }
         Text {

@@ -251,7 +251,7 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     loadCover(current);
     changed();
     if (saved["searchLoading"].toBool() && !keyword.isEmpty()) {
-        if (PlatformFeatures::DesktopMusicSearch && searchKind == "all") {
+        if (searchKind == "all") {
             searchAll(keyword);
         } else {
             search(keyword, searchKind, !lists[0].isEmpty());

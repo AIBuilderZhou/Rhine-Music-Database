@@ -213,13 +213,11 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::finishPage);
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSearchFilled);
-    if constexpr (PlatformFeatures::DesktopMusicSearch) {
-        connect(music, &MusicLibrary::invalidated, this, [this] {
-            if (m_pendingSearchPlay) {
-                QTimer::singleShot(0, this, &NativeHud::finishSearchPlay);
-            }
-        });
-    }
+    connect(music, &MusicLibrary::invalidated, this, [this] {
+        if (m_pendingSearchPlay) {
+            QTimer::singleShot(0, this, &NativeHud::finishSearchPlay);
+        }
+    });
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSavedFilled);
     connect(music, &MusicLibrary::invalidated, this, [this] {
         m_likedArchiveCacheDirty = true;
@@ -393,7 +391,7 @@ void NativeHud::openModal(QString kind, bool returning) {
     }
     if (kind == "search") {
         query = m_music->keyword;
-        if (spotlightSearchOpen()) {
+        if (aggregateSearchOpen()) {
             m_spotlightLayout = {};
             m_spotlightReveal.reset();
             m_music->resumePendingSearch();
@@ -497,7 +495,11 @@ void NativeHud::setQuery(QString value, bool submit) {
             if (!owner || token != owner->m_searchGeneration) {
                 return;
             }
-            owner->m_music->searchAll(value);
+            if (owner->aggregateSearchOpen()) {
+                owner->m_music->searchAll(value);
+            } else {
+                owner->m_music->search(value);
+            }
             if (ProviderRegistry::instance().capability(owner->m_music->provider, "resolveLink", false) &&
                 value.contains("://")) {
                 owner->closeModal();
@@ -506,7 +508,7 @@ void NativeHud::setQuery(QString value, bool submit) {
         if (submit) {
             search();
         } else {
-            if constexpr (PlatformFeatures::DesktopMusicSearch) {
+            if (aggregateSearchOpen()) {
                 m_music->searchAll(value, false);
             }
             m_host->schedule(700, search);
@@ -515,6 +517,9 @@ void NativeHud::setQuery(QString value, bool submit) {
 }
 
 void NativeHud::submitSearchAndPlay(QString value) {
+    if (aggregateSearchOpen() && !closing && value == query && activateSpotlightSelection()) {
+        return;
+    }
     setQuery(std::move(value), true);
     if (spotlightSearchOpen() && !closing && !query.trimmed().isEmpty()) {
         m_pendingSearchPlay = m_searchGeneration;
@@ -792,12 +797,14 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
         return {};
     }
     const auto filter = modal == "saved" ? query.toLower() : QString();
-    const bool search = lane == 0 && spotlightSearchOpen();
+    const bool search = lane == 0 && aggregateSearchOpen();
     const auto tag = search ? m_searchTag : QString();
     const auto grouping = search ? QStringLiteral("none") : groupBy;
     const auto key = QString::fromUtf8(
         QJsonDocument(QJsonArray{lane, m_music->provider, double(m_music->accountGeneration()),
                                  m_music->lists[lane].size(), filter, grouping, activeGroup, search, tag,
+                                 search ? double(m_music->searchPlaylistRevision()) : 0.,
+                                 search ? searchResultRowHeight(false) : 0., search ? searchResultRowHeight(true) : 0.,
                                  search ? query.trimmed() : QString(), search ? m_music->keyword : QString()})
             .toJson(QJsonDocument::Compact));
     if (key == m_rowsKey && m_rowsSource == m_music->lists[lane]) {
@@ -807,6 +814,7 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
     if (search && query.trimmed() != m_music->keyword) {
         return values;
     }
+    double top = 0.;
     for (int index = 0; index < m_music->lists[lane].size(); ++index) {
         const auto value = m_music->lists[lane].at(index).toObject();
         const auto title = value["title"].toString() + value["artist"].toString() + value["id"].toString();
@@ -814,7 +822,16 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                             (tag == "library" && value["searchLibrary"].toBool()) ||
                             (tag == "online" && value["searchOnline"].toBool());
         if (tagged && (filter.isEmpty() || title.toLower().contains(filter))) {
-            values.append({index, value, {}});
+            const auto identity = search ? value["kind"].toString() + ':' + PlaybackQueue::identity(value) : QString();
+            values.append({index, value, {}, identity, top});
+            top += searchResultRowHeight(false);
+            if (search && value["kind"] == "song") {
+                for (const auto &playlist : m_music->cachedSearchPlaylists(value)) {
+                    values.append({index, playlist, {}, identity + '\n' + PlaybackQueue::identity(playlist),
+                                   top, true});
+                    top += searchResultRowHeight(true);
+                }
+            }
         }
     }
     const bool songs = std::any_of(values.cbegin(), values.cend(),
@@ -2385,9 +2402,13 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->play();
         return;
     }
-    if (spotlightSearchOpen() && !closing) {
+    if (aggregateSearchOpen() && !closing) {
         if (!command && (value == "Tab" || value == "Backtab")) {
             cycleSearchTag(value == "Backtab");
+            return;
+        }
+        if (!command && (value == "ArrowDown" || value == "ArrowUp")) {
+            moveSpotlightSelection(value == "ArrowDown" ? 1 : -1);
             return;
         }
         if (value == "Enter") {

@@ -530,8 +530,8 @@ QJsonObject NativeHud::sourceState() const {
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
     const bool spotlight = spotlightSearchOpen();
-    if (spotlight) {
-        const auto input = spotlightInput(bounds);
+    if (spotlight || compactSearchOpen()) {
+        const auto input = spotlight ? spotlightInput(bounds) : compactSearchInput();
         inputX = input.x();
         inputY = input.y();
         inputWidth = input.width();
@@ -602,7 +602,9 @@ QJsonObject NativeHud::sourceState() const {
         {"searchListWidth", list.width()},
         {"searchListHeight", list.height()},
         {"spotlightSearch", spotlight},
-        {"compactLayout", spotlight && m_responsive.compact()},
+        {"aggregateSearch", aggregateSearchOpen()},
+        {"compactAggregateSearch", compactSearchOpen()},
+        {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
@@ -985,10 +987,6 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (spotlightSearchOpen()) {
         width = actualStageWidth;
         updateSpotlightLayout(width, time);
-        if (compactLayout) {
-            drawSpotlight(width);
-            return;
-        }
     }
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
@@ -1021,6 +1019,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_glassSeekMotion.sample(time);
         m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
                              nativeBottomBarInset.value_or(0.));
+        if (compactSearchOpen()) {
+            updateSpotlightLayout(actualStageWidth, time);
+        }
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
             if (modal == "player") {
@@ -1202,6 +1203,13 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         commentsMode = false;
     }
     auto mobile = sourceState();
+    if (compactSearchOpen()) {
+        const auto viewport = compactSearchViewport();
+        mobile["compactSearchViewport"] = QJsonObject{{"x", viewport.x()}, {"y", viewport.y()},
+                                                       {"width", viewport.width()}, {"height", viewport.height()}};
+        mobile["searchContentHeight"] = m_spotlightLayout.contentHeight;
+        mobile["searchSceneBackdrop"] = frame["mode"] == "archive" && dark && frame["glassCase"].toBool();
+    }
     mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
     if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {
         mobile["nativeBottomBarInset"] = *nativeBottomBarInset;
@@ -1355,7 +1363,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             });
         }
         mobile["resultRows"] = entries;
-    } else if (modal == "search" || modal == "saved") {
+    } else if ((modal == "search" && !compactSearchOpen()) || modal == "saved") {
         QJsonArray entries;
         const int lane = modal == "search" ? 0 : musicCollection;
         const auto values = rows(lane);
@@ -1395,6 +1403,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
+    if (compactSearchOpen()) {
+        drawCompactSearch();
+    }
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }
