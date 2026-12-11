@@ -89,8 +89,10 @@ inline Rail rail(const QRectF &track, double contentHeight, double viewportHeigh
         return result;
     }
     result.visible = true;
+    // 上限 40%：内容只比视口多一点时，纯比例算出来的滑块会占满整条轨道，
+    // 看起来像一根长线而不是滑块；压到 40% 各处观感一致。
     const auto thumbHeight = std::clamp(track.height() * viewportHeight / contentHeight,
-                                        std::min(minThumbHeight, track.height()), track.height());
+                                        std::min(minThumbHeight, track.height()), 40.);
     const auto thumbY = track.top() + std::clamp(offset / range, 0., 1.) * (track.height() - thumbHeight);
     result.thumb = QRectF(track.x(), thumbY, track.width(), thumbHeight);
     return result;

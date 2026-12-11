@@ -54,6 +54,10 @@ class NativeScene {
     bool glassCase() const {
         return m_glassCase;
     }
+    /** 竖屏选择专辑页把 3D 文字层限制在该比例（自上而下，舞台高度）以上；0 表示不裁剪。 */
+    void setArchiveTextClip(double fraction) {
+        m_archiveTextClip = fraction;
+    }
     bool showsArchiveSpineTitles() const {
         return !m_glassCase || m_width >= m_height;
     }
@@ -155,6 +159,7 @@ class NativeScene {
     using Pulse = SceneMotion::FieldPulse;
     QString m_root;
     bool m_glassCaseRequested = false;
+    double m_archiveTextClip = 0.;
     bool m_glassCase = false;
     SceneAppearance m_appearance;
     SceneMotion::BootTimeline m_boot;
@@ -251,7 +256,7 @@ class NativeScene {
     QJsonObject archiveSong(Cell cell, bool sourceLane = false) const;
     void selectCell(Cell cell);
     void emitArchiveMetadata(const QVector<int> &overviewLanes, const QList<const Actor *> &visibleActors,
-                             bool drawRackSpines);
+                             bool drawRackSpines, bool showTitles);
     std::array<QVector<int>, 5> m_columns;
     std::array<int, 5> m_memories{};
     Actor m_actor;

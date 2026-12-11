@@ -46,6 +46,10 @@ QVector<SettingChoice> archiveTrackChoices() {
             {"details", QStringLiteral("展示详情")}};
 }
 
+bool archiveDiscClickEnabled(const SettingsContext &context) {
+    return !context.host || context.host->preference("archive-disc-double-click-action") != "play";
+}
+
 bool archiveVerticalCollections(const SettingsContext &context) {
     return ArchiveKeyboard::verticalCollections(
         context.host ? context.host->preference(QLatin1String(ArchiveKeyboard::PreferenceKey)) : QString());
@@ -806,7 +810,8 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "play",
              .defaultTarget = archivePreviewDefault,
              .choices = archiveTrackChoices(),
-             .visible = desktopHudVisible});
+             .visible = desktopHudVisible,
+             .enabled = archiveDiscClickEnabled});
         add({.id = "archive-disc-double-click-action",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -1418,7 +1423,11 @@ QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext 
     if (descriptor.kind == SettingKind::Action || descriptor.kind == SettingKind::Link) {
         return descriptor.actionLabel;
     }
-    return choiceLabel(descriptor, context, read(descriptor, context));
+    auto value = read(descriptor, context);
+    if (descriptor.id == "archive-disc-action" && !archiveDiscClickEnabled(context)) {
+        value.canonical = QStringLiteral("preview");
+    }
+    return choiceLabel(descriptor, context, value);
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {

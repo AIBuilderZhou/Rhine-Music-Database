@@ -6,7 +6,7 @@
 #include <numbers>
 
 namespace TransitionTestTrack {
-inline bool writePulseTrack(const QString &path, int bpm, int chordRoot = -1, bool accentBars = true,
+inline bool writePulseTrack(const QString &path, double bpm, int chordRoot = -1, bool accentBars = true,
                             double startSeconds = 0.12, double endSeconds = 32.3) {
     constexpr int sampleRate = 16000;
     constexpr int sampleCount = 323 * sampleRate / 10;

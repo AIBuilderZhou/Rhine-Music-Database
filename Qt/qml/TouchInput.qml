@@ -123,7 +123,8 @@ Item {
     // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
     Item {
         visible: root.stage.compactLayout && root.backend.state.mode === "archive" && !root.backend.state.modal &&
-            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode
+            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode &&
+            !root.backend.state.archiveColumnsActive
         width: root.stage.width
         height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
 
@@ -152,7 +153,8 @@ Item {
         readonly property bool discover: root.backend.state.modal === "discover"
         readonly property var region: root.backend.state.compactScrollRect
         readonly property string gestureScope: [root.backend.state.modal, root.backend.state.mode,
-            root.backend.state.lyricsMode, root.backend.state.commentsMode, root.width, root.height].join(":")
+            root.backend.state.lyricsMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
+            root.width, root.height].join(":")
         visible: root.stage.compactLayout && !root.backend.state.closing && !root.backend.state.viewer &&
             (archive || !!region) && height > 0
         x: region ? region.x * root.stage.stageScale : 0

@@ -146,4 +146,21 @@ constexpr NormalAtlasFormat classifyNormalAtlasBytes(qint64 byteCount) {
     return NormalAtlasFormat::Invalid;
 }
 
+// Try the requested tier first, then fall back without discarding a usable atlas.
+template <typename Allocate>
+int allocateSpineAtlasScale(int requested, int current, Allocate tryAllocate) {
+    if (requested <= 0 || requested == current) {
+        return current;
+    }
+    if (tryAllocate(requested)) {
+        return requested;
+    }
+    for (int scale = requested - 1; scale > current; --scale) {
+        if (tryAllocate(scale)) {
+            return scale;
+        }
+    }
+    return current;
+}
+
 } // namespace RhineRender

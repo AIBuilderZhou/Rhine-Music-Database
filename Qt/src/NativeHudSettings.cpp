@@ -392,7 +392,7 @@ QRectF NativeHud::desktopSettingsViewport() const {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const double sidebar = desktopSettingsWide() ? SettingsSidebarWidth : 0.;
     return {bounds.x() + 24. + sidebar, bounds.y() + SettingsViewportTop, bounds.width() - 52. - sidebar,
-            SettingsViewportBottom - SettingsViewportTop};
+            bounds.height() - SettingsViewportTop};
 }
 
 QRectF NativeHud::desktopSettingsSearchRect() const {
@@ -759,7 +759,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
     fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
     QScopedValueRollback<bool> controls(m_modalControls, true);
     if (!expandedPreference.isEmpty()) {
-        hit(0, 0, m_settingsStageWidth, 984, "settings:dismiss-options", "收起选项");
+        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
     }
     const auto wide = desktopSettingsWide();
     if (wide) {

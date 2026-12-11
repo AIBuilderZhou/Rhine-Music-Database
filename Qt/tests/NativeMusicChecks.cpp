@@ -80,6 +80,64 @@ QString createTestAudio(QTemporaryDir &dir) {
     return QUrl::fromLocalFile(audio.fileName()).toString();
 }
 
+bool checkDirectorySlotAnchoring(const QString &root) {
+    Host host(root, true);
+    const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+    MusicLibrary music(&host, content);
+    QJsonArray songs;
+    for (int i = 0; i < 84; ++i) {
+        const auto id = QString::number(i);
+        const auto title = QStringLiteral("Track %1").arg(i, 2, 10, QLatin1Char('0'));
+        auto track = MusicData::item("song", id, title, {}, music.provider);
+        track["cover"] = "fixture-cover-" + id;
+        songs.append(track);
+    }
+    music.discover->items = songs;
+    if (!music.openDaily() || !music.directory || music.physicalSlots[3].size() != 8) {
+        qCritical() << "Cannot prepare the compact directory slot fixture";
+        return false;
+    }
+    const auto folder = music.directory;
+    folder->updateSongs(songs, "title", true);
+    const auto ordered = folder->orderedSongs();
+    if (ordered.first() != songs.last()) {
+        qCritical() << "Compact directory slot fixture must use descending order";
+        return false;
+    }
+    const QJsonArray queue{songs.at(0), songs.at(1)};
+    music.player.queue.syncSnapshot(queue, 1);
+    music.player.current = queue.at(1).toObject();
+    constexpr int lane = 3;
+    const int lastSlot = music.physicalSlots[lane].last();
+    const int nextSlot = music.physicalSlots[lane].first();
+    for (const int index : {39, 79}) {
+        music.selectDirectory(index);
+        const auto expected = ordered.at(index).toObject();
+        if (music.selectedPhysical == lastSlot) {
+            qCritical() << "The fixture must move the track to a different physical slot" << index;
+            return false;
+        }
+        music.anchorDirectorySelectionToSlot(lastSlot);
+        music.observe(lastSlot);
+        const auto spine = music.archiveSlotSpines().value(lastSlot);
+        if (music.directory != folder || music.libraryIndex() != index ||
+            music.current["key"] != expected["key"] || spine["key"] != expected["key"] ||
+            spine["cover"] != expected["cover"]) {
+            qCritical() << "A new physical slot changed the selected directory track" << index;
+            return false;
+        }
+        music.observe(nextSlot);
+        if (music.libraryIndex() != index + 1 || folder->page != index + 1 ||
+            music.current["key"] != ordered.at(index + 1).toObject()["key"] ||
+            music.player.queue.items() != queue || music.player.current != queue.at(1).toObject()) {
+            qCritical() << "Wrapping a slot did not advance the directory page without changing playback"
+                        << index;
+            return false;
+        }
+    }
+    return true;
+}
+
 /** 验证歌手分页按原始数量推进，并在恢复会话后继续读取。 */
 bool checkArtistSongPages(const QString &root) {
     Host host(root, true);
@@ -470,7 +528,9 @@ bool checkThirdPartyRefreshLogic(const QString &root, const QString &providerId)
 bool runNativeSessionChecks(const QString &root, const QString &audioURL);
 
 bool runNativeMusicChecks(const QString &root) {
-    if (!checkArtistSongPages(root)) {
+    const bool slotAnchoring = checkDirectorySlotAnchoring(root);
+    const bool artistPages = checkArtistSongPages(root);
+    if (!slotAnchoring || !artistPages) {
         return false;
     }
     QStringList remoteProviders;

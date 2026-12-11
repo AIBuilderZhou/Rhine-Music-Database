@@ -135,7 +135,7 @@ bool checkLargeLocalAlbum(const QString &root, const QJsonObject &content) {
         qCritical() << "Large local album fixture rejected its session state";
         return false;
     }
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     for (const auto &column : music.archiveColumns()) {
         if (column.key == "local:album:large-album") {
             music.archiveSelectColumnAtPosition(column.position);
@@ -177,7 +177,8 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
-            ok &= check(firstScene.mode() == "boot" && startupHost.preference("startup-animation") == "off",
+            ok &= check(firstScene.mode() == "boot" &&
+                            startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
@@ -384,7 +385,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     libraryState["archivePlaylists"] = QJsonObject{{playlistKey, snapshot}, {albumKey, albumSnapshot},
                                                     {legacyKey, snapshot}};
     ok &= check(archived.music.restoreSessionState(libraryState), "same-account archive session restored");
-    archived.music.setDesktopArchiveEnabled(true);
+    archived.music.refreshArchive();
     const auto cachedCollections = archived.music.sessionState()["archiveCollections"].toObject();
     const auto cachedPlaylist = cachedCollections.value(playlistKey).toObject();
     ok &= check(cachedPlaylist["songs"].toArray() == QJsonArray{song} &&
