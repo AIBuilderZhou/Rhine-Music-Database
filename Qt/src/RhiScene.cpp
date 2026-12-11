@@ -2014,10 +2014,19 @@ class Renderer {
 #endif
     }
     /** 根据采样率与时域消费者分配两种主题共用的场景目标。 */
-    void resize(QSize value, bool needsReadbackTarget) {
+    void resize(QSize value, bool needsReadbackTarget, [[maybe_unused]] bool compactSongPanel) {
         const int maxTextureDimension = rhi->resourceLimit(QRhi::TextureSizeMax);
 #ifdef Q_OS_DARWIN
-        const auto nextSize = RhineRender::fitRenderTextureSize(settings.renderSize(value), maxTextureDimension);
+        QSize renderSize = settings.renderSize(value);
+#ifdef Q_OS_IOS
+        if (compactSongPanel) {
+            // 歌曲页下半部本身会磨砂。仅降低 3D 内部像素量，保留合成目标和 HUD 的原始清晰度。
+            constexpr double compactSongScale = .85;
+            renderSize.setWidth(qMin(renderSize.width(), qMax(1, qRound(value.width() * compactSongScale))));
+            renderSize.setHeight(qMin(renderSize.height(), qMax(1, qRound(value.height() * compactSongScale))));
+        }
+#endif
+        const auto nextSize = RhineRender::fitRenderTextureSize(renderSize, maxTextureDimension);
         const bool wantMotion =
             settings.temporal() || settings.frameGeneration();
         const bool wantDepthStore = wantMotion;
@@ -4322,7 +4331,11 @@ class Renderer {
         if (!updates) {
             updates = rhi->nextResourceUpdateBatch();
         }
-        resize(dimensions, !finalTarget);
+        const bool compactSongPanel = frame.value("mobileHud").toBool() &&
+                                      frame.value("mode") == "detail" &&
+                                      !frame.value("viewer").toBool() &&
+                                      frame.value("songPanelTop").toDouble() > 0.;
+        resize(dimensions, !finalTarget, compactSongPanel);
 #ifdef Q_OS_LINUX
         QElapsedTimer dbgPre;
         dbgPre.start();
