@@ -2813,7 +2813,8 @@ void Engine::step(double seconds) {
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
-    const bool forceFullDuringTransition = clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace;
+    // 脏区计算已跟踪淡入的透明度和裁剪。仅场景路由切换的首帧强制整层刷新。
+    const bool forceFullDuringTransition = pageSwitch;
 #else
     // 桌面按命令的作用域计算淡入的脏区。
     constexpr bool forceFullDuringTransition = false;
