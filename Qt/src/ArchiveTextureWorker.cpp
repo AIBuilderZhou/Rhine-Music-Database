@@ -2,6 +2,7 @@
 #include "Glyphs.h"
 #include <QSet>
 #include <QTextBoundaryFinder>
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -106,7 +107,8 @@ void ArchiveTextureWorker::run(Glyphs &glyphs, bool glass) {
             auto pixels = paintSpine(glyphs, glass, request);
             lock.lock();
             if (!stopping && !pixels.isNull()) {
-                readySpines.insert(request, new QImage(std::move(pixels)));
+                const auto cost = pixels.sizeInBytes();
+                readySpines.insert(request, new QImage(std::move(pixels)), cost);
             }
         }
         active.reset();
@@ -130,16 +132,38 @@ QList<QImage> ArchiveTextureWorker::paintHud(const ArchiveHudLabel::Content &req
     return levels;
 }
 
+int ArchiveTextureWorker::spineScaleQuarter(QSize renderSize, QSize displaySize, int maxTextureDimension,
+                                            bool lowDetail) {
+    const double scale = lowDetail || renderSize.isEmpty() || displaySize.isEmpty()
+                             ? 1.
+                             : std::min(double(renderSize.width()) / displaySize.width(),
+                                        double(renderSize.height()) / displaySize.height());
+    // Stay at native detail for downscaled scenes. Quarter steps follow the supersampling tiers
+    // without invalidating the tile cache over subpixel rounding of the render target.
+    const int requested =
+        std::clamp(qRound(scale * NativeSpineScale), NativeSpineScale, 2 * NativeSpineScale);
+    constexpr int atlasAxisPerQuarter =
+        std::max(SpineWidth * SpineColumns, SpineHeight * SpineRows) / NativeSpineScale;
+    return maxTextureDimension > 0
+               ? std::min(requested, maxTextureDimension / atlasAxisPerQuarter)
+               : requested;
+}
+
+QSize ArchiveTextureWorker::spineTileSize(int scaleQuarter) {
+    return {SpineWidth * scaleQuarter / NativeSpineScale, SpineHeight * scaleQuarter / NativeSpineScale};
+}
 
 QImage ArchiveTextureWorker::paintSpine(Glyphs &glyphs, bool glass, const SpineRequest &request) {
     const auto paperColor = request.color;
-    QImage image(SpineWidth, SpineHeight, QImage::Format_RGBA8888);
+    QImage image(spineTileSize(request.scaleQuarter), QImage::Format_RGBA8888);
     if (image.isNull()) {
         return {};
     }
     image.fill(paperColor);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
+    const double scale = double(request.scaleQuarter) / NativeSpineScale;
+    painter.scale(scale, scale);
     // 原版盒脊两侧有透明轨反光边；透明主题封条底端保留莱茵建筑橙(#DF7106)/太阳金(#F2AC29)刻度标。
     if (!glass) {
         painter.fillRect(0, 0, 2, SpineHeight, paperColor.lighter(155));

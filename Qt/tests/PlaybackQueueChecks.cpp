@@ -2,6 +2,7 @@
 #include "MusicPlayer.h"
 #include "AppStorage.h"
 #include "MusicApi.h"
+#include "TransitionTestTrack.h"
 #ifdef Q_OS_WIN
 #include "WindowsTransitionPlayer.h"
 #endif
@@ -19,6 +20,11 @@
 
 class AudioPlayerRegression {
   public:
+    static void finishTrack(Host &host, MusicPlayer &player) {
+        host.audio->completePlayback();
+        player.tick(0, true);
+    }
+
     static bool startFixtureStream(Host &host, const QUrl &url, bool cached = false) {
         host.ensureAudioPlayer();
         auto &audio = *host.audio;
@@ -101,6 +107,86 @@ bool waitFor(const auto &ready, int timeoutMs = 1500) {
         QThread::msleep(1);
     }
     return ready();
+}
+
+void checkNaturalPlaybackOrder(Host &host, const QString &path, const auto &check) {
+    const auto audioPath = path + "/queue-order.wav";
+    if (!check(TransitionTestTrack::writePulseTrack(audioPath, 120), "queue fixture can write local audio")) {
+        return;
+    }
+    MusicApi api(&host);
+    api.provider = "local";
+    MusicPlayer player(&host, &api);
+    const auto localSong = [&audioPath](const QString &id) {
+        auto track = song(id);
+        track["provider"] = "local";
+        track["url"] = QUrl::fromLocalFile(audioPath).toString();
+        return track;
+    };
+    const auto first = localSong("first");
+    const auto last = localSong("last");
+    const QJsonArray original{first, last};
+    const QJsonArray shuffled{last, first};
+
+    player.play(last, original);
+    if (!check(!player.loading && !player.failed, "queue fixture loads a playable local track")) {
+        return;
+    }
+    player.setMode("shuffle");
+    check(player.queue.items() == shuffled, "shuffle starts at the current track");
+    player.setMode("off");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.queue.items() == original && player.current == last && player.queue.index() == 1 &&
+              player.status == QStringLiteral("队列已播放完"),
+          "natural sequential completion after shuffle stops at the original queue tail");
+
+    player.setMode("shuffle");
+    player.play(last, original);
+    player.setMode("all");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "all" && player.queue.items() == original && player.current == first &&
+              player.queue.index() == 0,
+          "natural list repeat after shuffle wraps to the original first song");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "all" && player.current == last && player.queue.index() == 1,
+          "natural list repeat advances to the next song without changing modes");
+
+    player.play(last, original);
+    player.setMode("one");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "one" && player.current == last && player.queue.index() == 1,
+          "natural single-track repeat keeps the current song");
+
+    player.setMode("shuffle");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "shuffle" && player.queue.items() == shuffled && player.current == first &&
+              player.queue.index() == 1,
+          "natural shuffle completion advances through the visible shuffled queue");
+
+    const auto removed = localSong("removed");
+    const auto playNext = localSong("play-next");
+    player.play(last, QJsonArray{first, last, removed});
+    player.loadQueue({}, QJsonArray{first, last, removed});
+    check(player.enqueue(playNext, true) && player.queue.remove(player.queue.indexOf(removed)),
+          "queue fixture edits the shuffled queue");
+    const auto saved = player.sessionState();
+    const auto savedOrder = player.queue.items();
+    player.restoreSessionState(saved);
+    check(player.mode == "shuffle" && player.current == last && player.queue.items() == savedOrder,
+          "session restores the current track and the current shuffle order");
+    player.setMode("all");
+    check(player.queue.items() == QJsonArray{first, last, playNext} && player.queue.index() == 1,
+          "leaving shuffle after restore preserves play-next and removal in the original order");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.current == playNext && player.mode == "all", "list repeat honors an explicit play-next");
+
+    auto legacy = saved;
+    legacy.remove("queueOrderBeforeShuffle");
+    player.restoreSessionState(legacy);
+    player.setMode("off");
+    check(player.queue.items() == savedOrder && player.current == last,
+          "legacy sessions without the original order retain their saved queue");
+    player.stop();
 }
 
 void checkPlaybackRecovery(const QString &path, const auto &check) {
@@ -237,6 +323,7 @@ int main(int argc, char **argv) {
             qCritical() << "Playback queue test failed:" << name;
             passed = false;
         }
+        return value;
     };
 
     // 取址失败的可见重连策略（社区反馈：502/ETIMEDOUT 会直接停播）：
@@ -394,6 +481,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     Host host(directory.path(), true);
+    checkNaturalPlaybackOrder(host, directory.path(), check);
     {
         MusicApi localApi(&host);
         localApi.provider = "local";
@@ -487,6 +575,18 @@ int main(int argc, char **argv) {
     hydrated.selectCollectionTrack("failing-collection", {"1", "2", "207"}, known, song("2"), true);
     check(hydrated.isLoading(), "explicit play all can restart incomplete collection hydration");
     (void)waitFor([&] { return !hydrated.isLoading(); });
+
+    refuse = false;
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("shuffle-loading", {"3", "2", "4", "1"}, known, song("2"));
+    check(hydrated.isLoading() && hydrated.enqueue(song("play-next"), true),
+          "shuffle fixture inserts play-next during hydration");
+    hydrated.setShuffle(false);
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 5 && hydrated.index() == 1 &&
+              hydrated.at(0)["id"] == "3" && hydrated.current()["id"] == "2" &&
+              hydrated.at(2)["id"] == "play-next" && hydrated.at(3)["id"] == "4" &&
+              hydrated.at(4)["id"] == "1",
+          "late hydration preserves the original order, current song and play-next after leaving shuffle");
 
     checkPlaybackRecovery(directory.path(), check);
 

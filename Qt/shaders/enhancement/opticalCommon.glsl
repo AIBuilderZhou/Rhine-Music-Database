@@ -58,6 +58,12 @@ vec3 linearColor(vec3 v) {
 }
 // 每个图块只存文字覆盖率。选中位与边缘淡出权重随实例提交，滚动高亮和淡出不触发图块重绘。
 #ifdef RHINE_SURFACE_FRAGMENT
+vec4 archiveDistantRackColor(Surface material, vec3 normal, float theme, float depth) {
+    float diffuse = max(dot(normalize(normal), normalize(vec3(-0.33, 0.86, 0.39))), 0.0);
+    vec3 paper = mix(material.color.rgb, material.darkColor.rgb, theme);
+    vec3 color = paper * (0.55 + 0.45 * diffuse);
+    return vec4(mix(color, g.fogColor.rgb, smoothstep(g.fog.x, g.fog.y, depth)), 1.0);
+}
 vec4 archiveHudColor(sampler2D atlas, float state, float fade, vec2 uv, float opacity) {
     float row = mod(floor(state + 0.5), 8.0);
     vec2 atlasSize = vec2(textureSize(atlas, 0));
@@ -154,12 +160,9 @@ vec4 archiveIndexColor(sampler2D digits, float code, float fade, float themeOrSp
     float alpha = max(majorTick * 0.92, digitAlpha);
     return vec4(linearColor(mix(ink, accent, sel)), alpha * opacity * clamp(fade, 0.0, 1.0));
 }
+#ifdef RHINE_SURFACE_FRAGMENT
 vec3 archiveSpineInk(sampler2D atlas, float index, vec2 uv) {
-    // 保持半像素边界，防止相邻图块串色。
-    float slot = floor(index + 0.5);
-    vec2 tile = vec2(mod(slot, 64.0) * 24.0, floor(slot / 64.0) * 256.0);
-    vec2 texel = vec2(uv.x, 1.0 - uv.y) * vec2(23.0, 255.0) + 0.5;
-    return linearColor(texture(atlas, (tile + texel) / vec2(1536.0, 2048.0)).rgb);
+    return linearColor(texture(atlas, archiveSpineAtlasUv(atlas, index, uv)).rgb);
 }
 vec4 archiveSpineColor(sampler2D atlas, float index, float previous, float progress, vec2 uv,
                        vec3 normal, vec3 world, float viewDepth, vec3 bakedLight) {
@@ -178,6 +181,7 @@ vec4 archiveSpineColor(sampler2D atlas, float index, float previous, float progr
     vec3 color = mix(reflected, g.fogColor.xyz, smoothstep(g.fog.x, g.fog.y, viewDepth));
     return vec4(color, mix(1.0, 0.36, caseEdge));
 }
+#endif
 vec3 outputColor(vec3 x) {
     return mix(1.055 * pow(max(x, 0.0), vec3(1.0 / 2.4)) - .055, 12.92 * x, lessThanEqual(x, vec3(.0031308)));
 }

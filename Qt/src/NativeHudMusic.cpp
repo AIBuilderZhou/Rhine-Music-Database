@@ -199,7 +199,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         const auto selected = music.lists[lane].at(index).toObject();
-        const bool archiveSong = music.desktopArchiveEnabled() && lane == 0 && selected["kind"] == "song";
+        const bool archiveSong = lane == 0 && selected["kind"] == "song";
         if (name == "search-play" && !archiveSong) {
             return;
         }
@@ -374,7 +374,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "page-prev" || name == "page-next") {
         pageResults(name == "page-prev" ? -1 : 1);
     } else if (name == "play") {
-        if (frame["mode"] == "archive" && music.desktopArchiveViewing()) {
+        if (frame["mode"] == "archive" && music.archiveViewing()) {
             music.archiveSelectTrack(music.archiveTrackIndex(), true);
         } else {
             music.play();

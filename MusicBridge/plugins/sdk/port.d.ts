@@ -635,6 +635,54 @@ export interface CommentReplies {
     time?: string;
 }
 
+export type PlaybackReportEvent = 'start' | 'progress' | 'state' | 'finish';
+export type PlaybackReportMode = 'all' | 'one' | 'shuffle' | 'off';
+export type PlaybackReportReason = 'ended' | 'switched' | 'stopped';
+
+export interface PlaybackReportSource {
+    kind: 'playlist' | 'album' | 'artist' | 'liked' | 'other';
+    id?: string;
+    key?: string;
+    temporary?: boolean;
+}
+
+export interface PlaybackReportAudio {
+    qualityId?: string;
+    tier?: QualityTier;
+    providerTier?: string;
+    level?: string;
+    bitrate?: number;
+    br?: number;
+    format?: string;
+    cached?: boolean;
+    alternative?: boolean;
+}
+
+export interface PlaybackReportPayload {
+    event: PlaybackReportEvent;
+    playId: string;
+    sessionId: string;
+    track: Track;
+    audio?: PlaybackReportAudio;
+    source?: PlaybackReportSource;
+    playing: boolean;
+    playMode: PlaybackReportMode;
+    progressSeconds: number;
+    playedSeconds: number;
+    totalSeconds: number;
+    startedAtMs: number;
+    eventAtMs: number;
+    reason?: PlaybackReportReason;
+}
+
+export interface PlaybackReportResult {
+    reported: boolean;
+    skipped?: boolean;
+    reason?: string;
+    sessionId?: string;
+    steps?: Record<string, boolean>;
+}
+
 /**
  * 插件实现的最小入口。所有 operation 都是可选的；未实现时由 host 根据
  * capabilities 返回 400/501，不静默回退到其他 provider。
@@ -690,6 +738,8 @@ export interface ProviderAdapter {
         cursor?: string,
         limit?: number,
     ): Promise<CommentReplies>;
+
+    playbackReport?(payload: PlaybackReportPayload): Promise<PlaybackReportResult>;
 
     capabilities(): Promise<Capabilities>;
     health?(): Promise<Health>;

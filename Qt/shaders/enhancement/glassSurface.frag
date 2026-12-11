@@ -1,6 +1,7 @@
 #version 440
 #extension GL_GOOGLE_include_directive : enable
 #define RHINE_SURFACE_FRAGMENT
+#include "archiveSpineAtlas.glsl"
 #include "glassCommon.glsl"
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) flat in float v_theme;

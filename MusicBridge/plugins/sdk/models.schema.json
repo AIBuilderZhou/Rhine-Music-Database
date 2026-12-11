@@ -43,6 +43,9 @@
         },
         "commentReplies": {
             "$ref": "#/$defs/commentReplies"
+        },
+        "playbackReport": {
+            "$ref": "#/$defs/playbackReportResult"
         }
     },
     "$defs": {
@@ -943,6 +946,35 @@
                 "time": {
                     "type": "string",
                     "maxLength": 500
+                }
+            }
+        },
+        "playbackReportResult": {
+            "type": "object",
+            "required": [
+                "reported"
+            ],
+            "additionalProperties": true,
+            "properties": {
+                "reported": {
+                    "type": "boolean"
+                },
+                "skipped": {
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "sessionId": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "steps": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
                 }
             }
         }

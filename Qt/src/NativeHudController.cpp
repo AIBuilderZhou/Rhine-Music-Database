@@ -148,6 +148,23 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             });
         };
         bindTrackAction("archive-disc-action", m_discClickAction);
+        const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
+        const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
+            const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
+            if (mode == "details") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
+            } else if (mode == "play") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
+            } else {
+                m_discDoubleClickAction.reset();
+            }
+        };
+        applyDoubleClick(host->preference("archive-disc-double-click-action"));
+        connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
+            if (changed == "archive-disc-double-click-action") {
+                applyDoubleClick(value);
+            }
+        });
         bindTrackAction("archive-enter-action", m_enterAction);
         bindTrackAction("archive-track-key-action", m_trackKeyAction);
         bindTrackAction("archive-wheel-action", m_wheelAction);
@@ -441,6 +458,7 @@ void NativeHud::setQuery(QString value, bool submit) {
         detailQuery = value;
         m_detailSearchCursor = -1;
         trackOffset = 0;
+        albumScrollPx = 0;
         m_host->invalidate();
         return;
     }
@@ -523,7 +541,9 @@ bool NativeHud::isPlaylistSearchScoped() const {
 void NativeHud::openPlaylistSearch() {
     const auto &music = *m_music;
     const bool likedArchive = isLikedArchive();
-    if ((!music.directory || music.directory->item["kind"] != "playlist") && !likedArchive) {
+    const auto kind = music.directory ? music.directory->item["kind"].toString() : QString();
+    const bool compactAlbum = kind == "album" && frame["mode"] == "archive";
+    if (kind != "playlist" && !compactAlbum && !likedArchive) {
         return;
     }
     const auto directory = likedArchive ? nullptr : music.directory;
@@ -984,6 +1004,12 @@ void NativeHud::playerAction(const QStringList &parts) {
         }
     } else if (name == "toggle") {
         player.toggle();
+    } else if (name == "pause" || name == "resume") {
+        // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
+        // 交给 toggle() 会被判成「恢复」，点了没反应。
+        if (!player.current.isEmpty()) {
+            player.setPaused(name == "pause");
+        }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);
     } else if (name == "seek" || name == "seek-fraction") {
@@ -1099,8 +1125,11 @@ void NativeHud::action(QString value) {
     }
     if (m_responsive.compact() && value == "mobile:playlist-sort") {
         const QStringList fields{"none", "title", "artist", "album", "reverse"};
-        if (m_music->directory && m_music->directory->item["kind"] == "playlist") {
-            const auto &folder = *m_music->directory;
+        const auto directory = m_music->directory;
+        const auto kind = directory ? directory->item["kind"].toString() : QString();
+        const bool compactAlbum = kind == "album" && frame["mode"] == "archive";
+        if (kind == "playlist" || compactAlbum) {
+            const auto &folder = *directory;
             const auto field = folder.sortField == "none" && folder.sortDescending
                                    ? QStringLiteral("reverse") : folder.sortField;
             const auto current = fields.indexOf(field);
@@ -1203,15 +1232,6 @@ void NativeHud::action(QString value) {
     }
     if (m_responsive.compact() && value == "mobile:play-archive") {
         m_music->playDirectory(true);
-        return;
-    }
-
-    if (m_responsive.compact() && value.startsWith("mobile:source:")) {
-        bool valid = false;
-        const int lane = value.mid(14).toInt(&valid);
-        if (valid && m_music->sourceOrder().contains(lane)) {
-            m_music->showSource(lane);
-        }
         return;
     }
     if (m_responsive.handleAction(value)) {
@@ -1409,14 +1429,14 @@ void NativeHud::action(QString value) {
     }
     if (value == "archive:play-selection") {
         if (modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
-            !m_archiveOverviewSelection && music.desktopArchiveEnabled()) {
+            !m_archiveOverviewSelection) {
             music.playSelectedArchiveTrack();
         }
         return;
     }
     if (value.startsWith("archive:track-play:")) {
         if (trackListMode && supportsTrackList() && !m_responsive.compact() && !m_archiveOverviewSelection &&
-            music.desktopArchiveViewing()) {
+            music.archiveViewing()) {
             bool ok = false;
             const auto index = parts.value(2).toInt(&ok);
             if (ok && index >= 0 && index < music.libraryItems().size()) {
@@ -1425,7 +1445,7 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (value.startsWith("archive:track:") && modal.isEmpty() && m_music->desktopArchiveViewing()) {
+    if (value.startsWith("archive:track:") && modal.isEmpty() && m_music->archiveViewing()) {
         bool ok = false;
         const auto index = value.mid(14).toInt(&ok);
         if (ok) {
@@ -1449,6 +1469,7 @@ void NativeHud::action(QString value) {
                 commentsReturnTab = tab;
             }
             trackOffset = 0;
+            albumScrollPx = 0;
             bodyOffset = 0;
             tab = "comments";
             commentsTrackKey = CommentsController::trackKey(music.current);
@@ -1466,6 +1487,7 @@ void NativeHud::action(QString value) {
         }
         commentsMode = false;
         trackOffset = 0;
+        albumScrollPx = 0;
         bodyOffset = 0;
         tab = next;
         if (music.current.value("kind") == "song" && tab != "overview") {
@@ -1606,6 +1628,7 @@ void NativeHud::action(QString value) {
             listOffset = 0;
             resetResultViews();
             trackOffset = 0;
+            albumScrollPx = 0;
             music.switchProvider(provider);
         }
         return;
@@ -1773,7 +1796,7 @@ void NativeHud::action(QString value) {
         commentsMode = false;
         playlistSearchActive = false;
         detailQuery.clear();
-        if (frame["mode"] == "archive" && music.desktopArchiveViewing()) {
+        if (frame["mode"] == "archive" && music.archiveViewing()) {
             music.archiveBack();
             return;
         }
@@ -1789,7 +1812,7 @@ void NativeHud::action(QString value) {
             return;
         }
     }
-    if (frame["mode"] == "archive" && music.desktopArchiveViewing()) {
+    if (frame["mode"] == "archive" && music.archiveViewing()) {
         if (value == "column-prev" || value == "column-next") {
             music.archiveMoveColumn(value == "column-next" ? 1 : -1);
             return;
@@ -2263,8 +2286,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         return;
     }
     const bool detail = frame["mode"] == "detail";
-    if (!command && m_music->desktopArchiveEnabled() &&
-        (detail || (frame["mode"] == "archive" && m_music->desktopArchiveViewing()))) {
+    if (!command && (detail || (frame["mode"] == "archive" && m_music->archiveViewing()))) {
         if (const int step = ArchiveKeyboard::trackStep(value, m_verticalCollections); step != 0) {
             const auto action = m_trackKeyAction;
             if (action != MusicLibrary::TrackAction::Play) {
@@ -2303,7 +2325,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         return;
     }
     // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
-    if (frame["mode"] == "archive" && m_music->desktopArchiveViewing() &&
+    if (frame["mode"] == "archive" && m_music->archiveViewing() &&
         (value == "PageUp" || value == "PageDown")) {
         m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
         return;
@@ -2329,13 +2351,22 @@ bool NativeHud::supportsTrackList() const {
 }
 
 void NativeHud::clickArchiveDisc(int index) {
-    m_music->selectArchiveTrack(index, m_discClickAction, false);
+    auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
+        action = MusicLibrary::TrackAction::Preview;
+    }
+    m_music->selectArchiveTrack(index, action, false);
+}
+
+void NativeHud::doubleClickArchiveDisc(int index) {
+    if (m_discDoubleClickAction) {
+        m_music->selectArchiveTrack(index, *m_discDoubleClickAction, false);
+    }
 }
 
 void NativeHud::scrollArchiveTracks(int step) {
     if (step != 0) {
-        const auto action = !PlatformFeatures::desktopHudAvailable() && trackListMode
-                                ? MusicLibrary::TrackAction::Preview : m_wheelAction;
+        const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Preview : m_wheelAction;
         m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
     }
 }

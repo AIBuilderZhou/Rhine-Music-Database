@@ -105,6 +105,14 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     drawBuffers[1] = {Matrix::compose({0, -4.63, 0}, {-3.14159265358979323846 / 2, 0, 0}).bytes(), {}};
     floor["matrices"] = QJsonArray{};
     draws.append(floor);
+    // Camera progress lags the gesture, so fine lettering stays hidden while the view changes scale.
+    constexpr double HideTitlesAt = .10;
+    constexpr double DistantDetailAt = .88;
+    const double overview = archiveLayout() && m_mode == "archive" ? m_archiveOverviewCamera : 0.;
+    const bool useCoarseSpines = overview >= HideTitlesAt;
+    const bool distant = overview >= DistantDetailAt;
+    const bool showSpineTitles = showsArchiveSpineTitles() && (!useCoarseSpines || distant);
+    const bool useDistantRack = distant && !m_appearance.distantRack.isEmpty();
     // Freeze the near-to-far source before assigning any per-material draw buffers.
     const auto instanceBytes = drawBuffers.value(10);
     SceneDrawData glassInstances;
@@ -144,7 +152,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                         sizeof(float));
         }
     }
-    for (const auto &entry : m_appearance.instances) {
+    const auto rackDraws = useDistantRack ? QJsonArray{m_appearance.distantRack} : m_appearance.instances;
+    for (const auto &entry : rackDraws) {
         auto draw = entry.toObject();
         const auto id = draw["id"].toInt();
         retained.insert(id);
@@ -215,6 +224,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"boot", m_boot.sample(time)},
              {"focus", m_focus},
              {"aperture", m_aperture}};
+    if (useCoarseSpines) {
+        frame["archiveSpineLowDetail"] = true;
+    }
     if (m_width >= m_height && !m_reduced && m_mode != "boot") {
         const double opacity = discFade(m_actor.lift.value);
         frame["songDetailOpacity"] = opacity < .001 ? 0. : opacity;
@@ -316,9 +328,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
             const int cameraCenterLane = nearestArchiveLane(m_columnCamera.value / 5.2 + 2.0);
             labelLanes = archiveOverviewLanes(3, cameraCenterLane);
         }
-        emitArchiveMetadata(labelLanes, spineActors, drawRackSpines);
+        emitArchiveMetadata(labelLanes, spineActors, drawRackSpines, showSpineTitles);
     } else if (drawRackSpines || drawDetailSpine) {
-        emitArchiveMetadata({}, spineActors, drawRackSpines);
+        emitArchiveMetadata({}, spineActors, drawRackSpines, showSpineTitles);
     } else {
         m_archiveIndexHits.clear();
     }
@@ -416,7 +428,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     }
 }
 void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
-                                      const QList<const Actor *> &visibleActors, bool drawRackSpines) {
+                                      const QList<const Actor *> &visibleActors, bool drawRackSpines,
+                                      bool showTitles) {
     SceneDrawData spineBuffer;
     const auto count = (drawRackSpines ? m_drawnCells.size() : 0) + visibleActors.size();
     spineBuffer.matrices.reserve(count * 64);
@@ -426,7 +439,6 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
     spineBuffer.ids.reserve(count);
     QHash<int, Matrix> rackTransforms;
     const bool hasTracks = archiveLayout();
-    const bool showTitles = showsArchiveSpineTitles();
     const bool useSlotSpines = !m_archiveEnabled && !showTitles && m_mode != "boot";
     const double glassLiftScale = hasTracks ? ArchivePreviewLift : LegacyPreviewLift;
     int priorityLane = m_archiveOverviewTarget ? m_archivePreviewCell.lane : m_archiveCell.lane;
@@ -563,7 +575,17 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
         return float(1. - t * t * (3. - 2. * t));
     };
     const double overviewFade = SceneMotion::smooth((m_archiveOverview - 0.06) / 0.84);
-    const SceneMath::Frustum frustum(m_projection * m_view);
+    const Matrix viewProjection = m_projection * m_view;
+    const SceneMath::Frustum frustum(viewProjection);
+    // 文字最低点离屏幕顶部的比例越接近列表顶部越淡，越过后整行不显示；未设置时不影响。
+    const auto textClipFade = [this](double lowestScreen) {
+        if (m_archiveTextClip <= 0.) {
+            return 1.f;
+        }
+        constexpr double fadeSpan = 0.03;
+        const double t = std::clamp((m_archiveTextClip - lowestScreen) / fadeSpan, 0., 1.);
+        return float(t * t * (3. - 2. * t));
+    };
     const double radius = std::hypot(width, height) / 2.;
     const int focusLane = m_archivePreviewCell.lane;
     QJsonArray labels;
@@ -591,7 +613,21 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
         }
         const int stableLane = archiveStableCell({lane, m_archivePreviewCell.row}).lane;
         const int position = 2 - logicalLane;
-        const float fade = edgeFade(lane);
+        // 整行文字只要落到列表顶部以下就渐隐直至不显示，不做逐像素裁剪。
+        const QString fadeTitle = column->metadata["title"].toString().simplified();
+        double fadeAdvance = 64.;
+        for (const QChar ch : fadeTitle) {
+            fadeAdvance += ch.unicode() > 0x7f ? 92. : 54.;
+        }
+        const double textEnd = -0.5 + std::clamp(std::max(440., fadeAdvance) / (256. * (2048. / 192.)), 0.16, 1.0);
+        const std::array<std::pair<double, double>, 4> extent{
+            {{-0.5, -0.35}, {-0.5, 0.35}, {textEnd, -0.35}, {textEnd, 0.35}}};
+        double lowestScreen = 0.;
+        for (const auto &corner : extent) {
+            const auto projected = viewProjection.point(model.point({corner.first, corner.second, 0.}));
+            lowestScreen = std::max(lowestScreen, (1. - projected.y) / 2.);
+        }
+        const float fade = edgeFade(lane) * textClipFade(lowestScreen);
         auto label = column->metadata;
         label["position"] = position;
         label["selected"] = lane == focusLane;

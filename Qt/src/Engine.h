@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
 #include "render/MusicTextureAdmission.h"
@@ -331,7 +332,8 @@ class Engine : public QObject {
     void submitArchiveSwipePlayback();
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
-    void selectArchiveOverviewPosition(int position);
+    void openArchiveOverview();
+    bool selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
     void syncArchiveScene();
@@ -354,10 +356,12 @@ class Engine : public QObject {
     struct ArchiveOverview {
         struct Column {
             QString key;
+            QString title;
             int position;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;
+        QJsonArray rows;
         int basePosition = 0;
         int period = 1;
         int compactOrigin = 0;
@@ -371,6 +375,7 @@ class Engine : public QObject {
         int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
     };
     std::optional<ArchivePress> m_archivePress;
+    ArchiveDoubleClick m_archiveDoubleClick;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {
@@ -590,6 +595,10 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    QMetaObject::Connection m_playerScreenChanged;
+    QMetaObject::Connection m_playerScreenGeometryChanged;
+#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
 #endif
