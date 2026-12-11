@@ -1584,10 +1584,46 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
             }
         }
     }
-    // 掃描 1024..1920 step 8 找第一個失敗寬度（非透明、mv=1，最容易踩線的組合）。
+    // Exercise the actual hover bridge and verify that hidden actions are restored inside it.
+    for (bool glass : {false, true}) {
+        const QRectF row(0., 984., 1080., PlayerBar::RowHeight);
+        const auto render = [&](const PlayerBar::State &snapshot) {
+            return glass ? PlayerBar::renderGlassControls(snapshot, row, true, glyphs, 10., {}, {}, {})
+                         : PlayerBar::render(snapshot, row, true, glyphs);
+        };
+        auto snapshot = state;
+        const auto closed = render(snapshot);
+        if (!closed.overflowTrigger || closed.overflowBounds) {
+            return false;
+        }
+        snapshot.overflowPointer = closed.overflowTrigger->center();
+        const auto opened = render(snapshot);
+        if (!opened.overflowBounds || opened.overflowCommands.isEmpty()) {
+            return false;
+        }
+        snapshot.overflowWasOpen = true;
+        snapshot.overflowPointer = opened.overflowBounds->topLeft() + QPointF(4., 4.);
+        const auto inside = render(snapshot);
+        QStringList overflowActions;
+        for (const auto &value : inside.hits) {
+            const auto hit = value.toObject();
+            if (playerBarHitRect(hit).bottom() <= row.top()) {
+                overflowActions.append(hit["action"].toString());
+            }
+        }
+        if (overflowActions != QStringList{"player:sleep-timer", "player:lyrics", "player:mv"}) {
+            qCritical() << "Incorrect playback overflow actions" << overflowActions;
+            return false;
+        }
+        snapshot.overflowPointer = QPointF(0., 0.);
+        if (render(snapshot).overflowBounds) {
+            return false;
+        }
+    }
+    // Scan both themes because their transport bounds differ.
     double firstFailure = -1.;
     for (double width = 1024.; width <= 1920. + .01; width += 8.) {
-        if (!evaluate(false, width, false).first) {
+        if (!evaluate(false, width, false).first || !evaluate(true, width, false).first) {
             firstFailure = width;
             break;
         }

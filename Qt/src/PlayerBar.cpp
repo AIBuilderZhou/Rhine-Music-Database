@@ -381,25 +381,66 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     // 中央播放键与时长的右边界；右侧附加控件只用固定偏移排布，窗口不够宽时会压到
     // 播放键、时长或彼此叠印（#149），因此逐个判断是否与中央区相交，放不下就不画。
     const double clockWidth = 50. + 22. * (paint.glyphs.textScale() - 1.);
-    const double transportRight = glass ? center + 78. : center + 110. + clockWidth;
+    const double transportRight = glass ? center + 89. : center + 110. + clockWidth;
     const auto clearsTransport = [transportRight](double x, double halfWidth) {
         return x - halfWidth >= transportRight + 12.;
     };
     const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
-    if (clearsTransport(lyricsX - 58, 26.)) {
+    const bool sleepFits = clearsTransport(lyricsX - 58, 26.);
+    const bool lyricsFits = clearsTransport(lyricsX, 24.);
+    const auto mvX = row.right() - 435;
+    const bool mvFits = !state.musicVideo || clearsTransport(mvX, 24.);
+    const auto movie = [&](double x, double y) {
+        paint.centeredLabel("MV", {x, y}, 15, "regular");
+        paint.hit({x - 24, y - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
+    };
+    if (sleepFits) {
         sleepTimer(paint, state, lyricsX - 58, centerY);
     }
-    if (clearsTransport(lyricsX, 10.)) {
+    if (lyricsFits) {
         lyrics(paint, state, lyricsX, centerY);
     }
-    if (state.musicVideo) {
-        const auto mvX = row.right() - 435;
-        if (clearsTransport(mvX, 12.)) {
-            paint.centeredLabel("MV", {mvX, centerY}, 15, "regular");
-            paint.hit({mvX - 24, centerY - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
-        }
+    if (state.musicVideo && mvFits) {
+        movie(mvX, centerY);
     }
     playbackMode(paint, state, row.right() - 380, centerY);
+    const int hidden = int(!sleepFits) + int(!lyricsFits) + int(!mvFits);
+    if (!hidden) {
+        return;
+    }
+    const double overflowX = row.right() - 332.;
+    const QRectF trigger(overflowX - 20., centerY - 24., 40., 48.);
+    paint.drawing.overflowTrigger = trigger;
+    const QRectF panel(overflowX - 32., row.top() - 56. * hidden - 8., 64., 56. * hidden + 8.);
+    // The bridge keeps the panel open while the pointer crosses the bar edge.
+    const QRectF hoverArea = panel.united(trigger);
+    paint.drawing.commands.append(QJsonArray{"save"});
+    paint.drawing.commands.append(QJsonArray{"translate", overflowX, centerY});
+    paint.path("M -7 3 L 0 -4 L 7 3", !sleepFits && state.sleepTimerActive ? paint.amber : paint.ink);
+    paint.drawing.commands.append(QJsonArray{"restore"});
+    const auto &hoverTarget = state.overflowWasOpen ? hoverArea : trigger;
+    if (!state.overflowPointer || !hoverTarget.contains(*state.overflowPointer)) {
+        return;
+    }
+    paint.drawing.overflowBounds = hoverArea;
+    QJsonArray barCommands;
+    barCommands.swap(paint.drawing.commands);
+    paint.fill(panel, paint.line);
+    paint.fill(panel.adjusted(1., 1., -1., -1.), paint.paper);
+    double y = panel.top() + 32.;
+    if (!sleepFits) {
+        sleepTimer(paint, state, overflowX, y);
+        y += 56.;
+    }
+    if (!lyricsFits) {
+        lyrics(paint, state, overflowX, y);
+        y += 56.;
+    }
+    if (!mvFits) {
+        movie(overflowX, y);
+    }
+    paint.drawing.overflowCommands.swap(paint.drawing.commands);
+    paint.drawing.commands.swap(barCommands);
 }
 }
 

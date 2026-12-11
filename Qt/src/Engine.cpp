@@ -1665,6 +1665,17 @@ void Engine::pointer(QString type, double x, double y) {
     }
     wake();
 }
+void Engine::hoverPlayerOverflow(bool inside, double x, double y) {
+    auto &hud = app->hud;
+    const auto &bounds = hud.playerOverflowBounds ? hud.playerOverflowBounds : hud.playerOverflowTrigger;
+    const bool open = inside && bounds && bounds->contains(x, y);
+    if (open != hud.playerOverflowPointer.has_value()) {
+        hud.playerOverflowPointer = open ? std::optional{QPointF(x, y)} : std::nullopt;
+        wake();
+    } else if (open) {
+        hud.playerOverflowPointer = QPointF(x, y);
+    }
+}
 bool Engine::coalescingTrackDrag() const {
 #ifdef Q_OS_WIN
     return m_archivePress && m_archivePress->moving && !m_archiveOverview;
@@ -1685,7 +1696,8 @@ bool Engine::archiveInputHit(QPointF point) const {
             return true;
         }
     }
-    if (app->hud.playerBounds && app->hud.playerBounds->contains(point)) {
+    if ((app->hud.playerBounds && app->hud.playerBounds->contains(point)) ||
+        (app->hud.playerOverflowBounds && app->hud.playerOverflowBounds->contains(point))) {
         return true;
     }
     const bool list = app->hud.trackListMode;

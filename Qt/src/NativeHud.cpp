@@ -948,6 +948,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
+    if (frame["mode"] == "boot") {
+        playerOverflowBounds.reset();
+        playerOverflowTrigger.reset();
+        playerOverflowPointer.reset();
+    }
     playerSeekRect.reset();
     playerVolumeRect.reset();
     if (!trackListMode || frame["mode"] != "archive" || frame["viewer"].toBool() ||
