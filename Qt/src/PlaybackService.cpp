@@ -188,9 +188,10 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             send(m_gui, {{"event", "spectrum"}, {"levels", levels}});
         }
     });
-    connect(&m_player, &MusicPlayer::trackSelected, this, [this](QJsonObject track) {
+    connect(&m_player, &MusicPlayer::trackSelected, this, [this](QJsonObject track, const QString &previousTrackIdentity) {
         ++m_selectionSerial;
         m_selectedTrack = track;
+        m_previousTrackIdentity = previousTrackIdentity;
         // 仅在切歌与退出时落盘，避免播放期间频繁重写队列快照。
         saveSession();
     });
@@ -403,6 +404,7 @@ void PlaybackService::publish() {
     snapshot["accountEpoch"] = m_host.epoch;
     snapshot["selectionSerial"] = m_selectionSerial;
     snapshot["selectedTrack"] = m_selectedTrack;
+    snapshot["previousTrackIdentity"] = m_previousTrackIdentity;
     snapshot["servicePid"] = double(QCoreApplication::applicationPid());
     const auto &interface = m_interfaceSession.state();
     snapshot["interfaceConnected"] = interface.connected;

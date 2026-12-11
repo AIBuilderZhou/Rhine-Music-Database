@@ -132,8 +132,15 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         ++revision;
         emit playbackInvalidated();
     });
-    connect(&player, &MusicPlayer::trackSelected, this, [this](QJsonObject track) {
+    connect(&player, &MusicPlayer::trackSelected, this, [this](QJsonObject track, const QString &previousTrackIdentity) {
         if (frame["mode"] == "detail" && (directoryInfo || current["kind"] != "song") && !followPlaybackForLyrics) {
+            return;
+        }
+        // 用户在详情页浏览另一首歌时切歌，页面留在原处；正看着上一首播放曲目时才跟随。
+        const bool viewingOutgoing = !previousTrackIdentity.isEmpty() &&
+                                     PlaybackQueue::identity(current) == previousTrackIdentity;
+        if (frame["mode"] == "detail" && current.value("kind") == "song" && !viewingOutgoing &&
+            !followPlaybackForLyrics) {
             return;
         }
         // 资料库主动播放已选中的唱片时，沿用点击或导航动作指定的页面。

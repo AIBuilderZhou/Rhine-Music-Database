@@ -5493,7 +5493,7 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
                          [&requestedMode](const QString &mode) { requestedMode = mode; });
     const auto nextTrack = music->player.queue.items().first().toObject();
     music->current = song(999);
-    music->player.trackSelected(nextTrack);
+    music->player.trackSelected(nextTrack, {});
     QObject::disconnect(modeConnection);
     if (music->current["id"] != nextTrack["id"] || requestedMode == "detail" ||
         music->frame["mode"] != "archive") {
@@ -6842,7 +6842,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
 
     // 没有打开曲目列表时，切歌不改变资料库选择，也不建立播放队列目录。
     const auto initialKey = music->current["key"].toString();
-    music->player.trackSelected(music->player.queue.items().at(1).toObject());
+    music->player.trackSelected(music->player.queue.items().at(1).toObject(), {});
     if (music->current["key"] != initialKey || music->directory || requestedMode == "detail") {
         qCritical() << "Skip-detail setting moved the library selection";
         return false;
@@ -6851,7 +6851,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     // 关闭设置后恢复原行为：建立播放队列目录、定位并进入详情。
     hud.skipDetailOnSwitch = false;
     music->skipDetailOnSwitch = false;
-    music->player.trackSelected(music->player.queue.items().at(2).toObject());
+    music->player.trackSelected(music->player.queue.items().at(2).toObject(), {});
     if (requestedMode != "detail" || music->current["id"] != "3" || !music->directory) {
         qCritical() << "Default track change no longer located and opened song details";
         return false;
@@ -6863,7 +6863,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     music->frame["mode"] = "archive";
     requestedMode.clear();
     const auto queuedKey = music->player.queue.items().at(4).toObject()["key"].toString();
-    music->player.trackSelected(music->player.queue.items().at(4).toObject());
+    music->player.trackSelected(music->player.queue.items().at(4).toObject(), {});
     if (requestedMode == "detail" || music->current["key"] != queuedKey) {
         qCritical() << "Skip-detail setting skipped locating inside the playback queue";
         return false;
@@ -6878,7 +6878,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     music->player.current = advanced;
     music->player.changed();
     hud.draw(lyricFrame, 1920, 61);
-    music->player.trackSelected(advanced);
+    music->player.trackSelected(advanced, {});
     hud.draw(lyricFrame, 1920, 62);
     if (!hud.lyricsMode || music->current["id"] != advanced["id"]) {
         qCritical() << "Lyrics page fell back to details when playback advanced with skip-detail enabled";
@@ -9472,6 +9472,61 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     return ok;
 }
 
+/** 切歌不得抢走正在浏览的另一首歌；看着正在播放的那首时仍要跟随。 */
+bool checkPlaybackFollowGuard(Host &host, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    auto playing = song(61);
+    auto browsed = song(62);
+    auto next = song(63);
+    for (auto *track : {&playing, &browsed, &next}) {
+        (*track)["provider"] = music.provider;
+    }
+    if (!music.openArchiveSnapshot("Guard collection", {playing, browsed, next}, playing, true, true) ||
+        music.player.current["id"] != playing["id"] ||
+        !music.selectArchiveTrack(1, MusicLibrary::TrackAction::Details, false) ||
+        music.current["id"] != browsed["id"] || music.frame["mode"] != "detail") {
+        qCritical() << "Follow guard could not browse another track";
+        return false;
+    }
+    // 从队列末尾回到开头，两次切歌都应保留正在浏览的第二首。
+    music.player.next(-1, true);
+    if (music.player.current["id"] != next["id"] || music.current["id"] != browsed["id"]) {
+        qCritical() << "Switching tracks hijacked the song the user was browsing";
+        return false;
+    }
+    music.skipDetailOnSwitch = true;
+    music.player.next(1, true);
+    if (music.player.current["id"] != playing["id"] || music.current["id"] != browsed["id"] ||
+        music.frame["mode"] != "detail") {
+        qCritical() << "Skip-detail setting replaced the song in the open detail page";
+        return false;
+    }
+    music.skipDetailOnSwitch = false;
+    // 播放推进到正在浏览的第二首后，即使没有重新选曲，下次切歌仍应跟随。
+    music.player.next(1, true);
+    if (music.player.current["id"] != browsed["id"] || music.current["id"] != browsed["id"]) {
+        qCritical() << "Playback did not catch up to the browsed song";
+        return false;
+    }
+    music.player.next(1, true);
+    if (music.player.current["id"] != next["id"] || music.current["id"] != next["id"]) {
+        qCritical() << "Playback stopped following after reaching the browsed song";
+        return false;
+    }
+    // 歌词模式下即使正在浏览别的歌，视图仍要跟随播放。
+    if (!music.archiveSelectTrack(1, false) || music.current["id"] != browsed["id"]) {
+        qCritical() << "Follow guard could not browse away before the lyrics check";
+        return false;
+    }
+    music.followPlaybackForLyrics = true;
+    music.player.next(1, true);
+    if (music.player.current["id"] != playing["id"] || music.current["id"] != playing["id"]) {
+        qCritical() << "Lyrics mode stopped following playback while browsing another song";
+        return false;
+    }
+    return true;
+}
+
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
 int main(int argc, char **argv) {
     // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
@@ -9487,6 +9542,11 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--playback-follow-guard")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkPlaybackFollowGuard(host, content) ? 0 : 1;
+    }
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);

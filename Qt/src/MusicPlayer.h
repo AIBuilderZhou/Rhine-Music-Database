@@ -84,7 +84,7 @@ class MusicPlayer : public QObject {
     void changed();
     void loadingChanged();
     void playbackStarting();
-    void trackSelected(QJsonObject track);
+    void trackSelected(QJsonObject track, QString previousTrackIdentity);
 
   private:
     PlaybackReporter m_reporter;
@@ -116,7 +116,7 @@ class MusicPlayer : public QObject {
     bool tryRecoverPlayback(double position, bool requested, int retryAfterMs = 0);
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
-                 const QJsonObject &adoptedAudio = {});
+                 const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
     void fail(QString error, RhineSentry::PlaybackFailure failure = {});

@@ -374,6 +374,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
 #endif
     m_host->mediaControl("stop");
+    const auto previousTrackIdentity = current.isEmpty() ? QString() : PlaybackQueue::identity(current);
     current = track;
     actualQuality.clear();
     lyrics.clear();
@@ -384,7 +385,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     cachedPlayback = false;
     status = QStringLiteral("正在准备：") + track["title"].toString();
     emit changed();
-    prepare(track, generation);
+    prepare(track, generation, false, false, {}, previousTrackIdentity);
 }
 
 void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
@@ -395,7 +396,7 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
 }
 
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
-                          const QJsonObject &adoptedAudio) {
+                          const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
     if (track["provider"] == "local" && !alreadyPlaying) {
         const QUrl source(track["url"].toString());
         if (m_api->provider != "local" || !source.isLocalFile() ||
@@ -438,7 +439,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             });
         }
         if (!m_restoringSession) {
-            emit trackSelected(current);
+            emit trackSelected(current, previousTrackIdentity);
         }
         lyrics.load(current);
     }
@@ -923,11 +924,12 @@ void MusicPlayer::commitAppleTransition() {
     previewRequested = false;
     trial = false;
     coverImage.clear();
+    const auto previousTrackIdentity = PlaybackQueue::identity(current);
     current = next;
     const auto audio = m_appleNextAudio;
     state = QJsonObject::fromVariantMap(m_host->mediaState());
     queue.select(selected);
-    prepare(next, generation, false, true, audio);
+    prepare(next, generation, false, true, audio, previousTrackIdentity);
     lyrics.sync(state["position"].toDouble());
 }
 #endif
@@ -1329,6 +1331,7 @@ void MusicPlayer::applyPlaybackSnapshot() {
     }
 #endif
     const auto snapshot = connection->snapshot();
+    const auto previousTrack = current;
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
                        snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
@@ -1372,7 +1375,9 @@ void MusicPlayer::applyPlaybackSnapshot() {
     m_selectionSerial = serial;
     emit changed();
     if (selected) {
-        emit trackSelected(snapshot["selectedTrack"].toObject());
+        const auto previousTrackIdentity = snapshot["previousTrackIdentity"].toString(
+            previousTrack.isEmpty() ? QString() : PlaybackQueue::identity(previousTrack));
+        emit trackSelected(snapshot["selectedTrack"].toObject(), previousTrackIdentity);
     }
 }
 

@@ -53,6 +53,7 @@ class PlaybackService : public QObject {
     QElapsedTimer m_clock;
     int m_selectionSerial = 0;
     QJsonObject m_selectedTrack;
+    QString m_previousTrackIdentity;
     bool m_stopping = false;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);
