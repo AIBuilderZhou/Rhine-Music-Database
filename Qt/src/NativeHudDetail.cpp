@@ -139,10 +139,13 @@ void NativeHud::detail(double width, double opacity) {
         if (music.archiveCanReturnToPlaybackSource()) {
             control("← 返回正在播放的列表", 59, 211, 310, "archive:return-playing");
         }
-        text(detailIdLabel(item["id"].toString()), 60, 845, 37);
-        text("MUSIC DATABASE", 60, 893, 10);
-        text("DRAG TO INSPECT", 60, 917, 10);
-        button("查看封面 ↗", 60, 944, 260, 35, "viewer", 14);
+        // 播放栏顶部会随窗口高度和字号上移，底部这一组跟着让位，避免压住页脚的会话标识。
+        const double footerTop = desktopPlayerTop() - 17. - 10 * (textScale() - 1);
+        const double footerShift = std::min(0., footerTop - 12. - 979.);
+        text(detailIdLabel(item["id"].toString()), 60, 845 + footerShift, 37);
+        text("MUSIC DATABASE", 60, 893 + footerShift, 10);
+        text("DRAG TO INSPECT", 60, 917 + footerShift, 10);
+        button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         if (lyricsMode) {
             lyricsPanel(x, usable);
             restore();
