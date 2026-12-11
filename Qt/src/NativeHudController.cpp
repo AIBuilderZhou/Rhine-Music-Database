@@ -148,6 +148,23 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             });
         };
         bindTrackAction("archive-disc-action", m_discClickAction);
+        const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
+        const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
+            const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
+            if (mode == "details") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
+            } else if (mode == "play") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
+            } else {
+                m_discDoubleClickAction.reset();
+            }
+        };
+        applyDoubleClick(host->preference("archive-disc-double-click-action"));
+        connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
+            if (changed == "archive-disc-double-click-action") {
+                applyDoubleClick(value);
+            }
+        });
         bindTrackAction("archive-enter-action", m_enterAction);
         bindTrackAction("archive-track-key-action", m_trackKeyAction);
         bindTrackAction("archive-wheel-action", m_wheelAction);
@@ -2328,8 +2345,17 @@ bool NativeHud::supportsTrackList() const {
 }
 
 void NativeHud::clickArchiveDisc(int index) {
-    const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
+        action = MusicLibrary::TrackAction::Preview;
+    }
     m_music->selectArchiveTrack(index, action, false);
+}
+
+void NativeHud::doubleClickArchiveDisc(int index) {
+    if (m_discDoubleClickAction) {
+        m_music->selectArchiveTrack(index, *m_discDoubleClickAction, false);
+    }
 }
 
 void NativeHud::scrollArchiveTracks(int step) {

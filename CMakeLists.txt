@@ -1189,6 +1189,9 @@ add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegres
                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                               --archive-playback-source)
 set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_disc_actions_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-disc-actions)
+set_tests_properties(qt_archive_disc_actions_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                              --portrait-cover-viewer)
@@ -1263,6 +1266,14 @@ if(MSVC)
     target_compile_options(RhineSleepTimerRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_sleep_timer_regression COMMAND RhineSleepTimerRegression)
+
+qt_add_executable(RhineArchiveDoubleClickRegression Qt/tests/ArchiveDoubleClickChecks.cpp)
+target_include_directories(RhineArchiveDoubleClickRegression PRIVATE Qt/src)
+target_link_libraries(RhineArchiveDoubleClickRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhineArchiveDoubleClickRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_archive_double_click_regression COMMAND RhineArchiveDoubleClickRegression)
 
 qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
                   Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)

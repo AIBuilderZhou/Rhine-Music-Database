@@ -1,4 +1,4 @@
-﻿#include "PluginTestPackage.h"
+#include "PluginTestPackage.h"
 #include <QEventLoop>
 #include "NativeHud.h"
 #include "DesktopLyricsLayout.h"
@@ -189,7 +189,8 @@ bool checkSettingsSchema() {
              "menu-bar-lyrics",
 #endif
              "global-shortcuts-settings", "archive-shortcuts-settings", "single-play-mode",
-             "archive-disc-action", "archive-enter-action", "archive-arrow-keys",
+             "archive-disc-action", "archive-disc-double-click-action", "archive-enter-action",
+             "archive-arrow-keys",
              "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
              "detail-autoplay", "skip-detail-on-switch"}},
@@ -4484,6 +4485,20 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     if (music.archiveTrackIndex() != selectedIndex || playbackStarts != 1 || music.frame["mode"] != "archive") {
         return false;
     }
+    music.frame["mode"] = "archive";
+    host.preferenceChanged("archive-disc-double-click-action", "details");
+    hud.doubleClickArchiveDisc(selectedIndex);
+    if (!hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 1 || music.frame["mode"] != "detail") {
+        return false;
+    }
+    music.frame["mode"] = "archive";
+    host.preferenceChanged("archive-disc-double-click-action", "off");
+    hud.doubleClickArchiveDisc(targetIndex);
+    if (hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 1 || music.frame["mode"] != "archive") {
+        return false;
+    }
     host.preferenceChanged("archive-disc-action", "details");
     hud.clickArchiveDisc(targetIndex);
     if (music.archiveTrackIndex() != targetIndex || playbackStarts != 1 || music.frame["mode"] != "detail") {
@@ -4512,8 +4527,32 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     music.frame["mode"] = "archive";
     host.preferenceChanged("archive-wheel-action", "play");
     hud.scrollArchiveTracks(-2);
-    return music.archiveTrackIndex() == targetIndex - 2 && playbackStarts == 2 &&
-           music.player.current["id"] == tracks.at(targetIndex - 2).toObject()["id"];
+    if (music.archiveTrackIndex() != targetIndex - 2 || playbackStarts != 2 ||
+        music.player.current["id"] != tracks.at(targetIndex - 2).toObject()["id"]) {
+        return false;
+    }
+    host.preferenceChanged("archive-disc-double-click-action", "play");
+    for (const auto *singleAction : {"play", "details"}) {
+        host.preferenceChanged("archive-disc-action", singleAction);
+        hud.clickArchiveDisc(targetIndex);
+        hud.clickArchiveDisc(selectedIndex);
+        if (music.archiveTrackIndex() != selectedIndex || playbackStarts != 2 ||
+            music.frame["mode"] != "archive" ||
+            music.player.current["id"] != tracks.at(targetIndex - 2).toObject()["id"]) {
+            qCritical() << "Single disc clicks must preview immediately while double-click plays" << singleAction;
+            return false;
+        }
+    }
+    hud.doubleClickArchiveDisc(selectedIndex);
+    if (!hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 3 || music.frame["mode"] != "archive" ||
+        music.player.current["id"] != tracks.at(selectedIndex).toObject()["id"]) {
+        return false;
+    }
+
+    host.preferenceChanged("archive-disc-double-click-action", "off");
+    hud.clickArchiveDisc(targetIndex);
+    return music.archiveTrackIndex() == targetIndex && playbackStarts == 3 && music.frame["mode"] == "detail";
 }
 
 bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -7911,6 +7950,7 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     const bool iPad = PlatformFeatures::isIPad();
     const QPair<const char *, const char *> defaults[]{
         {"archive-disc-action", iPad ? "preview" : "play"},
+        {"archive-disc-double-click-action", "details"},
         {"archive-enter-action", iPad ? "details" : "play"},
         {"archive-track-key-action", "preview"},
         {"archive-column-key-action", "preview"},
@@ -7925,8 +7965,8 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
             return false;
         }
     }
-    for (const auto *id : {"archive-disc-action", "archive-drag-action", "archive-shortcuts-settings",
-                           "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
+    for (const auto *id : {"archive-disc-action", "archive-disc-double-click-action", "archive-drag-action",
+                           "archive-shortcuts-settings", "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
         const auto *setting = SettingsSchema::find(id);
         if (!setting || !setting->visible || setting->visible({}) != desktopHud) {
             return false;
@@ -9461,6 +9501,11 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-disc-actions")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkArchiveTrackListPlayback(host, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);

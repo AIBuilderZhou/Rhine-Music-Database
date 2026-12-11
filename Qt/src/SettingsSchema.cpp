@@ -46,6 +46,10 @@ QVector<SettingChoice> archiveTrackChoices() {
             {"details", QStringLiteral("展示详情")}};
 }
 
+bool archiveDiscClickEnabled(const SettingsContext &context) {
+    return !context.host || context.host->preference("archive-disc-double-click-action") != "play";
+}
+
 bool archiveVerticalCollections(const SettingsContext &context) {
     return ArchiveKeyboard::verticalCollections(
         context.host ? context.host->preference(QLatin1String(ArchiveKeyboard::PreferenceKey)) : QString());
@@ -806,6 +810,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "play",
              .defaultTarget = archivePreviewDefault,
              .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible,
+             .enabled = archiveDiscClickEnabled});
+        add({.id = "archive-disc-double-click-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-disc-double-click-action",
+                         .actionPrefix = "setting:archive-disc-double-click-action:"},
+             .storage = StorageType::Enum,
+             .order = 122,
+             .titleEn = "DISC DOUBLE CLICK",
+             .titleZh = "双击唱片的操作",
+             .defaultValue = "details",
+             .choices = {{Off, QStringLiteral("关闭")},
+                         {"play", QStringLiteral("播放歌曲")},
+                         {"details", QStringLiteral("打开歌曲详情")}},
              .visible = desktopHudVisible});
         add({.id = "archive-enter-action",
              .section = SectionId::Playback,
@@ -814,7 +834,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-enter-action",
                          .actionPrefix = "setting:archive-enter-action:"},
              .storage = StorageType::Enum,
-             .order = 122,
+             .order = 123,
              .titleEn = "ENTER KEY ACTION",
              .titleZh = "Enter 键操作",
              .defaultValue = "play",
@@ -828,7 +848,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = ArchiveKeyboard::PreferenceKey,
                          .actionPrefix = "setting:archive-arrow-keys:"},
              .storage = StorageType::Enum,
-             .order = 123,
+             .order = 124,
              .titleEn = "ARROW KEY LAYOUT",
              .titleZh = "方向键布局",
              .defaultValue = ArchiveKeyboard::DefaultVerticalCollections
@@ -844,7 +864,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-track-key-action",
                          .actionPrefix = "setting:archive-track-key-action:"},
              .storage = StorageType::Enum,
-             .order = 124,
+             .order = 125,
              .titleEn = "TRACK ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "左右方向键操作" : "上下方向键操作",
              .defaultValue = "preview",
@@ -858,7 +878,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-column-key-action",
                          .actionPrefix = "setting:archive-column-key-action:"},
              .storage = StorageType::Enum,
-             .order = 125,
+             .order = 126,
              .titleEn = "ALBUM ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "上下方向键操作" : "左右方向键操作",
              .defaultValue = "preview",
@@ -872,7 +892,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-wheel-action",
                          .actionPrefix = "setting:archive-wheel-action:"},
              .storage = StorageType::Enum,
-             .order = 126,
+             .order = 127,
              .titleEn = "MOUSE WHEEL",
              .titleZh = "鼠标滚轮操作",
              .defaultValue = "play",
@@ -886,7 +906,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-drag-action",
                          .actionPrefix = "setting:archive-drag-action:"},
              .storage = StorageType::Enum,
-             .order = 127,
+             .order = 128,
              .titleEn = "DISC DRAG",
              .titleZh = "拖动唱片的操作",
              .defaultValue = "play",
@@ -1403,7 +1423,11 @@ QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext 
     if (descriptor.kind == SettingKind::Action || descriptor.kind == SettingKind::Link) {
         return descriptor.actionLabel;
     }
-    return choiceLabel(descriptor, context, read(descriptor, context));
+    auto value = read(descriptor, context);
+    if (descriptor.id == "archive-disc-action" && !archiveDiscClickEnabled(context)) {
+        value.canonical = QStringLiteral("preview");
+    }
+    return choiceLabel(descriptor, context, value);
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {
