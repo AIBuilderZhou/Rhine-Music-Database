@@ -18,14 +18,12 @@ class QQuickWindow;
 
 class FrameProfiler : public QObject {
     Q_OBJECT
-    // 每个属性各自 NOTIFY：`changed` 是聚合信号，QML 里没有任何属性绑它。
-    // 拆开的原因见 PerformancePanel：`details` 是一段几百行的长文本，Text 每次重排
-    // 都要重新布局 + 重建字形，而 `headline` 只有一行。原先两者共用一个 NOTIFY，
-    // 于是每 500 ms 采样一次就必然重排整段详情——面板一打开，观测本身就在拖帧。
+    // 帧率与展开详情分别通知，避免重复布局。
     Q_PROPERTY(bool visible READ visible NOTIFY visibleChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
     Q_PROPERTY(QString headline READ headline NOTIFY headlineChanged)
     Q_PROPERTY(QString details READ details NOTIFY detailsChanged)
+    Q_PROPERTY(QVariantMap renderDetails READ renderDetails NOTIFY renderDetailsChanged)
     Q_PROPERTY(QString transitionDetails READ transitionDetails NOTIFY transitionDetailsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString recordingAction READ recordingAction NOTIFY recordingChanged)
@@ -53,6 +51,9 @@ class FrameProfiler : public QObject {
     }
     QString details() const {
         return m_details;
+    }
+    QVariantMap renderDetails() const {
+        return m_renderDetails;
     }
     QString transitionDetails() const {
         return m_transitionDetails;
@@ -87,6 +88,7 @@ class FrameProfiler : public QObject {
     void recordingChanged();
     void headlineChanged();
     void detailsChanged();
+    void renderDetailsChanged();
     void transitionDetailsChanged();
     void statusChanged();
     void metricsChanged();
@@ -119,8 +121,9 @@ class FrameProfiler : public QObject {
     QString m_adapterName;
     QString m_backendName;
     std::atomic<bool> m_capture{false};
-    QString m_headline = QStringLiteral("等待采样");
+    QString m_headline = QStringLiteral("— FPS");
     QString m_details;
+    QVariantMap m_renderDetails;
     QString m_transitionDetails;
     QString m_status;
     /// 面板收起时为 false：`details` 不重建，长文本不参与布局。

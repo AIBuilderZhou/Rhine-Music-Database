@@ -1016,6 +1016,15 @@ Item {
     Loader {
         anchors.fill: parent
         z: 1000
-        sourceComponent: PerformancePanel {}
+        sourceComponent: PerformancePanel {
+            dark: rhine.state.dark === true
+            // 紧凑 iOS 的系统导航及播放条另有原生触摸层。
+            bottomInset: overlay.ios && overlay.compactLayout ? 120 : inset
+            onCardBoundsChanged: {
+                if (overlay.macos || overlay.ios) {
+                    rhine.setPerformancePanelBounds(cardBounds);
+                }
+            }
+        }
     }
 }

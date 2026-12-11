@@ -22,7 +22,7 @@ class AppleHudGlass {
     void clear();
     std::optional<double> bottomBarInset() const;
     void update(const HudGlassSurface &page, const HudGlassSurface &player, const HudGlassSurface &feedback,
-                const QVector<HudGlassSurface> &surfaces, const QJsonObject &state, Glyphs &glyphs,
+                const QVector<HudGlassSurface> &surfaces, const QJsonObject &state, const QRectF &performancePanelBounds, Glyphs &glyphs,
                 Host &host);
 
   private:

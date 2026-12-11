@@ -1530,6 +1530,18 @@ void Engine::setGlassSeekExpanded(bool expanded) {
         wake(false);
     }
 }
+void Engine::setPerformancePanelBounds(QRectF bounds) {
+#ifdef Q_OS_DARWIN
+    if (bounds != m_performancePanelBounds) {
+        m_performancePanelBounds = bounds;
+        if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
+            wake(false);
+        }
+    }
+#else
+    Q_UNUSED(bounds);
+#endif
+}
 void Engine::query(QString value) {
     app->hud.setQuery(value);
     wake();
@@ -2575,7 +2587,7 @@ void Engine::step(double seconds) {
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
-                                object["state"].toObject(), m_glyphs, host);
+                                object["state"].toObject(), m_performancePanelBounds, m_glyphs, host);
         if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
             wake(false);
         }
