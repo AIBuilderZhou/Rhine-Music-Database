@@ -57,6 +57,7 @@ if (!mac && !linux) {
 env.PATH = win ? `${systemRoot}\\System32;${systemRoot}` : '/usr/bin:/bin';
 env.QT_QPA_PLATFORM = 'offscreen';
 env.QT_LOGGING_RULES = 'qt.multimedia.plugin=true';
+env.RHINE_DISABLE_PLATFORM_CREDENTIALS = '1';
 if (linux) {
     // 强制走软件光栅，避免无 DRI 设备时回落到驱动初始化失败。
     env.LIBGL_ALWAYS_SOFTWARE = '1';

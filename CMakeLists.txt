@@ -1347,3 +1347,7 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
     add_test(NAME qt_windows_vulkan_overlay_regression COMMAND RhinePresentationBackendRegression --vulkan)
     set_tests_properties(qt_windows_vulkan_overlay_regression PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
+get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${rhine_regression_tests} APPEND PROPERTY ENVIRONMENT "RHINE_DISABLE_PLATFORM_CREDENTIALS=1")

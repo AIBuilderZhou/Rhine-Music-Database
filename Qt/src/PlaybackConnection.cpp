@@ -29,9 +29,14 @@ bool compatibleService(const QJsonObject &hello) {
 }
 
 /** 桌面端连接同一用户的唯一服务；移动端不允许拉起独立音频服务进程。 */
-bool connectPlaybackService(PlaybackConnection &connection, const QString &root, QString &error) {
+bool connectPlaybackService(PlaybackConnection &connection, const QString &root, QString &error,
+                            bool offlineTest) {
     const auto endpoint = PlaybackConnection::endpoint();
     if (!connection.connectToService(endpoint, 100)) {
+        if (offlineTest) {
+            error = QStringLiteral("GUI 回归需要先启动隔离的离线服务");
+            return false;
+        }
         const auto executable = PlaybackConnection::serviceExecutable();
         if (!QFileInfo::exists(executable) ||
             !QProcess::startDetached(
@@ -52,6 +57,10 @@ bool connectPlaybackService(PlaybackConnection &connection, const QString &root,
     const auto hello = connection.call("hello");
     if (!compatibleService(hello)) {
         error = QStringLiteral("后台播放服务版本不一致，请从托盘退出旧版后重新启动");
+        return false;
+    }
+    if (offlineTest && !hello["offlineTest"].toBool()) {
+        error = QStringLiteral("GUI 回归只允许连接隔离的离线服务");
         return false;
     }
     return true;

@@ -160,6 +160,26 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#ifdef Q_OS_WIN
+    const auto credentialPath = AppStorage::dataDirectory() + QStringLiteral("/account.dpapi");
+#else
+    const auto credentialPath = AppStorage::dataDirectory() + QStringLiteral("/account.credential");
+#endif
+    const QByteArray credentialMarker("existing credential fixture");
+    {
+        QFile file(credentialPath);
+        if (!file.open(QIODevice::WriteOnly) || file.write(credentialMarker) != credentialMarker.size()) {
+            return 1;
+        }
+    }
+    // 单独验证 Host 构造时的隔离，不依赖 CTest 的进程级保护。平台文件位于临时目录。
+    qunsetenv("RHINE_DISABLE_PLATFORM_CREDENTIALS");
+    const auto platformCredentialPreserved = [&] {
+        QFile file(credentialPath);
+        return file.open(QIODevice::ReadOnly) && file.readAll() == credentialMarker;
+    };
+#endif
     Host host(root.path(), true);
     ProviderRegistry::instance().load(
         root.path(), QJsonArray{QJsonObject{{QStringLiteral("manifest"), makeDescriptor(QStringLiteral("alpha"), true)}},
@@ -168,6 +188,9 @@ int main(int argc, char **argv) {
     host.setProvider(QStringLiteral("alpha"));
     host.acceptCookies(QStringLiteral("[\"SESSION=token-1\"]"), host.epoch, {}, QStringLiteral("alpha"));
     check(host.authenticated(), "fixture alpha account authenticates");
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    check(platformCredentialPreserved(), "fixture login preserves the platform credential file");
+#endif
 
     MusicApi api(&host);
     api.provider = QStringLiteral("alpha");
@@ -682,6 +705,15 @@ int main(int argc, char **argv) {
         player.stop();
     }
 
+    host.setProvider(QStringLiteral("alpha"));
+    host.logout();
+    host.setProvider(QStringLiteral("beta"));
+    host.logout();
+    check(!host.hasCredential(QStringLiteral("alpha")) && !host.hasCredential(QStringLiteral("beta")),
+          "logging out the last fixture account clears in-memory credentials");
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    check(platformCredentialPreserved(), "fixture refresh and logout preserve the platform credential file");
+#endif
     qInfo() << "Playback report checks:" << testCount << (passed ? "passed" : "FAILED");
     return passed ? 0 : 1;
 }

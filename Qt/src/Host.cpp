@@ -629,8 +629,10 @@ QJsonObject Host::credentialCookies(const QJsonObject &credentials, const QStrin
 }
 
 Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConnection *connection,
-           QString isolatedCachePath)
+           QString isolatedCachePath, CredentialStorage credentialStorage)
     : QObject(parent), updater(test), root(path), offline(test), remote(test ? nullptr : connection),
+      persistPlatformCredentials(!test && !connection && credentialStorage == CredentialStorage::Platform &&
+                                 !qEnvironmentVariableIntValue("RHINE_DISABLE_PLATFORM_CREDENTIALS")),
       playbackOnly(service) {
     const auto recovery = remote ? QString() : PluginInstaller::recover(pluginRoot());
     refreshPluginCatalog();
@@ -728,9 +730,10 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
 #endif
         }
     }
-    if (!offline && !remote) {
+    if (persistPlatformCredentials) {
         credentials = migrateCredential(QJsonDocument::fromJson(platformCredential()).object());
-    } else {
+    }
+    if (offline || remote) {
         interval = 0;
     }
     if (!offline && !remote) {
@@ -1534,9 +1537,10 @@ QString Host::saveCredential() {
     if (remote) {
         return remote->call("host.saveCredential")["value"].toString();
     }
-    return offline ? QString()
-                   : platformSaveCredential(
-                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
+    if (offline || !persistPlatformCredentials) {
+        return {};
+    }
+    return platformSaveCredential(QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
 }
 /**
  * 作废当前来源的请求并清理凭据，另一来源的账号保持独立。
@@ -1580,7 +1584,7 @@ void Host::logout() {
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
-    if (!offline) {
+    if (!offline && persistPlatformCredentials) {
         bool any = false;
         for (auto it = providers.begin(); it != providers.end(); ++it) {
             const auto entry = it.value().toObject();

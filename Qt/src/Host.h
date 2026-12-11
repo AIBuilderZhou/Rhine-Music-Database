@@ -31,8 +31,10 @@ class Host : public QObject {
   public:
     using JsonReply = std::function<void(QJsonObject, QString)>;
     using TextReply = std::function<void(QString)>;
+    enum class CredentialStorage { Platform, MemoryOnly };
     explicit Host(QString root, bool offline = false, QObject *parent = nullptr, bool playbackOnly = false,
-                  PlaybackConnection *connection = nullptr, QString isolatedCachePath = {});
+                  PlaybackConnection *connection = nullptr, QString isolatedCachePath = {},
+                  CredentialStorage credentialStorage = CredentialStorage::Platform);
     ~Host() override;
     void requestJson(QString route, QJsonObject params, JsonReply callback);
     void schedule(int ms, std::function<void()> callback);
@@ -283,6 +285,8 @@ class Host : public QObject {
 #endif
     bool audioSpectrumEnabled = false;
     PlaybackConnection *remote = nullptr;
+    // 模拟在线的测试可以切换 offline，凭据隔离在构造后始终有效。
+    const bool persistPlatformCredentials;
     mutable QHash<QString, QString> remotePreferences;
     bool playbackOnly = false;
     int diagnosticRequestSerial = 0;
