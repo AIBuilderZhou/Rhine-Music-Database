@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
 #include "render/MusicTextureAdmission.h"
@@ -379,6 +380,7 @@ class Engine : public QObject {
         }
     };
     std::optional<ArchivePress> m_archivePress;
+    ArchiveDoubleClick m_archiveDoubleClick;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {

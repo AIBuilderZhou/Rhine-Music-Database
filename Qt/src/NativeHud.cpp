@@ -808,6 +808,18 @@ void NativeHud::drawLandscapePage(double width) {
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
 void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+    // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
+    // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
+    m_queueScrollRail = QRectF();
+    m_commentsScrollRail = QRectF();
+    m_cardScrollRail = QRectF();
+    m_albumScrollRail = QRectF();
+    m_bodyScrollRail = QRectF();
+    m_queueScrollThumb = QRectF();
+    m_commentsScrollThumb = QRectF();
+    m_cardScrollThumb = QRectF();
+    m_albumScrollThumb = QRectF();
+    m_bodyScrollThumb = QRectF();
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
         musicCollection = 2;
         activeGroup.clear();

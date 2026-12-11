@@ -39,6 +39,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QPainter>
@@ -407,6 +408,7 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_window && event->type() == QEvent::WindowDeactivate) {
         m_pointerPending = false;
         m_pressed = false;
+        m_archiveDoubleClick.clear();
         releaseArchiveGesture();
     }
     // 原生文本框和滑块也属于用户输入，不能只依赖资料库 MouseArea 的事件。
@@ -1796,6 +1798,7 @@ void Engine::releaseArchiveGesture() {
 
 void Engine::cancelArchiveInput() {
     cancelArchiveSwipePlayback();
+    m_archiveDoubleClick.clear();
     if (m_archiveOverview) {
         m_archiveColumnKeyAt = -1;
         scene.setArchiveOverviewPositions(std::nullopt);
@@ -2040,6 +2043,7 @@ void Engine::advanceArchiveInput(qint64 now) {
         return;
     }
     if (!compactLayout() && m_archivePress && !m_archivePress->moving && now - m_archivePress->started >= ArchiveHoldMs) {
+        m_archiveDoubleClick.clear();
         openArchiveOverview();
         return;
     }
@@ -2066,6 +2070,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     }
     if (type == "pointercancel" || type == "lostpointercapture") {
         const bool handled = m_archivePointerSequence;
+        m_archiveDoubleClick.clear();
         releaseArchiveGesture();
         return handled;
     }
@@ -2092,6 +2097,8 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 m_archivePress->overviewLane = -overview.basePosition + scene.archiveLaneCameraOffset();
                 scene.setArchiveIndexHover(std::nullopt);
             }
+        } else {
+            m_archiveDoubleClick.clear();
         }
         return true;
     }
@@ -2177,6 +2184,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         }
         auto &music = app->music;
         if (done.moving) {
+            m_archiveDoubleClick.clear();
             if (compact && done.horizontal) {
                 if (std::abs(displacement.x()) >= ArchiveTrackDragPitch / 2.) {
                     const bool forward = displacement.x() < 0;
@@ -2221,8 +2229,22 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                         }
                     }
                 }
-                app->hud.clickArchiveDisc(target);
+                const auto *hints = QGuiApplication::styleHints();
+                const int intervalMs = hints->mouseDoubleClickInterval();
+                const int distance = hints->mouseDoubleClickDistance();
+                const double stageScale = m_height > 0. ? m_height / 1080. : 1.;
+                if (m_archiveDoubleClick.tap(done.position, target, clock.elapsed(), point * stageScale,
+                                             intervalMs, distance, app->hud.hasArchiveDiscDoubleClickAction())) {
+                    app->hud.doubleClickArchiveDisc(target);
+                } else {
+                    app->hud.clickArchiveDisc(target);
+                }
+            } else {
+                // 未命中当前列唱片（如点击空白区域），清除双击候选避免隔空连点误判。
+                m_archiveDoubleClick.clear();
             }
+        } else {
+            m_archiveDoubleClick.clear();
         }
     }
     return true;
@@ -2241,6 +2263,7 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         return true;
     }
     cancelArchiveSwipePlayback();
+    m_archiveDoubleClick.clear();
     auto &music = app->music;
     const int count = int(music.libraryItems().size());
     if (!count) {

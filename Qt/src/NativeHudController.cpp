@@ -148,6 +148,23 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             });
         };
         bindTrackAction("archive-disc-action", m_discClickAction);
+        const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
+        const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
+            const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
+            if (mode == "details") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
+            } else if (mode == "play") {
+                m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
+            } else {
+                m_discDoubleClickAction.reset();
+            }
+        };
+        applyDoubleClick(host->preference("archive-disc-double-click-action"));
+        connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
+            if (changed == "archive-disc-double-click-action") {
+                applyDoubleClick(value);
+            }
+        });
         bindTrackAction("archive-enter-action", m_enterAction);
         bindTrackAction("archive-track-key-action", m_trackKeyAction);
         bindTrackAction("archive-wheel-action", m_wheelAction);
@@ -441,6 +458,7 @@ void NativeHud::setQuery(QString value, bool submit) {
         detailQuery = value;
         m_detailSearchCursor = -1;
         trackOffset = 0;
+        albumScrollPx = 0;
         m_host->invalidate();
         return;
     }
@@ -1445,6 +1463,7 @@ void NativeHud::action(QString value) {
                 commentsReturnTab = tab;
             }
             trackOffset = 0;
+            albumScrollPx = 0;
             bodyOffset = 0;
             tab = "comments";
             commentsTrackKey = CommentsController::trackKey(music.current);
@@ -1462,6 +1481,7 @@ void NativeHud::action(QString value) {
         }
         commentsMode = false;
         trackOffset = 0;
+        albumScrollPx = 0;
         bodyOffset = 0;
         tab = next;
         if (music.current.value("kind") == "song" && tab != "overview") {
@@ -1602,6 +1622,7 @@ void NativeHud::action(QString value) {
             listOffset = 0;
             resetResultViews();
             trackOffset = 0;
+            albumScrollPx = 0;
             music.switchProvider(provider);
         }
         return;
@@ -2324,8 +2345,17 @@ bool NativeHud::supportsTrackList() const {
 }
 
 void NativeHud::clickArchiveDisc(int index) {
-    const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
+        action = MusicLibrary::TrackAction::Preview;
+    }
     m_music->selectArchiveTrack(index, action, false);
+}
+
+void NativeHud::doubleClickArchiveDisc(int index) {
+    if (m_discDoubleClickAction) {
+        m_music->selectArchiveTrack(index, *m_discDoubleClickAction, false);
+    }
 }
 
 void NativeHud::scrollArchiveTracks(int step) {

@@ -428,6 +428,48 @@ void NativeApplication::mediaAction(QString action) {
     }
 }
 
+QRectF NativeApplication::railThumb(int drag) const {
+    if (drag == 1) {
+        return hud.queueScrollThumb();
+    }
+    if (drag == 2) {
+        return hud.commentsScrollThumb();
+    }
+    if (drag == 3) {
+        return hud.albumScrollThumb();
+    }
+    if (drag == 4) {
+        return hud.bodyScrollThumb();
+    }
+    return drag == 5 ? hud.cardScrollThumb() : QRectF();
+}
+
+/** 按在滑块上只记抓取偏移，指针移动后才滚动；按在轨道上才立刻跳到该处。 */
+void NativeApplication::beginRailDrag(double y) {
+    const auto thumb = railThumb(m_railDrag);
+    if (!thumb.isEmpty() && y >= thumb.top() && y <= thumb.bottom()) {
+        m_railGrab = y - thumb.top();
+        return;
+    }
+    m_railGrab = thumb.isEmpty() ? 0. : thumb.height() / 2.;
+    applyRailDrag(y);
+}
+
+void NativeApplication::applyRailDrag(double y) {
+    const double thumbTop = y - m_railGrab;
+    if (m_railDrag == 1) {
+        hud.scrollQueueRailTo(thumbTop);
+    } else if (m_railDrag == 2) {
+        hud.scrollCommentsRailTo(thumbTop);
+    } else if (m_railDrag == 3) {
+        hud.scrollAlbumRailTo(thumbTop);
+    } else if (m_railDrag == 4) {
+        hud.scrollBodyRailTo(thumbTop);
+    } else if (m_railDrag == 5) {
+        hud.scrollCardRailTo(thumbTop);
+    }
+}
+
 void NativeApplication::pointer(QString type, double x, double y) {
     // 一次按压从 HUD 开始就始终归 HUD，避免列表拖动穿透成场景的横向换列。
     if (type == "pointerdown") {
@@ -479,6 +521,31 @@ void NativeApplication::pointer(QString type, double x, double y) {
         return;
     }
     if (positional && !hud.modal.isEmpty()) {
+        const auto grabRail = [&](const QRectF &rail) {
+            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
+        };
+        // 队列与评论的滚动条可点可拖：按下即跳到该位置，move 持续跟随（#120）。
+        if (type == "pointerdown") {
+            if (grabRail(hud.queueScrollRail())) {
+                m_railDrag = 1;
+            } else if (grabRail(hud.commentsScrollRail())) {
+                m_railDrag = 2;
+            }
+            if (m_railDrag != 0) {
+                beginRailDrag(y);
+                m_dragging = false;
+                m_moved = false;
+                return;
+            }
+        }
+        if (m_railDrag != 0) {
+            if (type == "pointermove") {
+                applyRailDrag(y);
+            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+            }
+            return;
+        }
         // 弹窗外只接受完整点击，拖动、取消和面板内部留白都不触发返回。
         if (type == "pointerdown") {
             m_dragging = true;
@@ -497,6 +564,36 @@ void NativeApplication::pointer(QString type, double x, double y) {
             m_dragging = false;
         }
         return;
+    }
+    // 详情页与评论页不是弹窗：滚动条同样可点可拖（#120）。
+    {
+        const auto grabRail = [&](const QRectF &rail) {
+            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
+        };
+        if (type == "pointerdown") {
+            if (grabRail(hud.commentsScrollRail())) {
+                m_railDrag = 2;
+            } else if (grabRail(hud.albumScrollRail())) {
+                m_railDrag = 3;
+            } else if (grabRail(hud.bodyScrollRail())) {
+                m_railDrag = 4;
+            } else if (grabRail(hud.cardScrollRail())) {
+                m_railDrag = 5;
+            }
+            if (m_railDrag != 0) {
+                beginRailDrag(y);
+                m_scene->pointer("pointercancel", 0, 0);
+                return;
+            }
+        }
+        if (m_railDrag >= 2) {
+            if (type == "pointermove") {
+                applyRailDrag(y);
+            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+            }
+            return;
+        }
     }
     if (type == "pointerdown") {
         m_dragging = true;
