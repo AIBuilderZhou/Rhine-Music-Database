@@ -4804,7 +4804,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             sceneWindow = scene->window();
             startupSceneReported = false;
         }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_IOS)
         if (engineChanged) {
             renderedTarget = nullptr;
             cachedSync = {};
@@ -4901,12 +4901,14 @@ class ItemRenderer : public QQuickRhiItemRenderer {
 #endif
             return;
         }
-#ifdef Q_OS_WIN
+#ifndef Q_OS_WIN
+        const bool sceneFrozen = layer == Engine::SceneLayer::Frozen;
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_IOS)
         // Qt Quick can composite this item's texture while repainting only the HUD.
         // Resource completions and temporal convergence each publish their own scene revision.
         const bool mayReuse = true;
 #else
-        const bool sceneFrozen = layer == Engine::SceneLayer::Frozen;
         const bool mayReuse = sceneFrozen;
 #endif
         if (mayReuse && renderedTarget == renderTarget() && renderedSize == renderTarget()->pixelSize() &&
