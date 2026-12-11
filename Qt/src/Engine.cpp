@@ -17,6 +17,7 @@
 #endif
 #include "fg/FgCapability.h"
 #include "fg/FgStats.h"
+#include "render/DiscRotation.h"
 #include "render/MemoryProbe.h"
 #include "render/RenderModePolicy.h"
 #ifdef Q_OS_DARWIN
@@ -882,7 +883,7 @@ void Engine::refreshPlayback() {
         return;
     }
     step(m_animationTime);
-    if (m_discRotating || app->hud.animating(m_animationTime)) {
+    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime)) {
         wake(false);
     }
 }
@@ -1037,7 +1038,7 @@ void Engine::tick() {
     const bool sceneWork =
         !scenePaused && (scene.changed() || !m_sceneSleeping || m_frame.value("pendingAnimations").toBool());
     const bool workPending = inputPending || m_pressed || m_archivePress || m_archiveOverview ||
-                             m_archiveWheelEnd >= 0 || sceneWork || m_discRotating ||
+                             m_archiveWheelEnd >= 0 || sceneWork || m_discRotating || m_discResetting ||
                              app->hud.animating(m_animationTime) || hudTransition ||
                              m_temporalFramesRemaining > 0 || m_frame.value("mode") == "boot";
     if (!inputPending && !hudTransition && !scenePaused && !bootPlaying) {
@@ -1116,8 +1117,8 @@ void Engine::tick() {
 #endif
     // RHINE_TICK_MS 仍可作为排障时人为压帧的覆盖值（>0 时生效）。
     const int fixedMs = frameIntervalMs();
-    const bool rotationOnly = m_discRotating && m_sceneSleeping && !app->hud.animating(m_animationTime) &&
-                              now - m_lastInput >= 750 && !m_pressed;
+    const bool rotationOnly = (m_discRotating || m_discResetting) && m_sceneSleeping &&
+                              !app->hud.animating(m_animationTime) && now - m_lastInput >= 750 && !m_pressed;
     // C04：节奏只由"上一份快照有没有被消费"决定。tick() 内部量到的 frameNs-stepNs
     // 测不到呈现阻塞（呈现工作在别的回调里），原来用它推断节流只会恒定落到 1ms。
     int intervalMs = m_pacing.awaitingConsumption() ? 1 : 0;
@@ -1139,7 +1140,8 @@ void Engine::tick() {
     // 用实时成员而非 tick 开头的局部快照：step() 里可能刚把 m_detailGrace 置真。
     const bool settled = nowPaused || (m_sceneSleeping && !scene.changed() && !m_detailGrace);
     if (!forceAnimate && canStopTimer && !m_pressed && settled &&
-        !app->hud.animating(m_animationTime) && !m_discRotating && (!hudTransition || nowPaused) &&
+        !app->hud.animating(m_animationTime) && !m_discRotating && !m_discResetting &&
+        (!hudTransition || nowPaused) &&
         m_frame["mode"] != "boot" && m_temporalFramesRemaining == 0) {
         timer.stop();
         m_sleeping = true;
@@ -2465,7 +2467,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
     }
 }
 
-void Engine::step(double time) {
+void Engine::step(double seconds) {
     if (!ready()) {
         return;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -2550,7 +2552,7 @@ void Engine::step(double time) {
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
 #endif
-    const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2698,19 +2700,28 @@ void Engine::step(double time) {
         m_discIdentity = identity;
         m_discAngle = 0;
     }
-    const bool wasRotating = m_discRotating;
     const bool playing = !player.loading && !player.failed && player.state["playing"].toBool();
-    m_discRotating = m_visible && app->hud.discRotation && PlatformFeatures::discRotationAvailable() &&
-                     !app->hud.reduced && app->hud.modal.isEmpty() &&
+    // 设置关掉（平台不支持、减弱动态同属设置语义）之后没有任何旋转来源，已经转开的
+    // 唱片必须回正，否则封面标签会停在随机角度上（issue #150）。这里把「设置要求旋转」
+    // 与「这一帧真的在转」分开：暂停、弹窗、翻页只冻结角度，设置关闭才回正。
+    const bool rotationRequested = DiscRotation::requested(
+        app->hud.discRotation, PlatformFeatures::discRotationAvailable(), app->hud.reduced);
+    m_discRotating = m_visible && rotationRequested && app->hud.modal.isEmpty() &&
                      (!compact || (compactSong && !app->hud.lyricsMode)) &&
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
+    m_discAngle = DiscRotation::step(m_discAngle, seconds - m_discTime, m_discRotating, rotationRequested,
+                                     app->hud.reduced);
+    m_discTime = seconds;
+    // 回正同样是动画：引擎必须按旋转那套判据保持调度（workPending / 定时器 / 休眠），
+    // 否则会在回正途中判「没有工作」直接休眠，角度就冻在半路。
+    m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
         if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
-            if (settled && !m_discRotating) {
+            if (settled && !m_discRotating && !m_discResetting) {
                 layer = SceneLayer::Frozen;
             } else if (!settled) {
                 m_sceneSleeping = false;
@@ -2727,16 +2738,10 @@ void Engine::step(double time) {
     if (sceneLayerVisible()) {
         m_hiddenSceneDirty = false;
     }
-    if (wasRotating && m_discRotating) {
-        // 20 秒一圈；接续可见视觉时钟，暂停或隐藏期间不补转。
-        m_discAngle = std::fmod(m_discAngle + std::clamp(time - m_discTime, 0., .05) *
-                                                  (2 * 3.14159265358979323846 / 20),
-                                2 * 3.14159265358979323846);
-    }
-    m_discTime = time;
     const bool showDiscAngle = current["kind"] == "song" && PlaybackQueue::identity(current) == identity;
     m_frame["discAngle"] = showDiscAngle ? m_discAngle : 0;
-    const bool discChanged = m_discRotating || previousDiscAngle != m_frame.value("discAngle").toDouble();
+    const bool discChanged = m_discRotating || m_discResetting ||
+                             previousDiscAngle != m_frame.value("discAngle").toDouble();
     // 封面解码完成时命令流是逐字相同的（image 命令只带 key），单靠命令流比对
     // 会以为"什么都没变"，HUD 上那张图就永远不刷新。这里单独记一笔。
     [[maybe_unused]] const bool coverArrived = coverRevision != m_coverRevision;
