@@ -2312,6 +2312,7 @@ const QStringList &preferenceKeys() {
         "vsync",
         "supersample",
         "render-scale",
+        "dynamic-resolution",
         "aa-mode",
         "aa-scale",
         "msaa",

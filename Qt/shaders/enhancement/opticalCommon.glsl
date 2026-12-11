@@ -49,6 +49,14 @@ layout(std140, binding = 0) uniform GlobalBlock {
 vec2 rtUV(vec2 uv) {
     return backend.x > 0.5 ? vec2(uv.x, 1 - uv.y) : uv;
 }
+vec2 sceneColorUV(vec2 uv, vec2 halfTexel) {
+    vec2 extent = normalParams.zw;
+    if (all(equal(extent, vec2(1.0)))) {
+        return rtUV(uv);
+    }
+    // 过滤和柔化采样只读有效光栅区，避免边缘混入清屏色或上帧内容。
+    return clamp(rtUV(uv) * extent, halfTexel, extent - halfTexel);
+}
 #define saturate(x) clamp(x, 0.0, 1.0)
 float srgb(float v) {
     return v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4);

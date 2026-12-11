@@ -1092,14 +1092,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "RENDER SCALE",
              .titleZh = "渲染分辨率",
-#ifdef Q_OS_IOS
-             .description = QStringLiteral("竖屏歌曲页的 3D 渲染比例上限为 %1%。")
-                                .arg(RhineRender::CompactSongRenderLimitPercent),
+             .description = QStringLiteral("设定 3D 渲染比例的上限。"),
              .showDescription = true,
-#endif
              .defaultValue = QString::number(RhineRender::defaultRenderPercent()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
              .label = renderScaleLabel});
+        add({.id = "dynamic-resolution",
+             .section = SectionId::Rendering,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "dynamic-resolution",
+                         .actionPrefix = "setting:dynamic-resolution:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "DYNAMIC RESOLUTION",
+             .titleZh = "可变刷新率",
+             .description = QStringLiteral("开启后可在运动中降低 3D 渲染分辨率，停稳后恢复上限。"),
+             .showDescription = true,
+             .defaultValue = On,
+             .choices = onOffChoices()});
         add({.id = "aa-mode",
              .section = SectionId::Rendering,
              .kind = SettingKind::Choice,

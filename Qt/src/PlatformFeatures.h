@@ -16,6 +16,9 @@ bool textScaleAvailable();
 inline constexpr bool isIPad() {
     return false;
 }
+inline constexpr bool isIPhone() {
+    return false;
+}
 inline constexpr bool desktopHudAvailable() {
     return true;
 }

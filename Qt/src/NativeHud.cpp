@@ -990,6 +990,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                              nativeBottomBarInset.value_or(0.));
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
+            reportArchiveScroll();
             if (modal == "player") {
                 playerPanel(0, 0, width);
             } else if (modal == "discover") {

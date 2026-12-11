@@ -730,7 +730,9 @@ bool ResponsiveHudLayout::scroll(double distance, const QString &discoverRail) {
     if (m_archiveActive) {
         m_archiveCurve.reset();
         m_archiveLastScroll = m_time;
+        const double previousOffset = m_archiveOffset;
         m_archiveOffset = std::clamp(m_archiveOffset + distance / m_unit, 0., archiveScrollMaximum());
+        m_archiveScrollTravel += (m_archiveOffset - previousOffset) / ArchiveRowHeight;
         const int selected = int(std::lround(m_archiveOffset / ArchiveRowHeight));
         if (selected != m_archiveSelected) {
             m_archiveSelected = selected;
@@ -970,6 +972,21 @@ void ResponsiveHudLayout::focusDiscoverSection(const QString &id) {
     }
 }
 
+bool ResponsiveHudLayout::archiveSnapPending() const {
+    if (!m_archiveActive || m_reduced) {
+        return false;
+    }
+    if (m_archiveReleaseRequested || m_archiveCurve) {
+        return true;
+    }
+    const double target = std::round(m_archiveOffset / ArchiveRowHeight) * ArchiveRowHeight;
+    return !m_archiveDragging && std::abs(m_archiveOffset - target) > .01;
+}
+
+bool ResponsiveHudLayout::archiveScrolling() const {
+    return m_archiveActive && (m_archiveDragging || m_scrollFlick || archiveSnapPending());
+}
+
 bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
@@ -986,8 +1003,5 @@ bool ResponsiveHudLayout::animating(double time) const {
         time < m_lyricCurve->start + m_lyricCurve->duration) {
         return true;
     }
-    const bool unsettled =
-        std::abs(m_archiveOffset - std::round(m_archiveOffset / ArchiveRowHeight) * ArchiveRowHeight) > .01;
-    return m_archiveActive &&
-           (m_archiveReleaseRequested || m_archiveCurve.has_value() || (!m_archiveDragging && unsettled));
+    return archiveSnapPending();
 }

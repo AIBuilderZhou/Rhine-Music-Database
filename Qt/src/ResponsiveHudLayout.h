@@ -115,6 +115,12 @@ class ResponsiveHudLayout {
         m_archiveSelection = -1;
         return value;
     }
+    double takeArchiveScrollTravel() {
+        const double travel = m_archiveScrollTravel;
+        m_archiveScrollTravel = 0.;
+        return travel;
+    }
+    bool archiveScrolling() const;
     void setMotion(double time, bool reduced) {
         m_time = time;
         m_reduced = reduced;
@@ -144,6 +150,7 @@ class ResponsiveHudLayout {
     bool m_followLyrics = true;
     // 主界面 tab 槽：选中项固定在第二行，滚动时整列带阻尼移动。
     static constexpr double ArchiveRowHeight = 48.;
+    bool archiveSnapPending() const;
     bool m_archiveActive = false;
     int m_archiveCount = 0;
     QVector<int> m_archiveSourceIndices;
@@ -161,6 +168,7 @@ class ResponsiveHudLayout {
     // 列表顶部在舞台坐标中的位置，供触摸手势判断从哪块区域开始滚动。
     double m_archiveListY = 0;
     int m_archiveSelection = -1;
+    double m_archiveScrollTravel = 0.;
     QString m_archiveKey;
     int m_archiveSelected = -1;
     double m_unit = 1;

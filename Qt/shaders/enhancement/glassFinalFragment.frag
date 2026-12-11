@@ -8,19 +8,21 @@ vec4 effect() {
     float theme = g.viewport.z;
     float distanceFromFocus = smoothstep(0.05, 0.48, abs(v_uv.y - 0.52));
     float soften = (1.0 - g.clip.z) * (1.0 - g.viewport.w) * (1.0 - backend.w);
+    vec2 pixel = 1.0 / vec2(textureSize(color, 0));
     vec2 texel = (1.0 + 6.0 * distanceFromFocus * soften) / vec2(textureSize(color, 0));
-    vec4 source = texture(color, rtUV(v_uv));
+    vec2 halfTexel = 0.5 * pixel;
+    vec4 source = texture(color, sceneColorUV(v_uv, halfTexel));
     vec3 center = source.rgb;
     vec3 hdr = center * 4.0;
-    vec3 neighbors = texture(color, rtUV(v_uv + vec2(texel.x, 0.0))).rgb;
-    neighbors += texture(color, rtUV(v_uv - vec2(texel.x, 0.0))).rgb;
-    neighbors += texture(color, rtUV(v_uv + vec2(0.0, texel.y))).rgb;
-    neighbors += texture(color, rtUV(v_uv - vec2(0.0, texel.y))).rgb;
+    vec3 neighbors = texture(color, sceneColorUV(v_uv + vec2(texel.x, 0.0), halfTexel)).rgb;
+    neighbors += texture(color, sceneColorUV(v_uv - vec2(texel.x, 0.0), halfTexel)).rgb;
+    neighbors += texture(color, sceneColorUV(v_uv + vec2(0.0, texel.y), halfTexel)).rgb;
+    neighbors += texture(color, sceneColorUV(v_uv - vec2(0.0, texel.y), halfTexel)).rgb;
     hdr += neighbors * 2.0;
-    hdr += texture(color, rtUV(v_uv + texel)).rgb;
-    hdr += texture(color, rtUV(v_uv - texel)).rgb;
-    hdr += texture(color, rtUV(v_uv + vec2(texel.x, -texel.y))).rgb;
-    hdr += texture(color, rtUV(v_uv + vec2(-texel.x, texel.y))).rgb;
+    hdr += texture(color, sceneColorUV(v_uv + texel, halfTexel)).rgb;
+    hdr += texture(color, sceneColorUV(v_uv - texel, halfTexel)).rgb;
+    hdr += texture(color, sceneColorUV(v_uv + vec2(texel.x, -texel.y), halfTexel)).rgb;
+    hdr += texture(color, sceneColorUV(v_uv + vec2(-texel.x, texel.y), halfTexel)).rgb;
     hdr /= 16.0;
     // 浏览歌单或命中盘面封面像素时保留原始清晰采样。
     float overview = normalParams.y;
@@ -54,9 +56,8 @@ vec4 effect() {
             for (int y = -2; y <= 2; ++y) {
                 for (int x = -2; x <= 2; ++x) {
                     float weight = exp(-float(x * x + y * y) * .45);
-                    frosted +=
-                        texture(color, rtUV(clamp(v_uv + vec2(x, y) * radius, vec2(.001), vec2(.999)))).rgb *
-                        weight;
+                    vec2 offsetUV = clamp(v_uv + vec2(x, y) * radius, vec2(.001), vec2(.999));
+                    frosted += texture(color, sceneColorUV(offsetUV, halfTexel)).rgb * weight;
                     total += weight;
                 }
             }

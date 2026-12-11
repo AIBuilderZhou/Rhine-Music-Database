@@ -60,6 +60,7 @@ class MusicLibrary : public QObject {
         QJsonArray songs;
         bool loading = false;
         int total = -1;
+        QString collection;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();

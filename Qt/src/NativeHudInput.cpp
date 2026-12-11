@@ -10,6 +10,17 @@ bool NativeHud::stopCompactFlick() {
     return m_responsive.stopFlick();
 }
 
+bool NativeHud::compactArchiveScrolling() const {
+    return m_responsive.archiveScrolling();
+}
+
+void NativeHud::reportArchiveScroll() {
+    const double travel = m_responsive.takeArchiveScrollTravel();
+    if (travel != 0.) {
+        emit archiveScrolled(travel);
+    }
+}
+
 void NativeHud::dragCompactScroll(double stageDistance, const QString &discoverRail) {
     if (!m_responsive.compact() || compactSettingsOpen() || closing || frame["viewer"].toBool() ||
         !std::isfinite(stageDistance) || stageDistance == 0.) {
@@ -26,6 +37,7 @@ void NativeHud::dragCompactScroll(double stageDistance, const QString &discoverR
         revealLyricsControls();
     }
     if (m_responsive.scroll(stageDistance)) {
+        reportArchiveScroll();
         const bool archive = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
         continueCompactScroll(stageDistance, archive);
     }
@@ -117,6 +129,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         }
         // 场景滚动走原有三维输入，列表手势只移动自己的固定槽位。
         if ((!archive || listRegion) && m_responsive.scroll(movement)) {
+            reportArchiveScroll();
             continueCompactScroll(movement, archive);
         }
         return;

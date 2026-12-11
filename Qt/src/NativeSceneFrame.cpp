@@ -10,6 +10,7 @@
 
 bool NativeScene::detailSettled() const {
     return m_mode == "detail" && m_detail >= .999 && std::abs(m_actor.lift.value - DetailLift) < .01 &&
+           !m_motionResolution.low() &&
            (m_reduced || m_decryption.settled()) && themeSettled();
 }
 
@@ -22,6 +23,7 @@ bool NativeScene::archiveOverviewBreathingOnly() const {
     return m_mode == "archive" && m_archiveOverviewTarget && m_archiveOverviewCamera >= .998 &&
            !m_holding && !m_momentum && !m_archiveLaneDirect && !m_archiveRacksDropping &&
            previewSettled && m_returning.isEmpty() && m_pulses.isEmpty() &&
+           !m_motionResolution.low() &&
            std::abs(m_columnCamera.velocity) <= motionThreshold && std::abs(m_rail.velocity) <= motionThreshold &&
            std::abs(m_actor.lift.velocity) <= motionThreshold && themeSettled();
 }
@@ -68,6 +70,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
         drawBuffers.remove(ArchiveHudDrawId);
         drawBuffers.remove(ArchiveIndexDrawId);
         frame.remove("archiveOverview");
+        frame.remove("motionRenderLow");
         frame.remove("lightEmitter");
         frame.remove("selectedEmission");
         drawBuffers.remove(ArchiveSpineDrawId);
@@ -101,7 +104,8 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
-    m_changed = detailFading || archiveMoving || landscapeDiscReturning;
+    m_changed = detailFading || archiveMoving || landscapeDiscReturning ||
+                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen());
     return frame;
 }
 
@@ -237,6 +241,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"boot", m_boot.sample(time)},
              {"focus", m_focus},
              {"aperture", m_aperture}};
+    if (m_motionResolution.low() && !m_sceneFreeze && !m_captureOnly) {
+        frame["motionRenderLow"] = true;
+    }
     if (useCoarseSpines) {
         frame["archiveSpineLowDetail"] = true;
     }

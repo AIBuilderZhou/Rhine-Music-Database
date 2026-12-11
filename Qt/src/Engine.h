@@ -349,6 +349,7 @@ class Engine : public QObject {
         int track;
         int target;
         QPointF lastDragPoint = origin;
+        double scrollPosition = 0.;
         double overviewLane = 0;
         bool moving = false;
         bool horizontal = false;

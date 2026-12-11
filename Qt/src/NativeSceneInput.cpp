@@ -349,6 +349,10 @@ void NativeScene::moveArchive(double x, double y) {
     m_cursor = "grabbing";
     const auto lane = m_startTrack.lane + m_drag.value.lane * 5.2;
     m_dragTrack = SceneMotion::DragPosition{lane, m_startTrack.row - m_drag.value.row * 0.62};
+    const double laneTravel = (m_dragTrack->lane - m_columnCamera.value) / 5.2;
+    const double rowTravel = (m_rail.value - m_dragTrack->row) / 0.62;
+    recordArchiveScroll(std::abs(laneTravel) > std::abs(rowTravel) ? laneTravel : rowTravel,
+                        qRound64(m_clock * 1000.));
     m_columnCamera = {m_dragTrack->lane, 0};
     m_rail = {m_dragTrack->row, 0};
     navigatePlane({m_columnCamera.value / 5.2 + 2, (-m_rail.value - 2.17) / 0.62 + 15.5});
@@ -384,6 +388,7 @@ void NativeScene::pointer(QString type, double x, double y, double delta) {
         m_dragging = !m_browsing && m_canInspect;
         m_startTrack = {m_columnCamera.value, m_rail.value};
         m_drag.start(x, y, dragProjection(), m_clock * 1000);
+        beginArchiveScroll(qRound64(m_clock * 1000.));
         m_hover.reset();
     } else if (type == "pointermove") {
         if (!m_captured) {

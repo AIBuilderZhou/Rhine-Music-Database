@@ -198,6 +198,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         stopFlick();
         m_archiveKey = key;
         m_archiveSelection = -1;
+        m_archiveScrollTravel = 0.;
         m_archiveCurve.reset();
         m_archiveDragging = false;
         m_archiveReleaseRequested = false;

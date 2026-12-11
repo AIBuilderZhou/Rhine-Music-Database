@@ -196,8 +196,8 @@ bool checkSettingsSchema() {
              "detail-autoplay", "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
-         {"graphics-backend", "gpu-index", "vsync", "render-scale", "aa-mode", "aa-scale", "msaa",
-          "fsr-quality", "fsr-sharpness", "fg", "motion"}},
+         {"graphics-backend", "gpu-index", "vsync", "render-scale", "dynamic-resolution", "aa-mode",
+          "aa-scale", "msaa", "fsr-quality", "fsr-sharpness", "fg", "motion"}},
         {SettingsSchema::SectionId::Project,
          {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse"}},
     };
@@ -227,6 +227,14 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*textScale, context, "200") != "130" ||
         !Host::isPreferenceKey("text-scale")) {
         qCritical() << "Interface scale preference is missing its default, choices, migration, or key";
+        return false;
+    }
+    const auto *dynamicResolution = SettingsSchema::find("dynamic-resolution");
+    if (!dynamicResolution || dynamicResolution->binding.preferenceKey != "dynamic-resolution" ||
+        !Host::isPreferenceKey("dynamic-resolution") ||
+        SettingsSchema::resolvedDefault(*dynamicResolution, context) != "on" ||
+        SettingsSchema::switchTarget(*dynamicResolution, context) != "off") {
+        qCritical() << "Dynamic resolution must default to on and expose a saved off option";
         return false;
     }
     const auto *caseAppearance = SettingsSchema::find("case-appearance");
@@ -7627,6 +7635,25 @@ static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJs
     if (!check(1920., "playback", "initial settings")) {
         return false;
     }
+    hud.action("settings:category:graphics");
+    hud.draw(frame, 1920., 1.);
+    const auto dynamicResolution = getHit(hud.hits, "expand:dynamic-resolution");
+    const auto renderScale = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
+        return entry.toObject()["action"].toString().startsWith("render-scale:");
+    });
+    if (dynamicResolution.isEmpty() || renderScale == hud.hits.cend() ||
+        dynamicResolution["y"].toDouble() <= renderScale->toObject()["y"].toDouble()) {
+        qCritical() << "Dynamic resolution must appear below the render scale";
+        return false;
+    }
+    hud.action("expand:dynamic-resolution");
+    hud.draw(frame, 1920., 1.);
+    if (!hasAction(hud.hits, "setting:dynamic-resolution:off") ||
+        !hasAction(hud.hits, "setting:dynamic-resolution:on")) {
+        qCritical() << "The dynamic resolution row must expose on and off controls";
+        return false;
+    }
+
     hud.action("settings:category:interface");
     if (!check(1920., "interface", "category change")) {
         return false;

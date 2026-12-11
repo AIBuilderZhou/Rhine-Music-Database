@@ -6,6 +6,7 @@
 #include "SceneMath.h"
 #include "SceneMotion.h"
 #include "SceneTypes.h"
+#include "render/RenderModePolicy.h"
 #include <QHash>
 #include <QJsonArray>
 #include <QPoint>
@@ -63,6 +64,7 @@ class NativeScene {
         return !m_glassCase || m_width >= m_height;
     }
     void reduced(bool value);
+    void setDynamicResolution(bool enabled);
     void energyIdle(bool value);
     void musicIdentity(QString key);
     void musicClear();
@@ -73,6 +75,11 @@ class NativeScene {
     void setArchiveOverviewPositions(std::optional<QSet<int>> positions, int anchorIndex = 0);
     void setArchiveGesture(bool overview, double laneOffset = 0, double rowOffset = 0,
                            bool directLane = false);
+    void setArchiveScrolling(bool scrolling) {
+        m_archiveScrolling = scrolling;
+    }
+    void beginArchiveScroll(qint64 nowMs);
+    void recordArchiveScroll(double travel, qint64 nowMs);
     void setArchiveCommitOffset(double laneOffset, double rowOffset);
     double archiveLaneCameraOffset() const;
     bool hasArchiveColumns() const {
@@ -236,6 +243,7 @@ class NativeScene {
     double m_archiveOverview = 0;
     double m_archiveOverviewCamera = 0;
     bool m_archiveLaneDirect = false;
+    bool m_archiveScrolling = false;
     bool m_archiveEnabled = false;
     bool m_archiveHasTracks = false;
     bool m_archiveOverviewTarget = false;
@@ -293,6 +301,8 @@ class NativeScene {
     double m_bootStart = -BootStartOffset;
     double m_reveal = 0;
     double m_targetReveal = 0;
+    bool m_dynamicResolution = true;
+    RhineRender::MotionResolution m_motionResolution;
     double m_detail = 0;
     double m_targetDetail = 0;
     double m_rotation = 0;
