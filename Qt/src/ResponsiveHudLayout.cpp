@@ -84,7 +84,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     prepare(scope, home, appleGlass, source["nativeBottomBarInset"].toDouble());
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
-    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool(),
+    const bool glassCase = source["glassCase"].toBool();
+    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool() || glassCase, glassCase,
                           appleGlass);
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
@@ -195,7 +196,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
-        if ((modal == "discover" || modal == "audio-cache") && !source["dark"].toBool()) {
+        if ((modal == "discover" || modal == "audio-cache") && !source["dark"].toBool() && !glassCase) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
             c.surface = {248. / 255., 247. / 255., 238. / 255., 1.};
