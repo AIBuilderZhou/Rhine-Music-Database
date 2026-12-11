@@ -317,6 +317,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         if (tab == "history") {
             trackOffset =
                 std::clamp(trackOffset + step, 0, std::max(0, int(music.tracks.size()) - AlbumTrackRowCount));
+            // 滚轮按行跳，像素偏移必须跟上，否则下一次绘制会把它当成外部改行而弹回去。
+            albumScrollPx = trackOffset * m_albumRowHeight;
             music.loadTrackPage(trackOffset + AlbumTrackRowCount - 1);
         } else {
             const auto count = m_glyphs->wrap(body(), width * 0.44 - 59, 16).size();

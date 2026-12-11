@@ -441,6 +441,7 @@ void NativeHud::setQuery(QString value, bool submit) {
         detailQuery = value;
         m_detailSearchCursor = -1;
         trackOffset = 0;
+        albumScrollPx = 0;
         m_host->invalidate();
         return;
     }
@@ -1445,6 +1446,7 @@ void NativeHud::action(QString value) {
                 commentsReturnTab = tab;
             }
             trackOffset = 0;
+            albumScrollPx = 0;
             bodyOffset = 0;
             tab = "comments";
             commentsTrackKey = CommentsController::trackKey(music.current);
@@ -1462,6 +1464,7 @@ void NativeHud::action(QString value) {
         }
         commentsMode = false;
         trackOffset = 0;
+        albumScrollPx = 0;
         bodyOffset = 0;
         tab = next;
         if (music.current.value("kind") == "song" && tab != "overview") {
@@ -1602,6 +1605,7 @@ void NativeHud::action(QString value) {
             listOffset = 0;
             resetResultViews();
             trackOffset = 0;
+            albumScrollPx = 0;
             music.switchProvider(provider);
         }
         return;

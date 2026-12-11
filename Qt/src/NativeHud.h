@@ -120,6 +120,49 @@ class NativeHud : public QObject {
     bool marqueeActive() const {
         return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
     }
+    /// 播放队列 / 评论列表的滚动条轨道，命中与拖动在 NativeApplication::pointer 里处理。
+    QRectF queueScrollRail() const {
+        return m_queueScrollRail;
+    }
+    QRectF commentsScrollRail() const {
+        return m_commentsScrollRail;
+    }
+    /// 歌单/专辑详情曲目表的滚动条（CollectionDetailCard 绘制，轨道由宿主登记）。
+    QRectF cardScrollRail() const {
+        return m_cardScrollRail;
+    }
+    void scrollCardRailTo(double y);
+    QRectF albumScrollRail() const {
+        return m_albumScrollRail;
+    }
+    QRectF bodyScrollRail() const {
+        return m_bodyScrollRail;
+    }
+    /// 滑块矩形：按下滑块只进入拖动态、不立刻跳转，否则鼠标没动列表就跳（#120 反馈）。
+    QRectF queueScrollThumb() const {
+        return m_queueScrollThumb;
+    }
+    QRectF commentsScrollThumb() const {
+        return m_commentsScrollThumb;
+    }
+    QRectF cardScrollThumb() const {
+        return m_cardScrollThumb;
+    }
+    QRectF albumScrollThumb() const {
+        return m_albumScrollThumb;
+    }
+    /// 同专辑曲目列表当前像素偏移，供回归测试校验拖动与翻页。
+    double albumScrollOffset() const {
+        return albumScrollPx;
+    }
+    QRectF bodyScrollThumb() const {
+        return m_bodyScrollThumb;
+    }
+    /// 参数为滑块顶端的绘制坐标；轨道命中与拖动共用同一份几何。
+    void scrollQueueRailTo(double y);
+    void scrollCommentsRailTo(double y);
+    void scrollAlbumRailTo(double y);
+    void scrollBodyRailTo(double y);
     void setArchiveHover(std::optional<QPointF> point) {
         m_archiveHover = point;
     }
@@ -372,6 +415,21 @@ class NativeHud : public QObject {
     double m_archiveAlbumChanged = 0, m_playerAlbumChanged = 0;
     bool m_archiveMarqueeActive = false, m_playerAlbumMarqueeActive = false;
     std::optional<QPointF> m_archiveHover;
+    QRectF m_queueScrollRail;
+    QRectF m_commentsScrollRail;
+    QRectF m_cardScrollRail;
+    QRectF m_queueScrollThumb;
+    QRectF m_commentsScrollThumb;
+    QRectF m_cardScrollThumb;
+    QRectF m_albumScrollThumb;
+    QRectF m_bodyScrollThumb;
+    int m_cardScrollReach = 0;
+    QRectF m_albumScrollRail;
+    QRectF m_bodyScrollRail;
+    int m_bodyScrollReach = 0;
+    double albumScrollPx = 0;
+    double m_albumScrollMax = 0;
+    double m_albumRowHeight = 52;
     QString m_archiveGestureHint;
     bool m_filterPlaylists = true;
     bool m_filterAlbums = true;

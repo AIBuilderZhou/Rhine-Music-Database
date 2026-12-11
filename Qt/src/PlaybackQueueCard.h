@@ -31,4 +31,6 @@ struct Canvas {
     std::function<void(QString, double, double, double, double)> image;
 };
 void paint(const Model &model, const Canvas &canvas);
+/// 滚动条轨道矩形（屏幕坐标）。绘制与拖动命中用同一份几何，避免两边各算一套。
+QRectF scrollRail(const Model &model);
 }

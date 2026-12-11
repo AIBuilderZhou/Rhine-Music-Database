@@ -1198,6 +1198,65 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
     return true;
 }
 
+/** 同专辑曲目滚动条：抓滑块不跳、拖到底请求下一页、点空白不命中隐藏行（#120 反馈）。 */
+bool checkAlbumScrollRail(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = hudTestProvider();
+    music.api.provider = hudTestProvider();
+    music.uid = "42";
+    music.current = song(5);
+    QJsonArray albumTracks;
+    for (int index = 5; index <= 11; ++index) {
+        albumTracks.append(song(index));
+    }
+    music.tracks = albumTracks;
+    QJsonArray remainingIds;
+    for (int index = 12; index <= 41; ++index) {
+        remainingIds.append(QString::number(index));
+    }
+    music.trackIDs = remainingIds;
+    music.trackCursor = 0;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.tab = "history";
+    hud.dark = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(frame, 1920, 50);
+    const auto thumb = hud.albumScrollThumb();
+    if (hud.albumScrollRail().isEmpty() || thumb.isEmpty()) {
+        qCritical() << "Album track list is missing its scroll rail";
+        return false;
+    }
+    // 第 6 行只是为了补画半行，命中区必须裁掉，否则点列表下方空白会选中看不见的歌。
+    if (!getHit(hud.hits, "music:album-track:5").isEmpty()) {
+        qCritical() << "Album track list left a hit area on the hidden sixth row";
+        return false;
+    }
+    // 按下滑块本身不应改变滚动位置；移动后才跟随。
+    hud.scrollAlbumRailTo(thumb.top());
+    if (hud.albumScrollOffset() > .01) {
+        qCritical() << "Grabbing the album scroll thumb jumped the list";
+        return false;
+    }
+    hud.scrollAlbumRailTo(thumb.top() + 8);
+    const double moved = hud.albumScrollOffset();
+    if (moved <= .01) {
+        qCritical() << "Dragging the album scroll thumb did not move the list";
+        return false;
+    }
+    // 拖到已载入曲目末尾要和滚轮一样请求下一页，而不是停在原地。
+    hud.scrollAlbumRailTo(hud.albumScrollRail().bottom() + 200);
+    hud.draw(frame, 1920, 50.2);
+    if (!music.trackLoad) {
+        qCritical() << "Reaching the end of the album track list did not request the next page";
+        return false;
+    }
+    return true;
+}
+
 /** 200% 禁用画质选项，恢复默认也要清除被覆盖的 AA 请求。 */
 bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     const QList<QPair<const char *, QByteArray>> environment{
@@ -8226,6 +8285,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
+    ok &= record("album scroll rail", checkAlbumScrollRail(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("archive overview detail levels", checkArchiveOverviewDetail(root));
@@ -9419,6 +9479,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--personal-liked-collection")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--album-scroll-rail")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkAlbumScrollRail(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }
