@@ -674,6 +674,7 @@ class NativeHud : public QObject {
     void discoverPanel(double x, double y, double width, bool glass = false);
     void localPanel(double x, double y, double width);
     double desktopPlayerTop() const;
+    double footerCaptionTop() const;
     void playerBar(double width);
     std::optional<double> m_desktopPlayerHeight;
     void playerPanel(double x, double y, double width);

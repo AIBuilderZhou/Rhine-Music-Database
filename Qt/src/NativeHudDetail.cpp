@@ -140,7 +140,7 @@ void NativeHud::detail(double width, double opacity) {
             control("← 返回正在播放的列表", 59, 211, 310, "archive:return-playing");
         }
         // 播放栏顶部会随窗口高度和字号上移，底部这一组跟着让位，避免压住页脚的会话标识。
-        const double footerTop = desktopPlayerTop() - 17. - 10 * (textScale() - 1);
+        const double footerTop = footerCaptionTop();
         const double footerShift = std::min(0., footerTop - 12. - 979.);
         text(detailIdLabel(item["id"].toString()), 60, 845 + footerShift, 37);
         text("MUSIC DATABASE", 60, 893 + footerShift, 10);

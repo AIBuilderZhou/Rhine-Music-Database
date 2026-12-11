@@ -1526,6 +1526,10 @@ void NativeHud::navigation(double width) {
             118, 184, "saved");
     control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
 }
+double NativeHud::footerCaptionTop() const {
+    return desktopPlayerTop() - 17. - 10 * (textScale() - 1);
+}
+
 void NativeHud::footer(double width) {
     const double bottom = desktopPlayerTop();
     fill(59, bottom - 13., 5, 5, {119.0 / 255, 123.0 / 255, 96.0 / 255, 1});
@@ -1536,7 +1540,7 @@ void NativeHud::footer(double width) {
     } else if (!m_music->uid.isEmpty()) {
         session = ProviderRegistry::instance().sessionLabel(m_music->provider);
     }
-    const auto captionY = bottom - 17. - 10 * (textScale() - 1);
+    const auto captionY = footerCaptionTop();
     text(session, 75, captionY, 10, "regular", 0.9);
     const auto credit = QStringLiteral("POWERED BY RHINE LAB");
     text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");
@@ -1683,13 +1687,20 @@ void NativeHud::archive(double width) {
                     archiveShortcutGuide(canReturnToPlaying);
                 }
             }
-            text("TRACK / SELECT", 60, 865, 11);
             const auto number = MusicData::pad(music.libraryIndex() + 1);
             const auto numberSize =
                 std::min({58., 64. / textScale(), 58. * 77 / std::max(1., m_glyphs->width(number, 58))});
-            rollingText("music-number", number, 60, 901.2, numberSize, "regular", 0, true);
-            text("/", 141, 925, 32, "light");
-            text(QString::number(music.libraryTotal()), 172, 932, 22);
+            double lift = 0.;
+            if (frame["glassCase"].toBool()) {
+                // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间。
+                const double counterBottom =
+                    std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
+                lift = std::max(0., counterBottom + 8. - footerCaptionTop());
+            }
+            text("TRACK / SELECT", 60, 865 - lift, 11);
+            rollingText("music-number", number, 60, 901.2 - lift, numberSize, "regular", 0, true);
+            text("/", 141, 925 - lift, 32, "light");
+            text(QString::number(music.libraryTotal()), 172, 932 - lift, 22);
         });
     } else {
         archiveChrome(100, 10, [&] { empty(width); });
