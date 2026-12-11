@@ -244,11 +244,12 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         if (spotlight && selected["provider"].toString(music.provider) != music.provider) {
             return;
         }
-        const bool archiveSong = music.desktopArchiveEnabled() && lane == 0 && selected["kind"] == "song";
-        if (name == "search-play" || archiveSong) {
-            if (PlatformFeatures::DesktopMusicSearch || archiveSong) {
-                playSearchResult(selected, name == "search-play");
-            }
+        const bool archiveSong = lane == 0 && selected["kind"] == "song";
+        if (archiveSong) {
+            playSearchResult(selected, name == "search-play");
+            return;
+        }
+        if (name == "search-play") {
             return;
         }
         if (modal == "search" && lane == 0 && lyricsMode) {
@@ -417,7 +418,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "page-prev" || name == "page-next") {
         pageResults(name == "page-prev" ? -1 : 1);
     } else if (name == "play") {
-        if (frame["mode"] == "archive" && music.desktopArchiveViewing()) {
+        if (frame["mode"] == "archive" && music.archiveViewing()) {
             music.archiveSelectTrack(music.archiveTrackIndex(), true);
         } else {
             music.play();

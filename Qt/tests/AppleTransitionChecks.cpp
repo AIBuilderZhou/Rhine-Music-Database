@@ -6,6 +6,7 @@ using TransitionTestTrack::writePulseTrack;
 #include <QDebug>
 #include <QTemporaryDir>
 #include <cmath>
+#include <utility>
 
 bool checkAppleTransitionAudio(const QUrl &url);
 
@@ -26,9 +27,9 @@ int main(int argc, char **argv) {
     const auto aPath = directory.filePath("a.wav");
     const auto bPath = directory.filePath("b.wav");
     const auto cPath = directory.filePath("c.wav");
-    const auto extendedPath = directory.filePath("extended.wav");
+    const auto fastPath = directory.filePath("fast.wav");
     if (!check(writePulseTrack(aPath, 120) && writePulseTrack(bPath, 124) && writePulseTrack(cPath, 160) &&
-                   writePulseTrack(extendedPath, 147),
+                   writePulseTrack(fastPath, 147),
                "无法写入合成音轨")) {
         return 1;
     }
@@ -36,16 +37,45 @@ int main(int argc, char **argv) {
     const auto fade = AppleTransitionPlan::analyze(aUrl, QUrl::fromLocalFile(cPath), cancelled);
     if (!check(fade.kind == AppleTransitionPlan::Kind::Fade && fade.overlapMs >= 800 &&
                    fade.incomingRate == 1.0,
-               "拍速超出扩展范围且有可听首尾时应选择原速叠播")) {
+               "拍速相差过大且有可听首尾时应选择原速叠播")) {
         return 1;
     }
-    const auto extended = AppleTransitionPlan::analyze(aUrl, QUrl::fromLocalFile(extendedPath), cancelled);
-    qInfo("扩展变速方案 %d，对齐 %d，叠播 %lld ms，速率 %.4f，相似度 %.3f", int(extended.kind),
-          int(extended.alignment), extended.overlapMs, extended.incomingRate, extended.spectralScore);
-    if (!check(extended.kind == AppleTransitionPlan::Kind::BeatMatch &&
-                   std::abs(extended.incomingRate - 120.0 / 147) < 0.008 && extended.overlapMs <= 2200,
-               "约 18% 拍速差且起音证据充分时应使用较短的扩展变速")) {
+    const auto fastUrl = QUrl::fromLocalFile(fastPath);
+    for (const auto &[outgoing, incoming] : {std::pair{aUrl, fastUrl}, std::pair{fastUrl, aUrl}}) {
+        const auto plan = AppleTransitionPlan::analyze(outgoing, incoming, cancelled);
+        if (!check(plan.kind == AppleTransitionPlan::Kind::Fade &&
+                       plan.alignment == AppleTransitionPlan::Alignment::None && plan.overlapMs >= 800 &&
+                       plan.incomingRate == 1.0,
+                   "120 和 147 BPM 的稳定节拍应在两个方向都使用原速淡化")) {
+            return 1;
+        }
+    }
+    const auto slowPath = directory.filePath("75-bpm.wav");
+    const auto limitPath = directory.filePath("81-bpm.wav");
+    const auto aboveLimitPath = directory.filePath("81.2-bpm.wav");
+    if (!check(writePulseTrack(slowPath, 75) && writePulseTrack(limitPath, 81) &&
+                   writePulseTrack(aboveLimitPath, 81.2),
+               "无法写入 8% 边界测试音轨")) {
         return 1;
+    }
+    const auto slowUrl = QUrl::fromLocalFile(slowPath);
+    const auto limitUrl = QUrl::fromLocalFile(limitPath);
+    const auto aboveLimitUrl = QUrl::fromLocalFile(aboveLimitPath);
+    for (const bool reverse : {false, true}) {
+        const auto atLimit = AppleTransitionPlan::analyze(reverse ? limitUrl : slowUrl,
+                                                          reverse ? slowUrl : limitUrl, cancelled);
+        const double expectedRate = reverse ? 81.0 / 75 : 75.0 / 81;
+        if (!check(atLimit.kind == AppleTransitionPlan::Kind::BeatMatch &&
+                       std::abs(atLimit.incomingRate - expectedRate) < 0.002,
+                   reverse ? "81 到 75 BPM 应在 8% 边界对拍" : "75 到 81 BPM 应在 8% 边界对拍")) {
+            return 1;
+        }
+        const auto aboveLimit = AppleTransitionPlan::analyze(reverse ? aboveLimitUrl : slowUrl,
+                                                             reverse ? slowUrl : aboveLimitUrl, cancelled);
+        if (!check(aboveLimit.kind == AppleTransitionPlan::Kind::Fade && aboveLimit.incomingRate == 1.0,
+                   reverse ? "81.2 到 75 BPM 超过 8%，应原速淡化" : "75 到 81.2 BPM 超过 8%，应原速淡化")) {
+            return 1;
+        }
     }
     const auto plan = AppleTransitionPlan::analyze(aUrl, QUrl::fromLocalFile(bPath), cancelled);
     qInfo("mode=%d outgoing=%lldms incoming=%lldms overlap=%lldms rate=%.5f", int(plan.kind), plan.outgoingMs,

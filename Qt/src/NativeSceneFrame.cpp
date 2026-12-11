@@ -575,7 +575,17 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
         return float(1. - t * t * (3. - 2. * t));
     };
     const double overviewFade = SceneMotion::smooth((m_archiveOverview - 0.06) / 0.84);
-    const SceneMath::Frustum frustum(m_projection * m_view);
+    const Matrix viewProjection = m_projection * m_view;
+    const SceneMath::Frustum frustum(viewProjection);
+    // 文字最低点离屏幕顶部的比例越接近列表顶部越淡，越过后整行不显示；未设置时不影响。
+    const auto textClipFade = [this](double lowestScreen) {
+        if (m_archiveTextClip <= 0.) {
+            return 1.f;
+        }
+        constexpr double fadeSpan = 0.03;
+        const double t = std::clamp((m_archiveTextClip - lowestScreen) / fadeSpan, 0., 1.);
+        return float(t * t * (3. - 2. * t));
+    };
     const double radius = std::hypot(width, height) / 2.;
     const int focusLane = m_archivePreviewCell.lane;
     QJsonArray labels;
@@ -603,7 +613,21 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
         }
         const int stableLane = archiveStableCell({lane, m_archivePreviewCell.row}).lane;
         const int position = 2 - logicalLane;
-        const float fade = edgeFade(lane);
+        // 整行文字只要落到列表顶部以下就渐隐直至不显示，不做逐像素裁剪。
+        const QString fadeTitle = column->metadata["title"].toString().simplified();
+        double fadeAdvance = 64.;
+        for (const QChar ch : fadeTitle) {
+            fadeAdvance += ch.unicode() > 0x7f ? 92. : 54.;
+        }
+        const double textEnd = -0.5 + std::clamp(std::max(440., fadeAdvance) / (256. * (2048. / 192.)), 0.16, 1.0);
+        const std::array<std::pair<double, double>, 4> extent{
+            {{-0.5, -0.35}, {-0.5, 0.35}, {textEnd, -0.35}, {textEnd, 0.35}}};
+        double lowestScreen = 0.;
+        for (const auto &corner : extent) {
+            const auto projected = viewProjection.point(model.point({corner.first, corner.second, 0.}));
+            lowestScreen = std::max(lowestScreen, (1. - projected.y) / 2.);
+        }
+        const float fade = edgeFade(lane) * textClipFade(lowestScreen);
         auto label = column->metadata;
         label["position"] = position;
         label["selected"] = lane == focusLane;

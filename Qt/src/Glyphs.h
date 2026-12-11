@@ -45,6 +45,7 @@ class Glyphs : public QObject {
     Q_INVOKABLE double artWidth(QString key, double size, double tracking = 0, int count = -1);
     void text(QPainter &ctx, QString text, double x, double y, double size, QString weight, double tracking,
               QColor color);
+    QPainterPath textPath(const QString &text, double x, double y, double size, const QString &weight);
     void blurredText(QPainter &ctx, QString text, double x, double y, double size, QString weight,
                      double tracking, QColor color, double radius);
     void art(QPainter &ctx, QString key, double x, double y, double size, int count, double tracking);

@@ -7,14 +7,16 @@
 // 这些判断写错不会崩溃，只会让面板/CSV 把"没请求"说成"没样本"、把配置缺口算成驱动延迟，
 // 所以只能靠用例拦。本文件只依赖 Qt6::Core：不建 QGuiApplication、不碰 QRhi，三平台 CI
 // 都能离线跑。
+#include "render/DiscRotation.h"
+#include "render/FrameGenerationHistory.h"
 #include "render/MaterialSlotKey.h"
 #include "render/RenderModePolicy.h"
 #include "render/RenderPolicy.h"
 #include "render/SceneSyncCache.h"
-#include "render/FrameGenerationHistory.h"
 
 #include <QList>
 #include <QString>
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -442,6 +444,72 @@ bool spineAtlasAllocationFallback() {
     return ok;
 }
 
+/**
+ * issue #150：关掉「唱片旋转」后，已经转开的唱片必须回正。
+ *
+ * 角度原来只在旋转时前进、从不下落，设置一关就停在半路，封面标签永远歪着。
+ * 这里守住四条：
+ *  · 设置关闭（含平台不支持、减弱动态）→ 逐帧单调回正，两秒内收敛到精确的 0，
+ *    引擎才能用 `settled()` 判定结束、允许休眠；
+ *  · 暂停、弹窗、翻页（设置仍开）→ 冻结当前角度，回来接着转；
+ *  · 减弱动态用更快的衰减，不会留下持续动画；
+ *  · 休眠或跳帧后的长间隔只吃 50ms，不补转不可见期间的角度。
+ */
+bool discRotationReset() {
+    using namespace DiscRotation;
+    bool ok = check(!requested(false, true, false), QStringLiteral("关闭设置后不再要求旋转"),
+                    QStringLiteral("false"), boolText(requested(false, true, false)));
+    ok &= check(!requested(true, false, false), QStringLiteral("平台不支持视同关闭"),
+                QStringLiteral("false"), boolText(requested(true, false, false)));
+    ok &= check(!requested(true, true, true), QStringLiteral("减弱动态视同关闭"),
+                QStringLiteral("false"), boolText(requested(true, true, true)));
+    ok &= check(requested(true, true, false), QStringLiteral("设置开启且平台可用才旋转"),
+                QStringLiteral("true"), boolText(requested(true, true, false)));
+
+    const auto quarterTurn = StepLimitSeconds * (Arc / TurnPeriodSeconds);
+    ok &= check(std::abs(advance(0, StepLimitSeconds) - quarterTurn) < 1e-12,
+                QStringLiteral("推进按 20 秒一圈"),
+                QString::number(quarterTurn), QString::number(advance(0, StepLimitSeconds)));
+    ok &= check(std::abs(advance(0, 5.) - quarterTurn) < 1e-12,
+                QStringLiteral("长间隔只推进 50ms"),
+                QString::number(quarterTurn), QString::number(advance(0, 5.)));
+    ok &= check(advance(6.2, 0) == 6.2, QStringLiteral("零步长不推进"), QStringLiteral("6.2"),
+                QString::number(advance(6.2, 0)));
+    // 角度落在 [0, 2π)：跨零后不能向外溢出，否则 shader 里的 cos/sin 与回正都不再单调。
+    ok &= check(advance(Arc - .001, StepLimitSeconds) < .02, QStringLiteral("跨零后回绕到 [0, 2π)"),
+                QStringLiteral("<0.02"), QString::number(advance(Arc - .001, StepLimitSeconds)));
+
+    // 暂停 / 弹窗 / 翻页：设置仍要求旋转，角度原地不动，回来接着转。
+    ok &= check(step(1.2, 1 / 60., false, true, false) == 1.2, QStringLiteral("暂停或弹窗冻结角度"),
+                QStringLiteral("1.2"), QString::number(step(1.2, 1 / 60., false, true, false)));
+    ok &= check(step(0, 1 / 60., true, true, false) > 0, QStringLiteral("旋转中继续推进"),
+                QStringLiteral(">0"), QString::number(step(0, 1 / 60., true, true, false)));
+
+    // 关闭设置：逐帧单调回落，两秒内落到精确的 0（否则引擎会一直睡不着）。
+    double angle = 2.6;
+    int frames = 0;
+    bool monotonic = true;
+    while (!settled(angle) && frames < 600) {
+        const auto next = step(angle, 1 / 60., false, false, false);
+        monotonic = monotonic && next <= angle;
+        angle = next;
+        ++frames;
+    }
+    ok &= check(monotonic, QStringLiteral("回正单调不回头"), QStringLiteral("true"), boolText(monotonic));
+    ok &= check(settled(angle), QStringLiteral("关闭旋转后回正到 0"), QStringLiteral("0"),
+                QString::number(angle));
+    ok &= check(frames > 0 && frames < 120, QStringLiteral("回正在两秒内收敛"), QStringLiteral("0<f<120"),
+                QString::number(frames));
+
+    double reducedAngle = 2.6;
+    for (int i = 0; i < 20; ++i) {
+        reducedAngle = step(reducedAngle, 1 / 60., false, false, true);
+    }
+    ok &= check(settled(reducedAngle), QStringLiteral("减弱动态下回正立刻收住"), QStringLiteral("0"),
+                QString::number(reducedAngle));
+    return ok;
+}
+
 } // namespace
 
 int main()
@@ -456,6 +524,7 @@ int main()
     ok &= materialSlotKeys();
     ok &= sceneSyncCache();
     ok &= frameGenerationHistory();
+    ok &= discRotationReset();
     RhineRender::MetalFrameGenerationBudget budget;
     budget.configure(1, {2560, 1440}, 120.);
     budget.record(25.);

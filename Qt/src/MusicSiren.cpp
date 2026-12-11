@@ -221,11 +221,6 @@ void MusicLibrary::searchSirenLocal(QString query, QString kind, int start, bool
     setSearchStatus(!lists[0].isEmpty() ? QStringLiteral("找到 %1 条结果").arg(total)
                     : kind == "playlist" ? QStringLiteral("没有匹配的本地歌单")
                                          : QStringLiteral("没有匹配的音乐"));
-    if (!more && !desktopArchiveEnabled()) {
-        showSource(0);
-        emit modeRequested("archive");
-        frame["mode"] = "archive";
-    }
     changed();
 }
 

@@ -80,7 +80,7 @@ void NativeHud::playerBar(double width) {
         m_playerAlbumTitle = state.album;
         m_playerAlbumChanged = lastTime;
     }
-    if (m_music->desktopArchiveEnabled() && !reduced && modal.isEmpty()) {
+    if (!reduced && modal.isEmpty()) {
         state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
     }
     m_glassPlayerActive = frame["glassCase"].toBool();
@@ -174,9 +174,37 @@ void NativeHud::playerPanel(double x, double y, double width) {
         // 队列卡片已把歌曲 URL 解析为 Host 缓存键，这里直接提交给 Canvas 取样。
         image(key, left, top, w, h);
     };
+    m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
+                            ? PlaybackQueueCard::scrollRail(model)
+                            : QRectF();
+    m_queueScrollThumb = QRectF();
+    if (!m_queueScrollRail.isEmpty()) {
+        const int count = int(player.queue.size());
+        const int reach = PlaybackQueueCard::maximumOffset(count);
+        const double thumbHeight = std::clamp(
+            m_queueScrollRail.height() * PlaybackQueueCard::VisibleRows / double(count), 28., 40.);
+        const double travel = reach > 0 ? std::clamp(double(queueOffset) / reach, 0., 1.) : 0.;
+        m_queueScrollThumb =
+            QRectF(m_queueScrollRail.x(),
+                   m_queueScrollRail.top() + travel * (m_queueScrollRail.height() - thumbHeight),
+                   m_queueScrollRail.width(), thumbHeight);
+    }
     if (m_responsive.compact()) {
         m_responsive.setQueue(model);
         return;
     }
     PlaybackQueueCard::paint(model, canvas);
+}
+
+void NativeHud::scrollQueueRailTo(double y) {
+    const int count = int(m_music->player.queue.size());
+    const int reach = PlaybackQueueCard::maximumOffset(count);
+    if (m_queueScrollRail.isEmpty() || count <= PlaybackQueueCard::VisibleRows || reach <= 0) {
+        return;
+    }
+    const double fraction =
+        std::clamp((y - m_queueScrollRail.top()) /
+                       std::max(1., m_queueScrollRail.height() - m_queueScrollThumb.height()),
+                   0., 1.);
+    queueOffset = std::clamp(int(std::lround(fraction * reach)), 0, reach);
 }

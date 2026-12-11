@@ -17,11 +17,9 @@ constexpr double windowSeconds = AppleTransitionPlan::searchWindowMs / 1000.0;
 constexpr int quietFrames = 22;
 constexpr float silenceRms = 0.001f;
 constexpr int maximumAnalysisChannels = 8;
-constexpr double maximumTempoAdjustment = 0.16;
-constexpr double extendedTempoAdjustment = AppleTransitionPlan::maximumTempoRate - 1.0;
-constexpr double extendedTempoSpectralScore = 0.18;
-constexpr qint64 extendedTempoOverlapMs = 1400;
-constexpr double rhythmFirstTempoAdjustment = 0.10;
+constexpr double maximumBpmDifference = 12.0;
+constexpr double maximumTempoRatio = 1.08;
+constexpr double beatPeriodFitStep = 0.05;
 constexpr qint64 rhythmFirstAlignedSpanMs = 750;
 constexpr int localGridFrames = 1400;
 using SpectralFrame = std::array<float, 3>;
@@ -333,7 +331,7 @@ BeatGrid estimateGrid(const AudioWindow &window, BeatRegion region = BeatRegion:
     double bestPeriod = bestLag;
     // 整数帧周期累计后会偏离实际起音，围绕粗估结果重新拟合周期与相位。
     for (int step = -14; step <= 14; ++step) {
-        const double period = bestLag + step * 0.05;
+        const double period = bestLag + step * beatPeriodFitStep;
         for (int phase = 0; phase < qRound(period); ++phase) {
             std::array<double, 4> firstHalf{};
             std::array<double, 4> secondHalf{};
@@ -392,6 +390,27 @@ double firstAudibleBar(const AudioWindow &window, const BeatGrid &grid) {
 
 double beatsPerMinute(const BeatGrid &grid) {
     return grid.period > 0 ? 60000.0 / (frameMs * grid.period) : 0;
+}
+
+bool compatibleTempos(const BeatGrid &a, const BeatGrid &b, double tempoFactor = 1.0) {
+    // 倍拍匹配时将较快的网格折算到较慢的拍速层级，两种播放顺序使用相同的门槛。
+    const auto aScale = 1.0 / std::min(1.0, tempoFactor);
+    const auto bScale = std::max(1.0, tempoFactor);
+    const auto aBpm = beatsPerMinute(a) / aScale;
+    const auto bBpm = beatsPerMinute(b) / bScale;
+    const auto slowerBpm = std::min(aBpm, bBpm);
+    const auto fasterBpm = std::max(aBpm, bBpm);
+    if (slowerBpm <= 0 || fasterBpm > slowerBpm + maximumBpmDifference) {
+        return false;
+    }
+
+    // 周期以离散步长拟合。仅在 8% 边界处允许每个周期有半步的量化误差。
+    constexpr auto halfStep = beatPeriodFitStep / 2;
+    const auto slowPeriodLowerBound =
+        std::max((a.period - halfStep) * aScale, (b.period - halfStep) * bScale);
+    const auto fastPeriodUpperBound =
+        std::min((a.period + halfStep) * aScale, (b.period + halfStep) * bScale);
+    return slowPeriodLowerBound <= fastPeriodUpperBound * maximumTempoRatio;
 }
 
 double rmsBetween(const AudioWindow &window, int first, int end) {
@@ -475,22 +494,17 @@ AppleTransitionPlan planBarMatch(const AudioWindow &a, const AudioWindow &b, con
                                  const BeatGrid &bGrid, qint64 aEnd, qint64 bStart) {
     using Kind = AppleTransitionPlan::Kind;
     if (aGrid.beatsPerBar == 0 || bGrid.beatsPerBar == 0 || !aGrid.beatPhaseConfident ||
-        !bGrid.beatPhaseConfident) {
+        !bGrid.beatPhaseConfident || !compatibleTempos(aGrid, bGrid)) {
         return {};
     }
     const double speed = bGrid.period / aGrid.period;
-    const double tempoDistance = std::abs(speed - 1.0);
     const double aBar = aGrid.period * aGrid.beatsPerBar;
     const double bBar = bGrid.period * bGrid.beatsPerBar;
-    if (tempoDistance > extendedTempoAdjustment) {
-        return {};
-    }
-    const bool extendedTempo = tempoDistance > maximumTempoAdjustment;
     const double aEndBar = aGrid.firstBar + std::floor((a.lastSound - aGrid.firstBar) / aBar) * aBar;
     AppleTransitionPlan best;
     double bestScore = -1;
     const auto earliestCueMs = earliestOutgoingCue(a);
-    const auto targetOverlapMs = qRound64((extendedTempo ? 1 : 2) * aBar * frameMs);
+    const auto targetOverlapMs = qRound64(2 * aBar * frameMs);
     // 小节网格需要两个半窗确认同一重音相位，已经足够可信；起音相似度只用于排序，
     // 不能因为两首歌音色不同就把可靠的小节对齐降级成原速淡化。
     const auto candidates = incomingCues(b, firstAudibleBar(b, bGrid), bBar, bStart, speed);
@@ -507,9 +521,6 @@ AppleTransitionPlan planBarMatch(const AudioWindow &a, const AudioWindow &b, con
                 continue;
             }
             const auto spectral = spectralAlignment(a, b, aBeat, cue.beatFrame, speed, alignedSpanMs);
-            if (extendedTempo && spectral < extendedTempoSpectralScore) {
-                continue;
-            }
             const auto spanPenalty = 0.16 * std::abs(overlap - targetOverlapMs) / 1000.0;
             const auto score = spectral - spanPenalty - cue.skipPenalty - 0.10 * cue.leadMs / 1000.0;
             if (score > bestScore) {
@@ -532,6 +543,11 @@ AppleTransitionPlan planBeatMatch(const AudioWindow &a, const AudioWindow &b, co
     }
     constexpr std::array<double, 3> tempoFactors{1.0, 0.5, 2.0};
     const bool reliableBeatPhase = aGrid.beatPhaseConfident && bGrid.beatPhaseConfident;
+    // 调性可叠播且双方相位可靠时，允许只凭节奏网格对齐，起音相似度仍参与排序。
+    const bool rhythmFirst = compatibleKeys && reliableBeatPhase;
+    const double minimumSpectralScore = reliableBeatPhase ? (rhythmFirst ? 0.0 : 0.09) : 0.23;
+    const qint64 minimumAlignedSpanMs = rhythmFirst ? rhythmFirstAlignedSpanMs : 430;
+    const qint64 targetOverlapMs = compatibleKeys ? 2250 : 1000;
     const auto earliestCueMs = earliestOutgoingCue(a);
     AppleTransitionPlan best;
     double bestScore = -1;
@@ -540,31 +556,10 @@ AppleTransitionPlan planBeatMatch(const AudioWindow &a, const AudioWindow &b, co
     const auto bFirstBeat =
         bGrid.firstBeat + std::ceil((b.firstSound - 4 - bGrid.firstBeat) / bGrid.period) * bGrid.period;
     for (const double factor : tempoFactors) {
+        if (!compatibleTempos(aGrid, bGrid, factor)) {
+            continue;
+        }
         const double rate = bGrid.period / aGrid.period * factor;
-        const double tempoDistance = std::abs(rate - 1.0);
-        if (tempoDistance > extendedTempoAdjustment) {
-            continue;
-        }
-        const bool extendedTempo = tempoDistance > maximumTempoAdjustment;
-        // 扩展区间不能用低置信度相位换取大幅变速，必须同时满足节奏和起音证据。
-        if (extendedTempo && !reliableBeatPhase) {
-            continue;
-        }
-        // 调性可叠播、近拍速且双方相位可靠时，允许只凭节奏网格对齐；
-        // 音色相似度仍参与排序。
-        const bool rhythmFirst = compatibleKeys && reliableBeatPhase && !extendedTempo &&
-                                 tempoDistance <= rhythmFirstTempoAdjustment;
-        double minimumSpectralScore = reliableBeatPhase ? 0.09 : 0.23;
-        if (extendedTempo) {
-            minimumSpectralScore = extendedTempoSpectralScore;
-        } else if (rhythmFirst) {
-            minimumSpectralScore = 0;
-        }
-        const qint64 minimumAlignedSpanMs = rhythmFirst ? rhythmFirstAlignedSpanMs : 430;
-        qint64 targetOverlapMs = compatibleKeys ? 2250 : 1000;
-        if (extendedTempo) {
-            targetOverlapMs = extendedTempoOverlapMs;
-        }
         for (const auto &cue : incomingCues(b, bFirstBeat, bGrid.period, bStart, rate)) {
             for (int previousBeat = 0;; ++previousBeat) {
                 const auto aBeat = aLastBeat - previousBeat * aGrid.period;

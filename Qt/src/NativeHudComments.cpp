@@ -269,4 +269,36 @@ void NativeHud::commentsPanel(double x, double width) {
     // y 是叠加了本次滚动偏移的绘制坐标；内容总高度必须去掉偏移，
     // 否则越往下滚可滚范围越小，滚轮会被反复夹回造成抽搐。
     commentsContentBottom = y + commentsScroll;
+    // 评论可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
+    // 评论档案与普通布局使用不同的列表起点，滚动条沿当前视口计算。
+    const double listHeight = viewport.height();
+    const double contentHeight = commentsContentBottom - listTop;
+    if (contentHeight > listHeight) {
+        const double thumb = std::clamp(listHeight * listHeight / contentHeight, 28., 40.);
+        const double travel = std::clamp(commentsScroll / (contentHeight - listHeight), 0., 1.);
+        auto railTrack = foreground;
+        railTrack[3] = 0.14;
+        auto railThumb = foreground;
+        railThumb[3] = 0.45;
+        fill(x + width + 8, listTop, 2, listHeight, railTrack);
+        fill(x + width + 8, listTop + travel * (listHeight - thumb), 2, thumb, railThumb);
+        m_commentsScrollRail = QRectF(x + width + 8, listTop, 2, listHeight);
+        m_commentsScrollThumb =
+            QRectF(x + width + 8, listTop + travel * (listHeight - thumb), 2, thumb);
+    } else {
+        m_commentsScrollRail = QRectF();
+        m_commentsScrollThumb = QRectF();
+    }
+}
+
+void NativeHud::scrollCommentsRailTo(double y) {
+    const double maximum = std::max(0., commentsContentBottom - CommentsListBottom);
+    if (m_commentsScrollRail.isEmpty() || maximum <= 0) {
+        return;
+    }
+    const double fraction =
+        std::clamp((y - m_commentsScrollRail.top()) /
+                       std::max(1., m_commentsScrollRail.height() - m_commentsScrollThumb.height()),
+                   0., 1.);
+    commentsScroll = fraction * maximum;
 }

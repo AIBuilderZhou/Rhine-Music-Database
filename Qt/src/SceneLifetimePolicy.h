@@ -27,14 +27,19 @@ inline bool returningConverged(double lift, double rotation)
  * 回正角度的单步衰减：指数收敛，落到 0.001 弧度以内直接归零。
  *
  * 与 `SceneMotion::returnStep` 同一实现（那边只是转发），用例直接调这里。
+ * 速率与阈值收成具名常量：唱片回正要在同一套衰减上加角速度上限，不能另写一份数字。
  */
+constexpr double ReturnRate = 7;
+constexpr double ReducedReturnRate = 35;
+constexpr double RestAngle = 0.001;
+
 inline double returnAngleStep(double angle, double seconds, bool reduced)
 {
     if (seconds <= 0) {
         return angle;
     }
-    const auto next = angle * std::exp(-seconds * (reduced ? 35 : 7));
-    return std::abs(next) <= 0.001 ? 0 : next;
+    const auto next = angle * std::exp(-seconds * (reduced ? ReducedReturnRate : ReturnRate));
+    return std::abs(next) <= RestAngle ? 0 : next;
 }
 
 /**

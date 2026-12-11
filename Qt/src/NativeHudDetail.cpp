@@ -431,6 +431,7 @@ void NativeHud::songAlbumPanel(double x, double width) {
     const QRectF viewport(x, listTop, width, listBottom - listTop);
     m_songTrackViewport = viewport;
     const double contentHeight = music.tracks.size() * rowHeight;
+    m_albumScrollMax = std::max(0., contentHeight - viewport.height());
     m_songTrackScroll = HudScroll::clampOffset(m_songTrackScroll, contentHeight, viewport.height());
     const auto visible =
         HudScroll::visibleRange(m_songTrackScroll, viewport.height(), rowHeight, music.tracks.size(), 0);
@@ -472,11 +473,15 @@ void NativeHud::songAlbumPanel(double x, double width) {
     restore();
     HudScroll::clipHits(hits, firstHit, viewport);
     const auto rail = HudScroll::rail({viewport.right() - 2, listTop, 2, viewport.height()}, contentHeight,
-                                      viewport.height(), m_songTrackScroll);
+                                      viewport.height(), m_songTrackScroll, 24.);
     if (rail.visible) {
         auto color = ink();
+        color[3] = .14;
+        fill(rail.track.x(), rail.track.y(), rail.track.width(), rail.track.height(), color);
         color[3] = 0.62;
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), color);
+        m_albumScrollRail = rail.track;
+        m_albumScrollThumb = rail.thumb;
     }
 }
 
@@ -607,6 +612,14 @@ void NativeHud::detail(double width, double opacity) {
                     hits.replace(index, target);
                 }
                 HudScroll::clipHits(hits, pageFirstHit, pageViewport);
+                if (!m_albumScrollRail.isEmpty()) {
+                    m_albumScrollRail.translate(pageOffset, 0);
+                    m_albumScrollThumb.translate(pageOffset, 0);
+                }
+                if (!m_commentsScrollRail.isEmpty()) {
+                    m_commentsScrollRail.translate(pageOffset, 0);
+                    m_commentsScrollThumb.translate(pageOffset, 0);
+                }
             }
             restore();
         }
@@ -855,6 +868,27 @@ void NativeHud::detail(double width, double opacity) {
         for (int index = 0; index < std::min(3, int(lines.size()) - bodyOffset); ++index) {
             text(lines.at(bodyOffset + index), x, 790 + index * 31, 16);
         }
+        // 百科正文只显示三行；内容更长时右侧给一条滚动指示，否则用户不知道这里能滚（#120）。
+        if (const int hiddenLines = int(lines.size()) - 3; hiddenLines > 0) {
+            constexpr double railTop = 786;
+            constexpr double railHeight = 93;
+            const double thumb = std::max(24., railHeight * 3. / double(lines.size()));
+            const double railX = x + usable + 8;
+            auto track = ink();
+            track[3] = 0.14;
+            auto handle = ink();
+            handle[3] = 0.45;
+            fill(railX, railTop, 2, railHeight, track);
+            fill(railX, railTop + double(bodyOffset) / hiddenLines * (railHeight - thumb), 2, thumb, handle);
+            m_bodyScrollRail = QRectF(railX, railTop, 2, railHeight);
+            m_bodyScrollThumb =
+                QRectF(railX, railTop + double(bodyOffset) / hiddenLines * (railHeight - thumb), 2, thumb);
+            m_bodyScrollReach = hiddenLines;
+        } else {
+            m_bodyScrollRail = QRectF();
+            m_bodyScrollThumb = QRectF();
+            m_bodyScrollReach = 0;
+        }
         hit(x, 786, usable, std::min(3, int(lines.size()) - bodyOffset) * 31, "detail:copy",
             "点击复制完整内容");
     }
@@ -889,7 +923,20 @@ void NativeHud::albumTrackList(double x, double width) {
 
     const int maxOffset = std::max(0, int(music.tracks.size()) - AlbumTrackRowCount);
     trackOffset = std::clamp(trackOffset, 0, maxOffset);
-    const auto songs = MusicData::slice(music.tracks, trackOffset, AlbumTrackRowCount);
+    // 像素级滚动：拖动时连续跟随，行号只在跨页时更新，避免每挪一下就去拉页（#120）。
+    m_albumRowHeight = rowHeight;
+    m_albumScrollMax = maxOffset * rowHeight;
+    albumScrollPx = std::clamp(albumScrollPx, 0., m_albumScrollMax);
+    const int first = std::clamp(int(std::floor(albumScrollPx / rowHeight)), 0, maxOffset);
+    if (first != trackOffset) {
+        trackOffset = first;
+        m_music->loadTrackPage(trackOffset + AlbumTrackRowCount - 1);
+    } else if (albumScrollPx > 0. && albumScrollPx >= m_albumScrollMax - .5) {
+        // 拖到已载入曲目末尾时和滚轮一样请求下一页，别让用户还得再点一次「加载更多」。
+        m_music->loadTrackPage(int(music.tracks.size()) - 1);
+    }
+    const double shift = albumScrollPx - first * rowHeight;
+    const auto songs = MusicData::slice(music.tracks, first, AlbumTrackRowCount + 1);
     const auto current = PlaybackQueue::identity(music.current);
     const auto scale = textScale();
     const auto titleSize = std::min(15., 21. / scale);
@@ -907,11 +954,14 @@ void NativeHud::albumTrackList(double x, double width) {
     const double titleX = x + 62;
     const double durationRight = x + width - 43;
     const double titleWidth = durationRight - titleX - 68;
-    fill(x, top, 46, songs.size() * rowHeight, indexBg);
+    const auto firstHit = hits.size();
+    save();
+    clip(x, top, width, AlbumTrackRowCount * rowHeight);
+    fill(x, top, 46, AlbumTrackRowCount * rowHeight, indexBg);
     for (int index = 0; index < songs.size(); ++index) {
-        const int position = trackOffset + index;
+        const int position = first + index;
         const auto song = songs.at(index).toObject();
-        const double y = top + index * rowHeight;
+        const double y = top + index * rowHeight - shift;
         const bool selected = !current.isEmpty() && PlaybackQueue::identity(song) == current;
         if (selected) {
             fill(x, y, width, rowHeight, selectedBg);
@@ -935,13 +985,62 @@ void NativeHud::albumTrackList(double x, double width) {
         rule(titleX, y + rowHeight - 1, width - (titleX - x), 0.12);
         hit(x, y, width, rowHeight, "music:album-track:" + QString::number(position), title);
     }
+    restore();
+    // 第 6 行只是为了滚动时补画半行，不能留下命中区：否则点列表下方空白会选中看不见的歌。
+    HudScroll::clipHits(hits, int(firstHit), QRectF(x, top, width, AlbumTrackRowCount * rowHeight));
     if (maxOffset > 0) {
         constexpr double height = AlbumTrackRowCount * rowHeight;
-        const auto thumb = std::max(24., height * AlbumTrackRowCount / music.tracks.size());
-        auto rail = foreground;
-        rail[3] = 0.14;
-        fill(x + width + 8, top, 2, height, rail);
-        fill(x + width + 8, top + double(trackOffset) / maxOffset * (height - thumb), 2, thumb, muted);
+        const auto rail = HudScroll::rail(QRectF(x + width + 8, top, 2, height),
+                                          double(music.tracks.size()) * rowHeight, height, albumScrollPx,
+                                          24.);
+        auto track = foreground;
+        track[3] = 0.14;
+        fill(rail.track.x(), rail.track.y(), rail.track.width(), rail.track.height(), track);
+        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), muted);
+        m_albumScrollRail = rail.track;
+        m_albumScrollThumb = rail.thumb;
+    } else {
+        m_albumScrollRail = QRectF();
+        m_albumScrollThumb = QRectF();
+    }
+}
+
+void NativeHud::scrollBodyRailTo(double y) {
+    const auto rail = m_bodyScrollRail;
+    if (rail.isEmpty() || m_bodyScrollReach <= 0) {
+        return;
+    }
+    const double fraction = std::clamp(
+        (y - rail.top()) / std::max(1., rail.height() - m_bodyScrollThumb.height()), 0., 1.);
+    bodyOffset = std::clamp(int(std::lround(fraction * m_bodyScrollReach)), 0, m_bodyScrollReach);
+}
+
+void NativeHud::scrollCardRailTo(double y) {
+    if (m_cardScrollRail.isEmpty() || m_cardScrollReach <= 0) {
+        return;
+    }
+    const double fraction = std::clamp(
+        (y - m_cardScrollRail.top()) /
+            std::max(1., m_cardScrollRail.height() - m_cardScrollThumb.height()),
+        0., 1.);
+    trackOffset = std::clamp(int(std::lround(fraction * m_cardScrollReach)), 0, m_cardScrollReach);
+}
+
+void NativeHud::scrollAlbumRailTo(double y) {
+    const auto rail = m_albumScrollRail;
+    if (rail.isEmpty() || m_albumScrollMax <= 0) {
+        return;
+    }
+    const double fraction = std::clamp(
+        (y - rail.top()) / std::max(1., rail.height() - m_albumScrollThumb.height()), 0., 1.);
+    const auto offset = fraction * m_albumScrollMax;
+    if (m_songTrackViewport.isEmpty()) {
+        albumScrollPx = offset;
+    } else {
+        m_songTrackScroll = offset;
+        if (offset >= m_albumScrollMax - .5) {
+            m_music->loadTrackPage(m_music->tracks.size());
+        }
     }
 }
 
@@ -1379,6 +1478,16 @@ void NativeHud::container(double width, double opacity) {
     if (resultCount > layout.rowCount) {
         card.scrollFraction = double(trackOffset) / std::max(1, resultCount - layout.rowCount);
         card.scrollThumb = double(layout.rowCount) / resultCount;
+        m_cardScrollReach = std::max(0, resultCount - layout.rowCount);
+        const double railHeight = layout.rowCount * layout.rowHeight - 2;
+        m_cardScrollRail = QRectF(card.bounds.right() - 8, card.rowsY, 2, railHeight);
+        const double thumbHeight = std::clamp(std::max(28., card.scrollThumb * railHeight), 0., railHeight);
+        const double thumbTravel = std::clamp(card.scrollFraction, 0., 1.) * (railHeight - thumbHeight);
+        m_cardScrollThumb = QRectF(m_cardScrollRail.x(), card.rowsY + thumbTravel, 2, thumbHeight);
+    } else {
+        m_cardScrollReach = 0;
+        m_cardScrollRail = QRectF();
+        m_cardScrollThumb = QRectF();
     }
     const CollectionDetailCard::Canvas canvas{
         [this](double x, double y, double width, double height, QJsonArray color) {

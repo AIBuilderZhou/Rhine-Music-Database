@@ -135,6 +135,9 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
               collectionSnapshot["queue"].toArray().at(1).toObject()["id"] == "inserted-next" &&
               collectionSnapshot["queue"].toArray().size() == 4,
           "collection playback IPC preserves the service queue when selecting another song");
+    check(collectionSnapshot["selectedTrack"].toObject()["id"] == "1" &&
+              collectionSnapshot["previousTrackIdentity"] == "local:0",
+          "the selection snapshot carries the outgoing track identity");
     connection->call("player.play", {{"track", queue[0]}, {"source", queue}});
     connection->call("player.loadQueue", {{"ids", QJsonArray{}}, {"known", queue}});
     check(waitFor([&] {

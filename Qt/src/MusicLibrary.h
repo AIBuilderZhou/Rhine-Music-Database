@@ -61,10 +61,9 @@ class MusicLibrary : public QObject {
         bool loading = false;
         int total = -1;
     };
-    void setDesktopArchiveEnabled(bool enabled);
     void restoreArchivePlaybackSelection();
-    bool desktopArchiveEnabled() const { return m_desktopArchiveEnabled; }
-    bool desktopArchiveViewing() const;
+    void refreshArchive();
+    bool archiveViewing() const;
     quint64 archiveContentRevision() const { return m_archiveContentRevision; }
     QVector<ArchiveColumn> archiveColumns() const;
     QHash<int, QJsonObject> archiveSlotSpines() const;
@@ -100,6 +99,7 @@ class MusicLibrary : public QObject {
     bool selectArchiveTrack(qint64 index, TrackAction action, bool cyclic, bool explicitSelection = true);
     bool archiveHasReturn() const;
     bool archiveBack();
+    bool restoreArchiveView();
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
     bool openArchiveSnapshot(QString title, QJsonArray songs, QJsonObject selected, bool play,
                              bool fromDiscovery = false);
@@ -364,7 +364,7 @@ class MusicLibrary : public QObject {
         ArchivePlaylistState retryState = ArchivePlaylistState::None;
         bool refreshing = false;
     };
-    bool m_desktopArchiveEnabled = false;
+    bool m_archiveInitialized = false;
     bool m_archiveRefreshScheduled = false;
     quint64 m_archiveContentRevision = 0;
     quint64 m_archiveAccountGeneration = 0;
@@ -407,7 +407,6 @@ class MusicLibrary : public QObject {
     bool isArchivePlaybackFolder(const std::shared_ptr<MusicDirectory> &folder) const;
     void rememberArchivePlaybackSource(const std::shared_ptr<MusicDirectory> &folder);
     void scheduleArchiveRefresh();
-    void refreshDesktopArchive();
     QString archiveItemKey(const QJsonObject &item) const;
     QString collectionPlaybackKey(const QJsonObject &item) const;
     void playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart = false);

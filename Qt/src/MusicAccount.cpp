@@ -160,8 +160,7 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             const auto values = result.value.toObject();
             const auto accountID = values["uid"].toString();
             const bool expired = !result.ok() && result.failure["authExpired"].toBool();
-            const bool discardArchive = desktopArchiveEnabled() && !uid.isEmpty() &&
-                (expired || (result.ok() && uid != accountID));
+            const bool discardArchive = !uid.isEmpty() && (expired || (result.ok() && uid != accountID));
             if (discardArchive) {
                 m_restoredArchiveCollections = {};
                 details.clear();
@@ -716,7 +715,6 @@ void MusicLibrary::logout() {
     if (isLocal() || isSiren()) {
         return;
     }
-    const auto clearSelection = desktopArchiveEnabled() || selectedLane > 0 || privateSelection;
     writeLoading = false;
     subscriptions.clear();
     subscriptionStates.clear();
@@ -725,7 +723,7 @@ void MusicLibrary::logout() {
     player.stop();
     player.clearHistory();
     host->setPreference("play-history", "[]");
-    if (desktopArchiveEnabled() && directory) {
+    if (directory) {
         leaveDirectory(false);
         emit modeRequested("archive");
     }
@@ -760,11 +758,9 @@ void MusicLibrary::logout() {
         hasMore[lane] = true;
     }
     emit musicClearRequested();
-    choose(clearSelection ? QJsonObject{} : current);
+    choose({});
     privateSelection = false;
     status = QStringLiteral("已退出登录");
-    if (desktopArchiveEnabled()) {
-        emit archiveCollectionCacheCleared();
-    }
+    emit archiveCollectionCacheCleared();
     changed();
 }

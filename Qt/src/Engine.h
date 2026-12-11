@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
 #include "render/MusicTextureAdmission.h"
@@ -155,7 +156,7 @@ class Engine : public QObject {
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
-    void step(double time);
+    void step(double seconds);
     QVariantMap performance() const;
     bool profilingFrames() const { return scene.isProfiling(); }
     bool idle() const { return m_sleeping; }
@@ -335,7 +336,8 @@ class Engine : public QObject {
     void submitArchiveSwipePlayback();
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
-    void selectArchiveOverviewPosition(int position);
+    void openArchiveOverview();
+    bool selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
     void syncArchiveScene();
@@ -358,10 +360,12 @@ class Engine : public QObject {
     struct ArchiveOverview {
         struct Column {
             QString key;
+            QString title;
             int position;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;
+        QJsonArray rows;
         int basePosition = 0;
         int period = 1;
         int compactOrigin = 0;
@@ -372,9 +376,15 @@ class Engine : public QObject {
         int wrapped(int index) const;
         int lane(int index) const;
         double indexForLane(double targetLane) const;
-        int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
+        int position() const {
+            if (columns.isEmpty()) {
+                return -1;
+            }
+            return columns.at(wrapped(selected)).position;
+        }
     };
     std::optional<ArchivePress> m_archivePress;
+    ArchiveDoubleClick m_archiveDoubleClick;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {
@@ -541,6 +551,8 @@ class Engine : public QObject {
     double m_discAngle = 0;
     double m_discTime = 0;
     bool m_discRotating = false;
+    /// 关闭唱片旋转后正在回正：与 m_discRotating 一样让引擎保持调度，收敛到 0 即结束。
+    bool m_discResetting = false;
     QString m_discIdentity;
     quint64 m_steps = 0, m_sceneUpdates = 0, m_hudUpdates = 0;
     int m_stableFrames = 0;

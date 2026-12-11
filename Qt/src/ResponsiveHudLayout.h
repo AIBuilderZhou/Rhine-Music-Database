@@ -23,6 +23,9 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
     void resize(double stageWidth, double windowWidth = 393.);
+    double archiveListY() const {
+        return m_archiveListY;
+    }
     bool compact() const {
         return m_compact;
     }
