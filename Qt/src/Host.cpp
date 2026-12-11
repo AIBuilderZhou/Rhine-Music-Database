@@ -51,6 +51,7 @@ static QString hash(QByteArray value) {
 constexpr qint64 CoverCacheBudgetBytes = 256LL * 1024 * 1024;
 constexpr qint64 CoverThumbnailCacheBudgetBytes = 32LL * 1024 * 1024;
 constexpr qint64 CoverCacheEntryLimitBytes = 8LL * 1024 * 1024;
+constexpr int CoverCacheReconcileWrites = 64;
 constexpr int CoverListRequestDimension = 512;
 constexpr int CoverLargeRequestDimension = 1024;
 const QString coverPaletteKey = QStringLiteral("RhineSpinePaletteV1");
@@ -61,8 +62,14 @@ const QByteArray coverThumbnailHeader = QByteArrayLiteral("RHINE-THUMB-1:");
  * 任务独立持有共享状态，Host 销毁后仍可安全判断并放弃过期写回。
  */
 struct CoverCacheGenerationState {
+    struct DirectoryUsage {
+        qint64 bytes = 0;
+        int writesSinceScan = 0;
+    };
+
     std::mutex mutex;
     quint64 generation = 0;
+    QHash<QString, DirectoryUsage> directoryUsage;
 };
 
 struct CoverCacheGenerationRegistry {
@@ -223,20 +230,31 @@ void attachSpineColor(QImage &image) {
     image.setText(coverPaletteKey, paper.name());
 }
 
-void pruneCoverCache(const QString &directory, qint64 budgetBytes);
+qint64 pruneCoverCache(const QString &directory, qint64 budgetBytes);
 
 void writeCoverCache(const QString &path, const QByteArray &bytes,
                      const std::shared_ptr<CoverCacheGenerationState> &state, quint64 generation,
-                     qint64 budgetBytes = 0) {
+                     qint64 budgetBytes) {
     std::lock_guard<std::mutex> lock(state->mutex);
     const auto directory = QFileInfo(path).absolutePath();
     if (state->generation != generation || !QDir().mkpath(directory)) {
         return;
     }
+    auto usage = state->directoryUsage.find(directory);
+    const auto previousBytes = usage == state->directoryUsage.end() ? 0 : QFileInfo(path).size();
     QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit() && budgetBytes > 0) {
-        pruneCoverCache(directory, budgetBytes);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        return;
     }
+    if (usage != state->directoryUsage.end()) {
+        usage->bytes = qMax<qint64>(0, usage->bytes + bytes.size() - previousBytes);
+        ++usage->writesSinceScan;
+        if (usage->bytes <= budgetBytes && usage->writesSinceScan < CoverCacheReconcileWrites) {
+            return;
+        }
+    }
+    // 首次写入兼容已有缓存，定期校正其他进程和系统造成的目录变化。
+    state->directoryUsage.insert(directory, {pruneCoverCache(directory, budgetBytes), 0});
 }
 
 QImage readCoverCache(const QString &path, int dimension, bool thumbnail,
@@ -262,13 +280,13 @@ QImage readCoverCache(const QString &path, int dimension, bool thumbnail,
             // 旧缩略图只补一次色号，原有编码无需重做。
             attachSpineColor(image);
             writeCoverCache(path, coverThumbnailHeader + image.text(coverPaletteKey).toLatin1() + bytes,
-                            state, generation);
+                            state, generation, CoverThumbnailCacheBudgetBytes);
         }
     }
     return image;
 }
 
-void pruneCoverCache(const QString &directory, qint64 budgetBytes) {
+qint64 pruneCoverCache(const QString &directory, qint64 budgetBytes) {
     QDir root(directory);
     static const QRegularExpression namePattern("^[0-9a-f]{64}$");
     const auto entries = root.entryInfoList(QDir::Files | QDir::NoSymLinks);
@@ -283,18 +301,25 @@ void pruneCoverCache(const QString &directory, qint64 budgetBytes) {
         total += file.size();
     }
     if (total <= budgetBytes) {
-        return;
+        return total;
     }
+    // 超限时一次腾出少量空间，避免接下来每次提交都重扫满目录。
+    const auto targetBytes = budgetBytes - budgetBytes / 16;
     auto oldest = files;
     std::sort(oldest.begin(), oldest.end(), [](const QFileInfo &left, const QFileInfo &right) {
         return left.lastModified() < right.lastModified();
     });
     for (const auto &file : oldest) {
-        if (total <= budgetBytes || !QFile::remove(file.absoluteFilePath())) {
+        if (total <= targetBytes) {
+            break;
+        }
+        const auto bytes = file.size();
+        if (!QFile::remove(file.absoluteFilePath())) {
             continue;
         }
-        total -= file.size();
+        total -= bytes;
     }
+    return total;
 }
 
 void storeCoverCache(const QString &path, const QImage &image, qint64 budgetBytes,
@@ -2203,6 +2228,7 @@ QJsonObject Host::clearNetworkImages() {
     std::unique_lock<std::mutex> generationLock(generationState->mutex);
     ++imageCacheGeneration;
     generationState->generation = imageCacheGeneration;
+    generationState->directoryUsage.clear();
     const auto costBefore = images.totalCost() + thumbnailImages.totalCost();
     int removed = 0;
     for (const auto &key : images.keys()) {
