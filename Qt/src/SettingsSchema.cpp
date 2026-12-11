@@ -42,7 +42,8 @@ QVector<SettingChoice> trayQuitChoices() {
 }
 
 QVector<SettingChoice> archiveTrackChoices() {
-    return {{"play", QStringLiteral("直接播放")}, {"preview", QStringLiteral("查看下首歌名")},
+    return {{"play", QStringLiteral("直接播放")},
+            {"preview", QStringLiteral("查看下首歌名")},
             {"details", QStringLiteral("展示详情")}};
 }
 
@@ -601,8 +602,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 116,
              .titleEn = "TASKBAR TITLE",
              .titleZh = "任务栏标题",
+             .description = "标题显示当前歌曲；悬停任务栏缩略图可播放、暂停或切歌。",
+             .showDescription = true,
              .defaultValue = "track",
-             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")}, {"app", QStringLiteral("软件名称")}}});
+             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
+                         {"app", QStringLiteral("软件名称")}}});
 #endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",

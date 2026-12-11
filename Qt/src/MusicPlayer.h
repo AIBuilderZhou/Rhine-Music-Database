@@ -29,8 +29,17 @@ class MusicPlayer : public QObject {
     QJsonObject sessionState() const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
+    /// 播放意图：已请求播放或正在播放。缓冲时 requested=true、playing=false，
+    /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
+    bool playIntent() const;
     void toggle();
     void setPaused(bool paused);
+    /// 加载中按过暂停：加载完成后要保持暂停，任务栏「暂停加载」靠它判断是否已生效。
+    /// 服务模式下暂停意图由服务持有，本地字段不会随快照更新，必须读快照里的
+    /// preparingPlayback，否则「暂停加载」永远算不生效。
+    bool waitsForPause() const {
+        return loading && !isPreparingPlayback();
+    }
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);
@@ -70,6 +79,10 @@ class MusicPlayer : public QObject {
     bool failed = false;
     bool trial = false;
     bool cachedPlayback = false;
+    /// 服务快照里的加载意图（服务持有暂停意图时与 loading 不同，只有服务知道）。
+    bool preparingPlayback = false;
+    /// 是否已经收到服务快照：收到后意图以快照为准，本地 m_resumePosition 不再代表真实状态。
+    bool playbackFromService = false;
     QString coverImage;
     QString mode = "all";
     QString status;

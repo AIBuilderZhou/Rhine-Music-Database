@@ -1037,9 +1037,21 @@ void MusicPlayer::toggle() {
         setPaused(!m_resumePaused);
         return;
     }
-    if (!loading && !current.isEmpty()) {
-        setPaused(state["playing"].toBool());
+    if (loading) {
+        // 加载中按暂停 = 加载完成后保持暂停；否则任务栏那颗「暂停加载」按钮点了没反应。
+        setPaused(true);
+        return;
     }
+    if (!current.isEmpty()) {
+        // 按播放意图决定：缓冲时 requested=true、playing=false，按 playing 判断会在图标显示
+        // 「暂停」时发出恢复命令。
+        setPaused(playIntent());
+    }
+}
+
+bool MusicPlayer::playIntent() const {
+    return !failed && !current.isEmpty() &&
+           (state.value("requested").toBool() || state.value("playing").toBool());
 }
 
 void MusicPlayer::setPaused(bool paused) {
@@ -1169,9 +1181,10 @@ bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
     if (!connection) {
         return false;
     }
-    const bool startsPlayback = method == "play" || (method == "next" && !queue.isEmpty()) ||
-                                (method == "toggle" && !current.isEmpty() && !state["playing"].toBool()) ||
-                                (method == "pause" && !current.isEmpty() && !arguments["paused"].toBool());
+    const bool startsPlayback =
+        method == "play" || (method == "next" && !queue.isEmpty()) ||
+        (method == "toggle" && !playIntent()) ||
+        (method == "pause" && !current.isEmpty() && !arguments["paused"].toBool());
     if (startsPlayback) {
         emit playbackStarting();
     }
@@ -1288,6 +1301,11 @@ void MusicPlayer::registerStorageOperations(StorageCoordinator &storage) {
 }
 
 bool MusicPlayer::isPreparingPlayback() const {
+    // 服务模式下加载与暂停意图都由服务持有，本地 m_resumePosition 不随快照更新，
+    // 界面只能读快照里的 preparingPlayback；服务进程自身没收到快照，仍按本地字段推导。
+    if (playbackFromService) {
+        return preparingPlayback;
+    }
     return loading && (!m_resumePosition || !m_resumePaused);
 }
 
@@ -1339,9 +1357,11 @@ void MusicPlayer::applyPlaybackSnapshot() {
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());
+    playbackFromService = true;
     failed = snapshot["failed"].toBool();
     trial = snapshot["trial"].toBool();
     cachedPlayback = snapshot["cachedPlayback"].toBool();
+    preparingPlayback = snapshot["preparingPlayback"].toBool();
     previewRequested = snapshot["preview"].toBool();
     status = snapshot["status"].toString();
     quality = snapshot["quality"].toString();

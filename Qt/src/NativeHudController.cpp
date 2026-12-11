@@ -1004,6 +1004,12 @@ void NativeHud::playerAction(const QStringList &parts) {
         }
     } else if (name == "toggle") {
         player.toggle();
+    } else if (name == "pause" || name == "resume") {
+        // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
+        // 交给 toggle() 会被判成「恢复」，点了没反应。
+        if (!player.current.isEmpty()) {
+            player.setPaused(name == "pause");
+        }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);
     } else if (name == "seek" || name == "seek-fraction") {
