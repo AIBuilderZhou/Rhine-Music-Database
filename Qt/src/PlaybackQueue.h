@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 class MusicApi;
 
@@ -45,6 +46,7 @@ class PlaybackQueue : public QObject {
     void clear();
     void setShuffle(bool enabled, bool reshuffle = true);
     void shuffle();
+    QJsonArray orderBeforeShuffle() const;
     // 预选下一首，实际切换时由调用方提交；不提前改索引或播放历史。
     int nextIndex(const QString &mode) const;
     /// 按可见顺序切换，随机模式使用已经打乱的队列。-1 表示顺序播放已经结束。
@@ -57,7 +59,7 @@ class PlaybackQueue : public QObject {
                                const QJsonObject &track, bool replace = false, bool temporary = false);
     /// 恢复会话；只有完整曲目会立即进入队列，占位 ID 在后台补全。
     void restore(const QJsonArray &saved, int savedIndex, bool hydrate, const QString &collectionKey = {},
-                 bool temporary = false);
+                 bool temporary = false, const QJsonArray &orderBeforeShuffle = {});
     /// 来源是不是一次性视图（搜索 / 发现 / 播放队列）：这类列重启后不存在，
     /// 不能当成可恢复的列身份去匹配。
     bool collectionTemporary() const { return m_collectionTemporary; }
@@ -77,6 +79,7 @@ class PlaybackQueue : public QObject {
     QJsonArray orderedResolved() const;
     void moveTo(int row);
     void orderShuffleIds(const QJsonArray &known);
+    void removeFromUnshuffledOrder(const QString &key, const QString &currentKey);
 
     MusicApi *m_api;
     QJsonArray m_items;
@@ -89,6 +92,7 @@ class PlaybackQueue : public QObject {
     QString m_collectionKey;
     bool m_collectionTemporary = false;
     QJsonArray m_collectionOrder;
+    QStringList m_orderBeforeShuffle;
     QString m_selectedKey;
     int m_index = -1;
     quint64 m_generation = 0;

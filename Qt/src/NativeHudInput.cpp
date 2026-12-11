@@ -40,7 +40,7 @@ bool NativeHud::flickCompactScroll(double stageVelocity, const QString &discover
 }
 
 void NativeHud::continueCompactScroll(double movement, bool archive) {
-    if (movement <= 0. || !m_responsive.nearEnd() || closing) {
+    if (movement <= 0. || !m_responsive.nearEnd() || closing || (archive && m_archiveOverviewSelection)) {
         return;
     }
     auto &music = *m_music;
@@ -112,7 +112,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             m_scene.pointer("wheel", x, y, -delta * 8);
             return;
         }
-        if (archive && listRegion) {
+        if (archive && listRegion && !m_archiveOverviewSelection) {
             m_scene.pointer("pointercancel", 0, 0, 0);
         }
         // 场景滚动走原有三维输入，列表手势只移动自己的固定槽位。
@@ -146,12 +146,15 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
     auto &music = *m_music;
     if (modal == "settings") {
         const auto bounds = modalBounds(width);
+        const double viewportHeight = desktopSettingsOpen() ? desktopSettingsViewport().height()
+                                                            : SettingsViewportBottom - SettingsViewportTop;
         const auto localY = y - motion.offset;
         if (!closing && x >= bounds.x() + 53 && x <= bounds.right() - 53 &&
-            localY >= bounds.top() + SettingsViewportTop && localY <= bounds.top() + SettingsViewportBottom) {
+            localY >= bounds.top() + SettingsViewportTop &&
+            localY <= bounds.top() + SettingsViewportTop + viewportHeight) {
             settingsScroll =
                 HudScroll::applyWheel(settingsScroll, settingsContentBottom - SettingsViewportTop,
-                                      SettingsViewportBottom - SettingsViewportTop, distance, step, 66.);
+                                      viewportHeight, distance, step, 66.);
         }
         return;
     }
@@ -314,6 +317,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         if (tab == "history") {
             trackOffset =
                 std::clamp(trackOffset + step, 0, std::max(0, int(music.tracks.size()) - AlbumTrackRowCount));
+            // 滚轮按行跳，像素偏移必须跟上，否则下一次绘制会把它当成外部改行而弹回去。
+            albumScrollPx = trackOffset * m_albumRowHeight;
             music.loadTrackPage(trackOffset + AlbumTrackRowCount - 1);
         } else {
             const auto count = m_glyphs->wrap(body(), width * 0.44 - 59, 16).size();
@@ -322,8 +327,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (frame["mode"] == "archive") {
-        if (step != 0 && (!music.desktopArchiveViewing() || m_responsive.compact())) {
-            if (music.desktopArchiveViewing()) {
+        if (step != 0 && (!music.archiveViewing() || m_responsive.compact())) {
+            if (music.archiveViewing()) {
                 music.archiveMoveTrack(step, false);
             } else {
                 music.next(step);

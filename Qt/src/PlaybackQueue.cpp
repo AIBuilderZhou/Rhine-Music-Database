@@ -1,6 +1,7 @@
 #include "PlaybackQueue.h"
 #include "MusicApi.h"
 #include "ProviderRegistry.h"
+#include <QBitArray>
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QSet>
@@ -25,6 +26,44 @@ QJsonArray sanitized(const QJsonArray &values) {
         }
         seen.insert(key);
         result.append(track);
+    }
+    return result;
+}
+
+QString trackKey(const QJsonValue &value) {
+    return PlaybackQueue::identity(value.toObject());
+}
+
+/** 按记录的身份顺序恢复条目，保留未知条目和同曲多次入队的次数。 */
+QJsonArray orderedEntries(const QJsonArray &values, const QStringList &order, const auto &keyFor,
+                          int *selectedRow = nullptr) {
+    if (order.isEmpty()) {
+        return values;
+    }
+    QHash<QString, QList<int>> rows;
+    for (int row = int(values.size()) - 1; row >= 0; --row) {
+        rows[keyFor(values.at(row))].append(row);
+    }
+    QBitArray placed(values.size());
+    QJsonArray result;
+    const int selected = selectedRow ? *selectedRow : -1;
+    const auto append = [&](int row) {
+        if (selectedRow && row == selected) {
+            *selectedRow = int(result.size());
+        }
+        placed.setBit(row);
+        result.append(values.at(row));
+    };
+    for (const auto &key : order) {
+        auto match = rows.find(key);
+        if (match != rows.end() && !match->isEmpty()) {
+            append(match->takeLast());
+        }
+    }
+    for (int row = 0; row < values.size(); ++row) {
+        if (!placed.testBit(row)) {
+            append(row);
+        }
     }
     return result;
 }
@@ -123,11 +162,13 @@ void PlaybackQueue::publish(const QJsonArray &values, const QString &selectedKey
 
 void PlaybackQueue::replace(const QJsonArray &values, const QJsonObject &selected) {
     cancelLoad();
+    m_orderBeforeShuffle.clear();
     publish(sanitized(values), selected.isEmpty() ? QString() : identity(selected));
 }
 
 void PlaybackQueue::syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey, bool temporary) {
     cancelLoad();
+    m_orderBeforeShuffle.clear();
     m_items = sanitized(values);
     m_index = row >= 0 && row < m_items.size() ? row : -1;
     m_collectionKey = collectionKey;
@@ -149,6 +190,9 @@ void PlaybackQueue::selectTrack(const QJsonObject &track) {
         return;
     }
     if (track["kind"] == "song" && !track["id"].toString().isEmpty()) {
+        if (!m_orderBeforeShuffle.isEmpty() && !m_orderBeforeShuffle.contains(key)) {
+            m_orderBeforeShuffle.append(key);
+        }
         m_items.append(track);
         m_index = int(m_items.size()) - 1;
         m_selectedKey = key;
@@ -165,6 +209,13 @@ bool PlaybackQueue::enqueue(const QJsonObject &track, bool next) {
         return false;
     }
     const auto key = identity(track);
+    if (!m_orderBeforeShuffle.isEmpty()) {
+        const auto currentKey = identity(current());
+        removeFromUnshuffledOrder(key, currentKey);
+        const auto position =
+            next ? m_orderBeforeShuffle.indexOf(currentKey) + 1 : m_orderBeforeShuffle.size();
+        m_orderBeforeShuffle.insert(position, key);
+    }
     for (int row = 0; row < m_items.size(); ++row) {
         if (row != m_index && identity(m_items.at(row).toObject()) == key) {
             m_items.removeAt(row);
@@ -206,6 +257,7 @@ bool PlaybackQueue::remove(int row) {
     if (row < 0 || row >= m_items.size() || row == m_index) {
         return false;
     }
+    removeFromUnshuffledOrder(identity(at(row)), identity(current()));
     if (m_loading) {
         const auto removedId = at(row)["id"];
         for (qsizetype index = 0; index < m_ids.size(); ++index) {
@@ -223,6 +275,18 @@ bool PlaybackQueue::remove(int row) {
     return true;
 }
 
+void PlaybackQueue::removeFromUnshuffledOrder(const QString &key, const QString &currentKey) {
+    const auto first = m_orderBeforeShuffle.indexOf(key);
+    if (first < 0) {
+        return;
+    }
+    // 手动移除或移动待播项时，跳过正在播放的同一首歌。
+    const auto row = key == currentKey ? m_orderBeforeShuffle.indexOf(key, first + 1) : first;
+    if (row >= 0) {
+        m_orderBeforeShuffle.removeAt(row);
+    }
+}
+
 void PlaybackQueue::updateCurrent(const QJsonObject &track) {
     if (m_index < 0 || m_index >= m_items.size() || identity(at(m_index)) != identity(track)) {
         return;
@@ -233,6 +297,7 @@ void PlaybackQueue::updateCurrent(const QJsonObject &track) {
 
 void PlaybackQueue::clearUpcoming(const QJsonObject &current) {
     cancelLoad();
+    m_orderBeforeShuffle.clear();
     if (current.isEmpty() || current["kind"] != "song") {
         m_items = {};
         m_index = -1;
@@ -245,6 +310,7 @@ void PlaybackQueue::clearUpcoming(const QJsonObject &current) {
 
 void PlaybackQueue::clear() {
     cancelLoad();
+    m_orderBeforeShuffle.clear();
     m_items = {};
     m_index = -1;
     emit changed();
@@ -261,13 +327,38 @@ void PlaybackQueue::moveTo(int row) {
 
 void PlaybackQueue::setShuffle(bool enabled, bool reshuffle) {
     m_shuffle = enabled;
-    if (enabled && reshuffle) {
-        shuffle();
+    if (enabled) {
+        if (reshuffle) {
+            shuffle();
+        }
+        return;
     }
+    if (m_orderBeforeShuffle.isEmpty()) {
+        return;
+    }
+    if (m_loading) {
+        const auto keyForId = [this](const QJsonValue &id) { return m_provider + ':' + id.toString(); };
+        m_ids = orderedEntries(m_ids, m_orderBeforeShuffle, keyForId);
+        m_missing = orderedEntries(m_missing, m_orderBeforeShuffle, keyForId);
+    }
+    m_items = orderedEntries(m_items, m_orderBeforeShuffle, trackKey, &m_index);
+    m_orderBeforeShuffle.clear();
+    emit changed();
 }
 
 /** 打乱一次可见队列，当前曲目固定在本轮起点；加载中的条目沿同一顺序补全。 */
 void PlaybackQueue::shuffle() {
+    if (m_orderBeforeShuffle.isEmpty()) {
+        if (m_loading) {
+            for (const auto &id : m_ids) {
+                m_orderBeforeShuffle.append(m_provider + ':' + id.toString());
+            }
+        } else {
+            for (const auto &value : m_items) {
+                m_orderBeforeShuffle.append(trackKey(value));
+            }
+        }
+    }
     const auto playing = current();
     const auto selected = playing.isEmpty() ? QString() : identity(playing);
     QVector<QJsonValue> remaining;
@@ -290,6 +381,10 @@ void PlaybackQueue::shuffle() {
         orderShuffleIds(shuffled);
     }
     publish(shuffled, selected);
+}
+
+QJsonArray PlaybackQueue::orderBeforeShuffle() const {
+    return QJsonArray::fromStringList(m_orderBeforeShuffle);
 }
 
 void PlaybackQueue::orderShuffleIds(const QJsonArray &known) {
@@ -423,9 +518,13 @@ void PlaybackQueue::loadTracks(const QJsonArray &ids, const QJsonArray &known) {
             appendID(track["id"].toString());
         }
     };
-    absorb(m_items);
+    absorb(orderedEntries(m_items, m_orderBeforeShuffle, trackKey));
     absorb(known);
     if (m_shuffle) {
+        m_orderBeforeShuffle.clear();
+        for (const auto &id : m_ids) {
+            m_orderBeforeShuffle.append(m_provider + ':' + id.toString());
+        }
         orderShuffleIds(m_items);
     }
     m_missing = {};
@@ -520,25 +619,35 @@ void PlaybackQueue::fetchNext() {
         [owner = QPointer(this), generation] { return owner && owner->m_generation == generation; });
 }
 
-void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrate, const QString &collectionKey,
-                            bool temporary) {
-    cancelLoad();
-    QJsonArray ids;
+void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrate,
+                            const QString &collectionKey, bool temporary,
+                            const QJsonArray &orderBeforeShuffle) {
     QJsonArray complete;
     for (const auto &value : saved) {
         const auto track = value.toObject();
-        if (track["kind"] != "song" || track["id"].toString().isEmpty()) {
-            continue;
-        }
-        ids.append(track["id"]);
         if (!track["deferred"].toBool()) {
-            complete.append(track);
+            complete.append(value);
         }
     }
     const auto selected =
         savedIndex >= 0 && savedIndex < saved.size() ? saved.at(savedIndex).toObject() : QJsonObject{};
     replace(complete, selected["deferred"].toBool() ? QJsonObject{} : selected);
+    if (m_shuffle) {
+        // 旧存档没有原始顺序，补全时直接沿用存下来的队列顺序。
+        for (const auto &value : orderBeforeShuffle) {
+            if (value.isString()) {
+                m_orderBeforeShuffle.append(value.toString());
+            }
+        }
+    }
     if (hydrate) {
+        QJsonArray ids;
+        for (const auto &value : orderedEntries(saved, m_orderBeforeShuffle, trackKey)) {
+            const auto track = value.toObject();
+            if (track["kind"] == "song" && !track["id"].toString().isEmpty()) {
+                ids.append(track["id"]);
+            }
+        }
         load(ids, complete);
     }
     m_collectionKey = collectionKey;

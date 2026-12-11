@@ -758,6 +758,7 @@ void PlaybackService::shutdown() {
     // 先提交最终状态再等后台写完，退出时不会丢掉最后一次进度。
     saveSession();
     m_sessionWriter->flush();
+    m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {
         send(socket, {{"event", "quit"}});
         if (socket->state() == QLocalSocket::ConnectedState && socket->bytesToWrite() > 0) {

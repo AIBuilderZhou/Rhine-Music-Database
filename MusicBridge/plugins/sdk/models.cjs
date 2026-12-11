@@ -479,6 +479,20 @@ function checkCommentReplies(value, path) {
     optionalString(value.time, path + '.time', { max: 500 });
 }
 
+function checkPlaybackReport(value, path) {
+    checkObject(value, path);
+    check(isBoolean(value.reported), path + '.reported', 'expected boolean');
+    optionalBoolean(value.skipped, path + '.skipped');
+    optionalString(value.reason, path + '.reason', { max: 200 });
+    optionalString(value.sessionId, path + '.sessionId', { max: 64 });
+    if (value.steps !== undefined) {
+        checkObject(value.steps, path + '.steps');
+        for (const [key, step] of Object.entries(value.steps)) {
+            check(isBoolean(step), path + '.steps.' + key, 'expected boolean');
+        }
+    }
+}
+
 function checkMutation(value, path) {
     checkObject(value, path);
     check(isBoolean(value.applied), path + '.applied', 'expected boolean');
@@ -599,6 +613,9 @@ function validate(operation, value) {
             break;
         case 'commentReplies':
             checkCommentReplies(value, path);
+            break;
+        case 'playbackReport':
+            checkPlaybackReport(value, path);
             break;
         case 'resolveLink':
             if (value !== null) {

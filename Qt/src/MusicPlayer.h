@@ -1,6 +1,7 @@
 #pragma once
 #include "LyricsController.h"
 #include "PlaybackQueue.h"
+#include "PlaybackReporter.h"
 #include "SentryPlaybackFailure.h"
 #include <QElapsedTimer>
 #include <QString>
@@ -50,6 +51,8 @@ class MusicPlayer : public QObject {
     void clearHistory();
     QJsonObject clearPlayHistory();
     void registerStorageOperations(StorageCoordinator &storage);
+    void flushPlaybackReport(bool waitForCompletion = false, int timeoutMs = 1500, bool finishActive = false);
+    PlaybackReporter &playbackReporter() { return m_reporter; }
     QJsonObject playbackSnapshot() const;
     bool isPreparingPlayback() const;
     void applyPlaybackSnapshot();
@@ -84,6 +87,7 @@ class MusicPlayer : public QObject {
     void trackSelected(QJsonObject track, QString previousTrackIdentity);
 
   private:
+    PlaybackReporter m_reporter;
     Host *m_host;
     MusicApi *m_api;
     quint64 m_generation = 0;
@@ -114,7 +118,7 @@ class MusicPlayer : public QObject {
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
-    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio);
+    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
     void fail(QString error, RhineSentry::PlaybackFailure failure = {});
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool m_appleTransitionsEnabled = false;

@@ -634,7 +634,7 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
             }
             const auto songId = value["id"].toString();
             const bool contained = MusicData::indexOfId(directory->songs, songId) >= 0;
-            const bool archive = desktopArchiveViewing();
+            const bool archive = archiveViewing();
             const auto old = MusicData::indexOf(directory->ids, songId);
             if (archive && !remove && (contained || old >= 0)) {
                 return;
