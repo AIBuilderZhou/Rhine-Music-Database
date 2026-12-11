@@ -2622,7 +2622,7 @@ class Renderer {
             const bool current = request.serial != 0 && request.serial == result.serial;
             if (current) {
                 // 每个在途请求恰好收一条结果，收到就注销。放在判活之前：既不注销会被
-                // coverWorkPending() 当成"还在路上"而永久请求新帧，也不给重发留机会。
+                // 后续请求仍会把已交付的任务当成在途，无法重新派发。
                 coverPrep.remove(result.revision);
             }
             if (!RhineRender::shouldAcceptPreparedCover(current, coverTextures.contains(result.revision),
@@ -2658,8 +2658,7 @@ class Renderer {
         uploadPendingCovers();
         reportCoverProbe();
     }
-    /** 还有预处理在路上、或成品没传完：需要再要一帧，否则结果会一直躺在队列里。 */
-    bool coverWorkPending() const { return !uploadQueue.isEmpty() || coverBudget.inflight() > 0; }
+    /** 在途任务由工作线程完成后唤醒，只有待上传或待重试的成品需要立即再出一帧。 */
     bool coverUploadPending() const {
         return !uploadQueue.isEmpty() || coverRetryPending;
     }
@@ -4736,7 +4735,6 @@ class ItemRenderer : public QQuickRhiItemRenderer {
     Engine *backend = nullptr;
     QQuickWindow *sceneWindow = nullptr;
     bool startupSceneReported = false;
-    bool synchronizedFrozen = false;
     RhineRender::SceneSyncSignature renderedSync;
     QRhiRenderTarget *renderedTarget = nullptr;
 #ifdef Q_OS_WIN
@@ -4810,24 +4808,13 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         if (engineChanged) {
             renderedTarget = nullptr;
             cachedSync = {};
-            if (renderer) {
-                renderer->setCoverCompletionReceiver(engine);
-            }
-        }
-#else
-        const bool wasFrozen = synchronizedFrozen;
-        if (renderer && engineChanged && wasFrozen) {
-            renderer->setCoverCompletionReceiver(nullptr);
         }
 #endif
+        if (renderer && engineChanged) {
+            renderer->setCoverCompletionReceiver(engine);
+        }
         backend = engine;
         if (engine) {
-#ifndef Q_OS_WIN
-            synchronizedFrozen = engine->sceneLayerFrozen();
-            if (renderer && (engineChanged || synchronizedFrozen != wasFrozen)) {
-                renderer->setCoverCompletionReceiver(synchronizedFrozen ? engine : nullptr);
-            }
-#endif
 #ifdef Q_OS_MACOS
             const auto *screen = value->window() ? value->window()->screen() : nullptr;
             refreshHz = screen ? screen->refreshRate() : 0.;
@@ -4983,13 +4970,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         if (creatingRenderer) {
             CrashRenderScope resourceScope("scene.resources.create");
             renderer = std::make_unique<Renderer>(root, rhi(), glassCase);
-#ifdef Q_OS_WIN
             renderer->setCoverCompletionReceiver(backend);
-#else
-            if (sceneFrozen) {
-                renderer->setCoverCompletionReceiver(backend);
-            }
-#endif
         }
 #ifdef Q_OS_WIN
         if (waitingForBootGeometry) {
@@ -5119,22 +5100,12 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         // 待上传的数字图集和唱片脊需要重新标记 3D 层，确保引擎休眠时也能显示成品。
         const bool spineFading = !renderer->archiveSpineImmediate &&
                                  renderer->archiveTextTime < renderer->archiveSpineFadeUntil;
-#ifdef Q_OS_WIN
-        // Workers wake the scene upon completion. Only ready uploads need another render now.
         const bool coverPending = renderer->coverUploadPending();
-#else
-        const bool coverPending = sceneFrozen && renderer->coverUploadPending();
-#endif
         if (renderer->archiveIndexPending || renderer->archiveHudPending ||
             renderer->archiveSpinePending || renderer->archiveSpineRevealing ||
             renderer->archiveHudRevealing || !renderer->labelDemands.isEmpty() || spineFading || coverPending) {
             QMetaObject::invokeMethod(backend, "requestSceneContent", Qt::QueuedConnection);
         }
-#ifndef Q_OS_WIN
-        else if (!sceneFrozen && renderer->coverWorkPending()) {
-            update();
-        }
-#endif
         renderedSync = cachedSync;
         renderedTarget = renderTarget();
         renderedSize = renderedTarget->pixelSize();
