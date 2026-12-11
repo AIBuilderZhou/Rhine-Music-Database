@@ -3168,7 +3168,7 @@ int Engine::selfTest() {
             music.skipDetailOnSwitch = skip;
             music.player.current = nextSong;
             music.player.changed();
-            music.player.trackSelected(nextSong);
+            music.player.trackSelected(nextSong, PlaybackQueue::identity(previousTrack));
             held = held && scene.mode() == "archive" && m_archiveOverview &&
                    m_archiveOverview->position() == keySelection;
         }

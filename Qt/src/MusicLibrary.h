@@ -225,8 +225,6 @@ class MusicLibrary : public QObject {
     bool followPlaybackForLyrics = false;
     // 开启“切歌不打开详情”后，跟随播放只同步列表选择，不迁入详情场景。
     bool skipDetailOnSwitch = false;
-    // 上一次界面刷新时正在播放的曲目；切歌用它判断用户是否正看着上一首。
-    QString lastPlayingIdentity;
     Host *host;
     MusicApi api;
     MusicPlayer player;
