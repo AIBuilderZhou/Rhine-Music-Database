@@ -6,6 +6,7 @@
 namespace PlatformFeatures {
 #ifdef Q_OS_IOS
 bool isIPad();
+bool isIPhone();
 inline bool desktopHudAvailable() {
     return isIPad();
 }

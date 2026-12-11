@@ -195,7 +195,7 @@ int renderPercent(const SettingsContext &context) {
                          : QString::fromUtf8(environment);
     bool valid = false;
     const int value = raw.toInt(&valid);
-    return RhineRender::normalizedRenderPercent(valid ? value : 0, 100);
+    return RhineRender::normalizedRenderPercent(valid ? value : 0);
 }
 
 int supersample(const SettingsContext &context) {
@@ -1092,7 +1092,12 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "RENDER SCALE",
              .titleZh = "渲染分辨率",
-             .defaultValue = "100",
+#ifdef Q_OS_IOS
+             .description = QStringLiteral("竖屏歌曲页的 3D 渲染比例上限为 %1%。")
+                                .arg(RhineRender::CompactSongRenderLimitPercent),
+             .showDescription = true,
+#endif
+             .defaultValue = QString::number(RhineRender::defaultRenderPercent()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
              .label = renderScaleLabel});
         add({.id = "aa-mode",

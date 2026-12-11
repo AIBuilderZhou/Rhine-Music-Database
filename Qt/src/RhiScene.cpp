@@ -2021,7 +2021,7 @@ class Renderer {
 #ifdef Q_OS_IOS
         if (compactSongPanel) {
             // 歌曲页下半部本身会磨砂。仅降低 3D 内部像素量，保留合成目标和 HUD 的原始清晰度。
-            constexpr double compactSongScale = .85;
+            constexpr double compactSongScale = RhineRender::CompactSongRenderLimitPercent / 100.0;
             renderSize.setWidth(qMin(renderSize.width(), qMax(1, qRound(value.width() * compactSongScale))));
             renderSize.setHeight(qMin(renderSize.height(), qMax(1, qRound(value.height() * compactSongScale))));
         }

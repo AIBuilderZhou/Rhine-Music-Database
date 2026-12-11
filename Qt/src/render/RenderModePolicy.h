@@ -3,6 +3,9 @@
 #include <QSize>
 #include <QString>
 #include <QtGlobal>
+#ifdef Q_OS_IOS
+#include "PlatformFeatures.h"
+#endif
 
 #include <algorithm>
 
@@ -13,12 +16,22 @@ constexpr int MaximumRenderPercent = 200;
 constexpr int MinimumSupersample = 1;
 constexpr int MaximumSupersample = 2;
 #ifdef Q_OS_IOS
+constexpr int CompactSongRenderLimitPercent = 85;
 constexpr bool SupportsRenderUpscaling = false;
 constexpr bool SupportsFrameGeneration = false;
 #else
 constexpr bool SupportsRenderUpscaling = true;
 constexpr bool SupportsFrameGeneration = true;
 #endif
+
+inline int defaultRenderPercent() {
+#ifdef Q_OS_IOS
+    if (PlatformFeatures::isIPhone()) {
+        return 75;
+    }
+#endif
+    return 100;
+}
 
 /**
  * 用户请求的 AA/帧生成与最终生效值。
@@ -35,7 +48,7 @@ struct RenderMode {
     bool frameGeneration = false;
 };
 
-inline int normalizedRenderPercent(int value, int fallback = 100) {
+inline int normalizedRenderPercent(int value, int fallback = defaultRenderPercent()) {
     const int usable = value > 0 ? value : fallback;
     return std::clamp(usable, MinimumRenderPercent, MaximumRenderPercent);
 }
@@ -81,7 +94,7 @@ inline RenderMode resolveRenderMode(int renderPercent, int supersample, const QS
 
 inline RenderMode currentRenderMode(const QString &requestedAaMode, bool requestedFrameGeneration) {
     const int renderPercent = qEnvironmentVariableIntValue("RHINE_RENDER_SCALE");
-    return resolveRenderMode(renderPercent > 0 ? renderPercent : 100,
+    return resolveRenderMode(renderPercent,
                              qEnvironmentVariableIntValue("RHINE_SUPERSAMPLE"), requestedAaMode,
                              requestedFrameGeneration);
 }
