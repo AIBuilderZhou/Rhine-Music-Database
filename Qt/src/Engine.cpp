@@ -2691,6 +2691,7 @@ void Engine::step(double seconds) {
     }
     const bool compactSong = compact && hudState.value("songPanelTop").isDouble();
     const bool dedicatedScene = m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
+    const bool lyricsCoverScene = hudState.value("playerModeProgress").toDouble() >= .999;
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
     const auto cover = object["cover"].toString();
     const auto coverRevision = host.image(cover).cacheKey();
@@ -2718,7 +2719,9 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        if (compactSong) {
+        if (lyricsCoverScene || (!compactSong && !compactHome)) {
+            layer = SceneLayer::Hidden;
+        } else if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
             if (settled && !m_discRotating && !m_discResetting) {
@@ -2726,8 +2729,6 @@ void Engine::step(double seconds) {
             } else if (!settled) {
                 m_sceneSleeping = false;
             }
-        } else if (!compactHome) {
-            layer = SceneLayer::Hidden;
         }
     }
     const bool layerNeedsDraw = m_hiddenSceneDirty ||
