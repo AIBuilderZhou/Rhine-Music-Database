@@ -1378,13 +1378,18 @@ void MusicPlayer::applyPlaybackSnapshot() {
 
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
 QJsonObject MusicPlayer::sessionState() const {
-    return {{"current", current},
-            {"queue", queue.toJson()},
-            {"index", queue.index()},
-            {"mode", mode},
-            {"preview", previewRequested},
-            {"collectionKey", queue.collectionKey()},
-            {"collectionTemporary", queue.collectionTemporary()}};
+    QJsonObject saved{{"current", current},
+                      {"queue", queue.toJson()},
+                      {"index", queue.index()},
+                      {"mode", mode},
+                      {"preview", previewRequested},
+                      {"collectionKey", queue.collectionKey()},
+                      {"collectionTemporary", queue.collectionTemporary()}};
+    const auto orderBeforeShuffle = queue.orderBeforeShuffle();
+    if (!orderBeforeShuffle.isEmpty()) {
+        saved["queueOrderBeforeShuffle"] = orderBeforeShuffle;
+    }
+    return saved;
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
@@ -1398,9 +1403,10 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     const auto savedQueue = saved["queue"].toArray();
     const auto collectionKey = saved["collectionKey"].toString();
     const bool collectionTemporary = saved["collectionTemporary"].toBool();
+    const auto orderBeforeShuffle = saved["queueOrderBeforeShuffle"].toArray();
     if (track.isEmpty()) {
         queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
-                      collectionTemporary);
+                      collectionTemporary, orderBeforeShuffle);
         emit changed();
         return;
     }
@@ -1409,7 +1415,7 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
     queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
-                  collectionTemporary);
+                  collectionTemporary, orderBeforeShuffle);
     // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
     const QJsonObject resume{{"position", 0.0}, {"requested", false}};
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
