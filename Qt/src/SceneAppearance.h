@@ -11,6 +11,7 @@ class SceneAppearance {
     /// 下游（NativeCards）据此判断要不要重新预解码部件模板。
     quint64 revision = 0;
     QJsonArray instances;
+    QJsonObject distantRack;
     QVector<int> pickingMeshes;
     SceneMath::Vector boundsCenter{0, 1.85, 0};
     SceneMath::Vector boundsTopCenter{0, 3.7, 0};

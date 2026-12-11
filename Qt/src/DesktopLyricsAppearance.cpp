@@ -16,6 +16,9 @@ int readInteger(const QString &value, int fallback, int minimum, int maximum) {
 double readOutline(const QString &value, double fallback) {
     bool ok = false;
     const double parsed = value.toDouble(&ok);
+    if (std::isnan(parsed)) {
+        return 0.0;
+    }
     const double clamped = std::clamp(ok ? parsed : fallback, 0.0, DesktopLyrics::MaximumOutline);
     return std::round(clamped / DesktopLyrics::OutlineStep) * DesktopLyrics::OutlineStep;
 }

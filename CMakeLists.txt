@@ -169,6 +169,8 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicPlayer.h
     Qt/src/PlaybackQueue.cpp
     Qt/src/PlaybackQueue.h
+    Qt/src/PlaybackReporter.cpp
+    Qt/src/PlaybackReporter.h
     Qt/src/storage/StorageCoordinator.cpp
     Qt/src/storage/StorageCoordinator.h
     Qt/src/storage/AudioCacheStore.cpp
@@ -353,7 +355,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
         RHINE_PLAYBACK_SOURCES
         INCLUDE
         REGEX
-        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
+        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|PlaybackReporter|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
     )
     list(REMOVE_ITEM RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
     add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
@@ -1187,9 +1189,16 @@ add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegres
                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                               --archive-playback-source)
 set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --portrait-cover-viewer)
+set_tests_properties(qt_portrait_cover_viewer_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_overview_detail_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-overview-detail)
+set_tests_properties(qt_archive_overview_detail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_plugin_initialization_regression COMMAND RhineNativeHudRegression
                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                          --plugin-initialization)
@@ -1239,6 +1248,13 @@ if(MSVC)
     target_compile_options(RhinePlaybackQueueRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
+
+qt_add_executable(RhinePlaybackReportRegression Qt/tests/PlaybackReportChecks.cpp)
+target_link_libraries(RhinePlaybackReportRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhinePlaybackReportRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_playback_report_regression COMMAND RhinePlaybackReportRegression)
 
 qt_add_executable(RhineSleepTimerRegression Qt/tests/SleepTimerChecks.cpp)
 target_include_directories(RhineSleepTimerRegression PRIVATE Qt/src)

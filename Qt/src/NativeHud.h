@@ -75,6 +75,13 @@ class NativeHud : public QObject {
     HudGlassSurface glassQueueFeedbackSurface;
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
+    /** 竖屏选择专辑页的列表顶部占舞台高度的比例；其他页面返回 0。 */
+    double archiveTextClip() const {
+        if (!m_responsive.compact() || !m_archiveOverviewSelection.has_value()) {
+            return 0.;
+        }
+        return m_responsive.archiveListY() / 1080.;
+    }
     bool compactLayout() const {
         return m_responsive.compact();
     }
@@ -163,10 +170,12 @@ class NativeHud : public QObject {
         m_archiveGestureHint = std::move(hint);
         m_archiveGestureProgress = progress;
     }
-    void setArchiveOverviewSelection(std::optional<int> position, bool playlists = true, bool albums = true) {
+    void setArchiveOverviewSelection(std::optional<int> position, bool playlists = true, bool albums = true,
+                                     const QJsonArray &rows = {}) {
         m_filterPlaylists = playlists;
         m_filterAlbums = albums;
         m_archiveOverviewSelection = position;
+        m_archiveOverviewRows = rows;
     }
     // 资料库中的 ENTER 是否直接播放当前曲目（由“切歌不打开详情”控制）。
     bool enterPlaysSelection() const;
@@ -347,6 +356,7 @@ class NativeHud : public QObject {
     void pluginPackageRequested();
     void mvRequested();
     void queueFeedbackShown(const QString &message);
+    void archiveOverviewPreviewRequested(int position);
 
   private:
     struct TrackRulerRow {
@@ -425,6 +435,7 @@ class NativeHud : public QObject {
     bool m_filterAlbums = true;
     double m_archiveGestureProgress = 0.;
     std::optional<int> m_archiveOverviewSelection;
+    QJsonArray m_archiveOverviewRows;
     QString m_sortNotice;
     // QObject 子对象拥有生命周期，封面回调不跨越 HUD 销毁。
     DiscoverArtwork *m_discoverArtwork = nullptr;

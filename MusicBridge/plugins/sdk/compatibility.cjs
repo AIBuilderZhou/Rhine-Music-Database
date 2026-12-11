@@ -58,6 +58,7 @@ const HOST_FEATURES = Object.freeze({
         'mutate',
         'comments',
         'commentReplies',
+        'playbackReport',
         'capabilities',
         'subscriptionStatus',
         'request',

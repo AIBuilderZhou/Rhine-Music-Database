@@ -80,7 +80,7 @@ void NativeHud::playerBar(double width) {
         m_playerAlbumTitle = state.album;
         m_playerAlbumChanged = lastTime;
     }
-    if (m_music->desktopArchiveEnabled() && !reduced && modal.isEmpty()) {
+    if (!reduced && modal.isEmpty()) {
         state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
     }
     m_glassPlayerActive = frame["glassCase"].toBool();
