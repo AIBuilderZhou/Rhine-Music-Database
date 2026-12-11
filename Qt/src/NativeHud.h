@@ -613,8 +613,8 @@ class NativeHud : public QObject {
     void footer(double width);
     void empty(double width);
     void archive(double width);
-    void archiveShortcutGuide(bool canReturnToPlaying);
-    void archiveTouchGuide();
+    void archiveShortcutGuide(bool canReturnToPlaying, double bottom);
+    void archiveTouchGuide(double bottom);
     void archiveTutorialClose(double x, double centerY);
     double shortcutGuideRow(double cy, double keyX, const QString &label, const QStringList &keys,
                             bool longPress = false, const QString &gestureIcon = {});

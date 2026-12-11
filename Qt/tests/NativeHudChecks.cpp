@@ -4092,6 +4092,23 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         hud.draw(archive, 1920, 10.1);
         return !textY("选择歌曲") && !hasAction(hud.hits, "setting:archive-tutorial:off");
     }
+    auto glassArchive = archive;
+    glassArchive["glassCase"] = true;
+    hud.setDesktopPlayerViewport(720., 1080.);
+    hud.draw(glassArchive, 1920, 10.);
+    const auto counterTop = textY("TRACK / SELECT");
+    double guideBottom = 0.;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) == "fill" && command.at(2).toDouble() == 55.) {
+            guideBottom = std::max(guideBottom, command.at(3).toDouble() + command.at(5).toDouble());
+        }
+    }
+    if (!counterTop || !qFuzzyCompare(guideBottom, *counterTop)) {
+        return false;
+    }
+    hud.draw(archive, 1920, 10.);
+
     const auto play = textY("立刻播放该乐曲");
     const auto append = textY("添加到播放队列");
     const auto next = textY("下一首立刻播放");
