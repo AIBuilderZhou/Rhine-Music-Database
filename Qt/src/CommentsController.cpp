@@ -470,14 +470,25 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
     emit changed();
 }
 
-QString CommentsController::hotExcerpt(const QJsonObject &track) const {
+QString CommentsController::hotExcerpt(const QJsonObject &track,
+                                       const std::function<bool(const QString &)> &fits) const {
     if (sort != "hot" || status != "ready" || m_trackKey != trackKey(track)) {
         return {};
     }
-    const auto hottest = std::max_element(items.cbegin(), items.cend(), [](const auto &left, const auto &right) {
-        return left["likedCount"].toInt() < right["likedCount"].toInt();
-    });
-    return hottest == items.cend() ? QString{} : hottest->value("content").toString().simplified();
+    QString hottest;
+    int likes = 0;
+    for (const auto &item : items) {
+        const auto count = item["likedCount"].toInt();
+        if (!hottest.isEmpty() && count <= likes) {
+            continue;
+        }
+        const auto text = item["content"].toString().simplified();
+        if (!text.isEmpty() && (!fits || fits(text))) {
+            hottest = text;
+            likes = count;
+        }
+    }
+    return hottest;
 }
 
 void CommentsController::failFirstPage(const QString &error) {

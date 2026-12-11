@@ -45,9 +45,7 @@ void NativeHud::commentsPanel(double x, double width) {
     const auto maximum = std::max(0., commentsContentBottom - CommentsListBottom);
     commentsScroll = std::clamp(commentsScroll, 0., maximum);
 
-    if (PlatformFeatures::PagedSongDetail) {
-        button("×", x + width - 40, 276, 40, 40, "comments:close", 24);
-    } else {
+    if (!PlatformFeatures::PagedSongDetail) {
         fill(x - 24, 260, width + 48, 3, foreground);
         fill(x, 282, 8, 8, Amber);
         text("COMMENT ARCHIVE / 评论档案", x + 18, 278, 15, "demibold", 0, secondary);

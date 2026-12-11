@@ -1218,9 +1218,9 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             albumLinked |= target["action"] == "tab:history" && target["label"] == "测试专辑";
         }
         if (!albumLinked || getHit(hud.hits, "music:artist:0")["label"] != "测试歌手" ||
-            hasAction(hud.hits, "tab:notes") || hasAction(hud.hits, "music:album-track:0") ||
+            hasAction(hud.hits, "tab:notes") || !hasAction(hud.hits, "music:album-track:0") ||
             hud.m_songTextViewport.height() < 200) {
-            qCritical() << "Song overview lost its inline links or encyclopedia space";
+            qCritical() << "Song overview lost its inline links, album fallback or encyclopedia space";
             return false;
         }
         const auto body = hud.m_songTextViewport.center();
@@ -1382,6 +1382,7 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     QString commentSort;
     int versionsCalls = 0;
     int commentsCalls = 0;
+    int albumCalls = 0;
     const auto reply = [](const QJsonValue &value) {
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
     };
@@ -1398,6 +1399,11 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
             resolvedVideo = args.at(0).toObject()["videoID"].toString();
             return reply(QJsonObject{{"id", resolvedVideo}, {"cover", poster}});
         }
+        if (route.endsWith("/detail") && args.at(0).toObject()["kind"] == "album") {
+            ++albumCalls;
+            const auto related = MusicData::item("song", "201", "同专辑的另一首歌", "示例歌手", provider);
+            return reply(QJsonArray{args.at(0), QJsonArray{related}, QJsonArray{"201"}});
+        }
         if (route.endsWith("/comments")) {
             ++commentsCalls;
             commentSort = args.at(2).toString();
@@ -1407,10 +1413,14 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
             }
             const QJsonArray comments =
                 args.at(1) == "101"
-                    ? QJsonArray{QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
+                    ? QJsonArray{QJsonObject{{"id", "350"}, {"content", QStringLiteral("过长的评论").repeated(180)},
+                                             {"likedCount", 999}},
+                                 QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
                                  QJsonObject{
                                      {"id", "352"}, {"content", "点赞最多的评论"}, {"likedCount", 50}}}
-                    : QJsonArray{};
+                    : args.at(1) == "100"
+                          ? QJsonArray{QJsonObject{{"id", "352"}, {"content", "MV 下方的热门评论"}}}
+                          : QJsonArray{};
             return reply(QJsonObject{{"comments", comments}});
         }
         return reply({});
@@ -1434,9 +1444,16 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     if (!hasHudText(hud, "Sea Breeze（海风）") || !hasHudText(hud, "音乐百科") ||
         !hasHudText(hud, "相关节目：示例动画") ||
         hasHudText(hud, "来源：音乐百科") || hasAction(hud.hits, "song-overview:mv") ||
-        !wait([&] { return hasAction(hud.hits, "song-overview:mv"); }) ||
-        hud.m_songTextViewport.width() >= fullWidth || resolvedVideo != "123" || commentsCalls != 0) {
-        qCritical() << "Song overview has the wrong wiki labels, MV order or split layout";
+        !wait([&] { return hasAction(hud.hits, "song-overview:mv") && hasHudText(hud, "MV 下方的热门评论"); }) ||
+        hud.m_songTextViewport.width() >= fullWidth || resolvedVideo != "123" || albumCalls != 0) {
+        qCritical() << "Song overview has the wrong wiki labels, MV priority or comments layout";
+        return false;
+    }
+    const auto mv = getHit(hud.hits, "song-overview:mv");
+    const auto hot = getHit(hud.hits, "song-overview:comments");
+    if (mv["x"].toDouble() >= hud.m_songTextViewport.x() || hot["width"].toDouble() != fullWidth ||
+        hot["y"].toDouble() < mv["y"].toDouble() + mv["height"].toDouble()) {
+        qCritical() << "MV must appear to the left of the wiki and above the full-width comment";
         return false;
     }
     QString openedID;
@@ -1453,21 +1470,32 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
 
     music.current["id"] = "101";
     music.current["title"] = "Sea Breeze（海风）";
+    music.current["albumID"] = "42";
     draw();
     if (!hasHudText(hud, "Sea Breeze（海风）") || hasAction(hud.hits, "song-overview:mv") ||
-        !wait([&] { return hasHudText(hud, "点赞最多的评论"); }) ||
-        commentSort != "hot" || hasHudText(hud, "先返回的评论")) {
-        qCritical() << "Song overview did not replace the old poster with the hottest comment";
+        !wait([&] { return hasHudText(hud, "点赞最多的评论") && hasHudText(hud, "同专辑的另一首歌"); }) ||
+        commentSort != "hot" || hasHudText(hud, "过长的评论") || hasHudText(hud, "先返回的评论") ||
+        albumCalls != 1 || hud.m_songTextViewport.width() >= fullWidth) {
+        qCritical() << "Song overview did not show album tracks and the hottest comment that fits";
         return false;
     }
     music.current["id"] = "102";
     music.current["title"] = "示例歌曲";
     music.current.remove("translatedTitle");
+    music.current.remove("albumID");
+    music.albumLoaded = false;
+    music.tracks = {};
     draw();
-    if (!hasHudText(hud, "示例歌曲") || !wait([&] { return commentsCalls == 2; }) || hasHudText(hud, "热门评论 ↗") ||
+    if (!hasHudText(hud, "示例歌曲") || !wait([&] { return commentsCalls == 3; }) || hasHudText(hud, "热门评论 ↗") ||
         hasAction(hud.hits, "song-overview:mv") || hud.m_songTextViewport.width() != fullWidth ||
         versionsCalls != 3) {
-        qCritical() << "Song overview did not reclaim the right column with no available preview";
+        qCritical() << "Song overview did not expand the wiki when no preview was available";
+        return false;
+    }
+    music.current.remove("wiki");
+    draw();
+    if (!hasHudText(hud, "哎呀，这首歌的相关信息有点少呢。")) {
+        qCritical() << "Missing related information did not show the neutral placeholder";
         return false;
     }
 
@@ -1502,8 +1530,19 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         qCritical() << "The second song did not load its hot comment preview";
         return false;
     }
+    const auto recordClose = getHit(hud.hits, "song-detail:close");
+    hud.action("tab:history");
+    draw();
+    const auto albumClose = getHit(hud.hits, "song-detail:close");
+    hud.action("tab:overview");
     hud.action("tab:comments");
     if (!wait([&] { return music.comments.status == "ready"; })) {
+        return false;
+    }
+    const auto commentsClose = getHit(hud.hits, "song-detail:close");
+    if (recordClose["label"] != "关闭歌曲详情" || recordClose != albumClose || recordClose != commentsClose ||
+        hasAction(hud.hits, "comments:close")) {
+        qCritical() << "All three song detail pages must share the same close control";
         return false;
     }
     hud.action("comments:sort:new");
@@ -1530,8 +1569,15 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     }
     hud.action(hotPreview->toObject().value("action").toString());
     if (!wait([&] { return music.comments.status == "ready"; }) || !hud.commentsMode ||
-        music.comments.sort != "hot" || music.comments.hotExcerpt(music.current) != "点赞最多的评论") {
+        music.comments.sort != "hot" || !music.comments.hotExcerpt(music.current).startsWith("过长的评论")) {
         qCritical() << "The hot comments preview did not open the hot comments list";
+        return false;
+    }
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = MusicData::item("playlist", "85", "原歌单", {}, provider);
+    hud.action("song-detail:close");
+    if (hud.commentsMode || !music.directoryInfo || music.current["id"] != "85") {
+        qCritical() << "The shared close control did not return directly to the original collection detail";
         return false;
     }
     return true;
@@ -4648,12 +4694,18 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     QString mode;
     QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &next) { mode = next; });
     hud.draw(detailFrame, 1920, 13.);
-    const auto close = getHit(hud.hits, "back");
+    const auto close = getHit(hud.hits, PlatformFeatures::PagedSongDetail ? "song-detail:close" : "back");
     if (close["label"] != "关闭歌曲详情" || close["x"].toDouble() < 1800. || hasAction(hud.hits, returnToPlaying)) {
         return false;
     }
     hud.action(close["action"].toString());
-    if (mode != "archive") {
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        if (mode != "detail" || !music.directoryInfo || music.current["title"] != "Playing collection") {
+            qCritical() << "Closing the song page did not return to its playlist detail";
+            return false;
+        }
+        hud.draw(detailFrame, 1920, 13.1);
+    } else if (mode != "archive") {
         return false;
     }
     mode.clear();
@@ -5972,7 +6024,8 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
     };
     require(commentsEntry, "desktop comments entry");
     require(hud.commentsMode, "desktop mode");
-    require(hasAction(hud.hits, "comments:close"), "close hit");
+    require(hasAction(hud.hits, PlatformFeatures::PagedSongDetail ? "song-detail:close" : "comments:close"),
+            "close hit");
     require(hasAction(hud.hits, "comments:sort:new"), "sort hit");
     require(hasAction(hud.hits, "comments:expand:1"), "expand hit");
     require(hasAction(hud.hits, "comments:replies:2"), "replies hit");
@@ -6497,16 +6550,29 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Spotlight album filtering did not preserve result actions";
         return false;
     }
-    if (!waitFor([&] { return !music.searchIndexProgress()["active"].toBool(); }, 12500) ||
+    if (!waitFor([&] { return !music.searchIndexProgress()["active"].toBool(); }, 32000) ||
         music.lists[0].size() != 3 || indexRequests.size() != 5) {
         qCritical() << "Spotlight did not index playlist and album pages" << indexRequests << music.lists[0];
         return false;
     }
     for (int i = 1; i < indexRequests.size(); ++i) {
-        if (indexRequests.at(i) - indexRequests.at(i - 1) < 1250) {
+        if (indexRequests.at(i) - indexRequests.at(i - 1) < 4500) {
             qCritical() << "Spotlight indexing sent background requests too close together" << indexRequests;
             return false;
         }
+    }
+    bool indexCacheHit = false;
+    auto cachedPlaylist = playlist;
+    cachedPlaylist["title"] = "A different entry label for the same playlist";
+    cachedPlaylist["archiveTrackLimit"] = 30;
+    music.api.call("detail", {cachedPlaylist},
+                   [&](const MusicReply &result) {
+                       indexCacheHit = result.fromCache && result.value.toArray().at(0) == playlist;
+                   },
+                   [] { return true; }, false, MusicApi::Cache::SearchIndex);
+    if (!waitFor([&] { return indexCacheHit; }) || indexRequests.size() != 5) {
+        qCritical() << "An indexed playlist detail fetched the provider again instead of using its cache";
+        return false;
     }
     hud.action("music:search-tag:song");
     hud.submitSearchAndPlay("Spotlight");
@@ -6877,9 +6943,9 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
         return false;
     }
     if (!music.openArchiveCollection(playlist, true) ||
-        music.player.current["id"] != "5" || playlistRequests != 1 ||
-        !waitFor([&] { return requestedTrackLyrics; })) {
-        qCritical() << "Playing the restored playlist did not request lyrics through its own host";
+        !waitFor([&] { return music.player.current["id"] == "5" && requestedTrackLyrics; }) ||
+        playlistRequests != 2) {
+        qCritical() << "Playing the restored playlist did not refresh and route lyrics through its own host";
         return false;
     }
     return true;
@@ -7039,6 +7105,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     QList<QJsonArray> pagesRequested;
     bool requestedTrackLyrics = false;
     int staleStatus = 503;
+    int freshTrack = 8;
     host.fixture = [&](const QString &route, const QJsonObject &params) {
         const auto args = params["args"].toArray();
         QJsonArray result;
@@ -7056,6 +7123,8 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
             } else if (id == "same-order") {
                 music.loadDirectoryPage();
                 result = {item, QJsonArray{track(9), track(10)}, QJsonArray{"9", "10", "11"}};
+            } else if (id == "fresh") {
+                result = {item, QJsonArray{track(freshTrack)}, QJsonArray{QString::number(freshTrack)}};
             } else {
                 result = {item, QJsonArray{track(8)}, QJsonArray{"8"}};
             }
@@ -7081,15 +7150,16 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     music.setDesktopArchiveEnabled(true);
     if (!music.sessionState()["archiveCollections"].toObject().contains(stale["key"].toString()) ||
         !music.openArchiveCollection(stale, true) || music.directoryLoading || music.current["id"] != "3" ||
-        music.player.current["id"] != "3" ||
+        !waitFor([&] { return music.player.current["id"] == "3" && requestedTrackLyrics; }) ||
         !music.openArchiveCollection(fresh, false) || music.directoryLoading || music.current["id"] != "2" ||
         !music.openArchiveCollection(paging, false) || music.current["id"] != "4" ||
-        music.directoryLoading || !detailsRequested.isEmpty() || !music.archiveSelectTrack(1, false)) {
-        qCritical() << "Archive snapshots did not restore or play immediately" << detailsRequested;
+        music.directoryLoading || detailsRequested != QStringList{"stale"} || !music.archiveSelectTrack(1, false)) {
+        qCritical() << "Archive snapshots did not restore while the explicitly played playlist refreshed"
+                    << detailsRequested;
         return false;
     }
     if (!waitFor([&] { return requestedTrackLyrics && !pagesRequested.isEmpty(); }) ||
-        detailsRequested != QStringList{"paging"} || pagesRequested != QList<QJsonArray>{QJsonArray{"6"}} ||
+        detailsRequested != QStringList{"stale", "paging"} || pagesRequested != QList<QJsonArray>{QJsonArray{"6"}} ||
         music.directoryLoading || music.current["id"] != "5" || music.player.current["id"] != "3" ||
         music.libraryItems() != QJsonArray{track(5)} || music.directory->ids != QJsonArray{"5", "7"} ||
         !music.archiveSelectTrack(1, false) || !waitFor([&] { return music.current["id"] == "7"; })) {
@@ -7107,7 +7177,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     if (!music.openArchiveCollection(stale, false) || music.current["id"] != "3" ||
         !waitFor([&] { return music.status.startsWith("读取失败"); }) ||
         music.current["id"] != "3" || music.directoryLoading ||
-        detailsRequested != QStringList{"paging", "same-order", "stale"}) {
+        detailsRequested != QStringList{"stale", "paging", "same-order", "stale"}) {
         qCritical() << "A temporary refresh failure discarded the archive snapshot" << detailsRequested;
         return false;
     }
@@ -7122,9 +7192,33 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
         music.openArchiveCollection(coldSkipped, false) && music.directoryLoading &&
         music.openArchiveCollection(coldLast, false) && music.directoryLoading &&
         waitFor([&] { return music.current["id"] == "8" && !music.directoryLoading; });
-    const QStringList expected{"paging", "same-order", "stale", "stale", "cold-first", "cold-last"};
+    const QStringList expected{"stale", "paging", "same-order", "stale", "stale", "cold-first", "cold-last"};
     if (!loadedLatest || detailsRequested != expected) {
         qCritical() << "Archive loaded a superseded selection or missed the final selection"
+                    << detailsRequested;
+        return false;
+    }
+    if (!music.openArchiveCollection(fresh, false) || music.current["id"] != "2") {
+        return false;
+    }
+    music.showDirectoryInfo();
+    if (!music.directoryInfo || !waitFor([&] { return music.directory->ids == QJsonArray{"8"}; }) ||
+        detailsRequested != expected + QStringList{"fresh"}) {
+        qCritical() << "Viewing playlist details did not refresh an otherwise fresh snapshot";
+        return false;
+    }
+    freshTrack = 12;
+    music.playDirectory();
+    if (!waitFor([&] { return music.player.current["id"] == "12"; }) ||
+        detailsRequested != expected + QStringList{"fresh", "fresh"}) {
+        qCritical() << "Playing a playlist did not use the newly refreshed tracks" << detailsRequested;
+        return false;
+    }
+    if (!music.openArchiveCollection(sameOrder, false) || !music.archiveSelectTrack(1, false) ||
+        music.current["id"] != "10" || !music.playSelectedArchiveTrack() ||
+        !waitFor([&] { return music.player.current["id"] == "10"; }) ||
+        detailsRequested != expected + QStringList{"fresh", "fresh", "same-order"}) {
+        qCritical() << "Confirming another playlist did not refresh it and keep the selected track"
                     << detailsRequested;
         return false;
     }

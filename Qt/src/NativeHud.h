@@ -500,7 +500,8 @@ class NativeHud : public QObject {
     QString m_songOverviewScope;
     QString m_songOverviewVideo;
     QString m_songOverviewPoster;
-    bool m_songOverviewShowComments = false;
+    bool m_songOverviewNeedsAlbum = false;
+    bool m_songOverviewAlbumRequested = false;
     QJsonObject m_lyricsDocument;
     QJsonObject m_lyricsColors;
     QJsonObject m_lyricsColorFrom;
@@ -593,7 +594,7 @@ class NativeHud : public QObject {
     void albumTrackList(double x, double width);
     void songDetailTabs(double x, double width, bool comments, bool album);
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
-    void songDetailText(const QString &value, const QRectF &viewport, bool copy);
+    void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
     QString songOverviewScope(const QJsonObject &track) const;
     void prepareSongOverview(const QJsonObject &track);

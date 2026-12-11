@@ -1240,8 +1240,7 @@ void NativeHud::action(QString value) {
         const auto &track = m_music->current;
         if (PlatformFeatures::PagedSongDetail && !m_responsive.compact() && !lyricsMode && !commentsMode &&
             modal.isEmpty() && frame["mode"] == "detail" && tab == "overview" &&
-            m_songOverviewScope == songOverviewScope(track) && !m_songOverviewVideo.isEmpty() &&
-            !m_host->image(m_songOverviewPoster).isNull()) {
+            m_songOverviewScope == songOverviewScope(track) && !m_songOverviewVideo.isEmpty()) {
             emit songMvRequested(track, m_songOverviewVideo);
         }
         return;
@@ -1875,6 +1874,21 @@ void NativeHud::action(QString value) {
                     music.play(false);
                 }
             }
+        }
+        return;
+    }
+    if (value == "song-detail:close") {
+        if (commentsMode) {
+            playSurfaceSound(false);
+        }
+        commentsMode = false;
+        tab = "overview";
+        playlistSearchActive = false;
+        detailQuery.clear();
+        if (music.directory && music.directory->item["key"] != "playback:queue") {
+            music.showDirectoryInfo();
+        } else {
+            action("back");
         }
         return;
     }

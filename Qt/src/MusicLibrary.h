@@ -226,7 +226,7 @@ class MusicLibrary : public QObject {
     void navigateDirectory(int step, QString axis = {});
     void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
     void setDirectorySort(QString field, bool descending);
-    void showDirectoryInfo();
+    void showDirectoryInfo(bool refreshPlaylist = true);
     void returnToDirectory();
     void leaveDirectory(bool restore = true);
     void followPlayback(QJsonObject track, bool showDetails = true);
@@ -362,6 +362,7 @@ class MusicLibrary : public QObject {
         int sourceLane = 0;
         bool needsRevalidation = false;
         ArchivePlaylistState retryState = ArchivePlaylistState::None;
+        bool refreshing = false;
     };
     bool m_desktopArchiveEnabled = false;
     bool m_archiveRefreshScheduled = false;
@@ -398,6 +399,7 @@ class MusicLibrary : public QObject {
         bool cyclic = false;
         bool explicitSelection = false;
         QJsonObject playbackSong;
+        QJsonObject preferredTrack;
     };
     std::optional<ArchiveTrackRequest> m_archivePendingTrack;
     QString m_archivePlaybackKey;
@@ -431,6 +433,8 @@ class MusicLibrary : public QObject {
     void loadArchiveColumn(const QString &key, bool refresh = false);
     void finishArchiveLoad(const QString &key, quint64 request, MusicReply reply);
     void loadRestoredArchiveDetails();
+    bool refreshArchivePlaylistForUse(bool play, const QJsonObject &preferredTrack = {});
+    void playDirectoryItems(bool includeAllSongSources = false);
     void advanceArchiveTrackPage();
     StorageCoordinator m_storage;
     struct SearchPage {
@@ -464,7 +468,9 @@ class MusicLibrary : public QObject {
 
     void maintainSearchIndex();
     void resetSearchIndex();
-    void scheduleSearchIndex(int delay = 1500);
+    static constexpr int SearchIndexPlaylistPage = 30;
+    static constexpr int IndexDelayMs = 5000;
+    void scheduleSearchIndex(int delay = IndexDelayMs);
     void advanceSearchIndex();
     void addSearchCollections(const QJsonArray &items);
     void refreshSearchCollection(const QJsonObject &item, bool remove = false);

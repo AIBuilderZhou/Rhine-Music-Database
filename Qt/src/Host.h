@@ -189,6 +189,7 @@ class Host : public QObject {
         quint64 diskGeneration = 0;
         int cacheRevision = 0;
         bool bypassCache = false;
+        bool searchIndexCache = false;
 #ifdef Q_OS_IOS
         bool retriedAfterDisconnect = false;
 #endif

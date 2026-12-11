@@ -9,9 +9,8 @@
 #include <limits>
 
 namespace {
-constexpr int IndexDelayMs = 1500;
-constexpr int IndexPageSize = 100;
-constexpr int InitialPlaylistTracks = 30;
+constexpr int IndexPageSize = 40;
+constexpr int IndexCacheDelayMs = 200;
 constexpr int IndexRetryMs = 30000;
 const QStringList OnlineKinds{"song", "album", "playlist", "artist"};
 
@@ -329,7 +328,7 @@ void MusicLibrary::maintainSearchIndex() {
     m_searchIndexAccount = account;
     m_searchIndexPlaylistsPending = playlists;
     m_searchIndexAlbumsPending = albums;
-    scheduleSearchIndex();
+    scheduleSearchIndex(1500);
 }
 
 void MusicLibrary::scheduleSearchIndex(int delay) {
@@ -452,8 +451,8 @@ void MusicLibrary::advanceSearchIndex() {
         if (entry.ids.isEmpty()) {
             operation = "detail";
             auto item = entry.item;
-            if (item["kind"] == "playlist" && entry.retryAt == 0) {
-                item["archiveTrackLimit"] = InitialPlaylistTracks;
+            if (item["kind"] == "playlist") {
+                item["archiveTrackLimit"] = SearchIndexPlaylistPage;
             }
             args = {item};
         } else {
@@ -521,9 +520,9 @@ void MusicLibrary::advanceSearchIndex() {
                     m_searchCollections[key].retryAt = retryAt;
                 }
             }
-            scheduleSearchIndex(limited || retryAfter > 0 ? std::max(IndexRetryMs, retryAfter)
-                                                          : IndexDelayMs);
+            const int nextDelay = success && reply.fromCache ? IndexCacheDelayMs : IndexDelayMs;
+            scheduleSearchIndex(limited || retryAfter > 0 ? std::max(IndexRetryMs, retryAfter) : nextDelay);
             publishSearchIndex();
         },
-        alive, refresh);
+        alive, refresh, MusicApi::Cache::SearchIndex);
 }

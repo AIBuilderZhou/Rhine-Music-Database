@@ -1986,6 +1986,12 @@ MusicLibrary::QueueSource MusicLibrary::directorySource() const {
 
 /** 一键播放 */
 void MusicLibrary::playDirectory(bool includeAllSongSources) {
+    if (!refreshArchivePlaylistForUse(true)) {
+        playDirectoryItems(includeAllSongSources);
+    }
+}
+
+void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
     m_sourcePlayback.reset();
     if (directory && directory->artistSongsPaged && directory->artistSongsMore) {
         directory->playArtistWhenLoaded = true;

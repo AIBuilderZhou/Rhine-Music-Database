@@ -25,7 +25,7 @@ class CommentsController : public QObject {
     void loadMoreReplies(const QString &commentId);
     void ensureAvatar(const QString &url);
     QString avatar(const QString &url) const;
-    QString hotExcerpt(const QJsonObject &track) const;
+    QString hotExcerpt(const QJsonObject &track, const std::function<bool(const QString &)> &fits = {}) const;
     QJsonObject state() const;
 
     static QString trackKey(const QJsonObject &track);
