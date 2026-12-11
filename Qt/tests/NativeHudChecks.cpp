@@ -38,6 +38,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1395,6 +1396,212 @@ bool checkPlayButtonStyles(Glyphs &glyphs) {
 }
 
 /** 验证同一展示组件在嵌入与浮窗组合下的交互边界，不复制绘制实现。 */
+// ===== issue #149 播放條控件排布（第二段）=====
+namespace {
+struct PlayerBarBox {
+    QString action;
+    QRectF rect;
+};
+QRectF playerBarHitRect(const QJsonObject &hit) {
+    return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
+}
+QRectF playerBarTextRect(Glyphs &glyphs, const QJsonArray &command) {
+    const auto size = command.at(4).toDouble();
+    const auto weight = command.at(5).toString();
+    const auto width = glyphs.width(command.at(1).toString(), size, weight);
+    return {command.at(2).toDouble(), command.at(3).toDouble(), width, size};
+}
+double playerBarOverlap(const QRectF &a, const QRectF &b) {
+    const auto intersection = a.intersected(b);
+    if (intersection.isEmpty()) {
+        return 0.;
+    }
+    return intersection.width() * intersection.height();
+}
+} // namespace
+
+bool checkPlayerBarControlLayout(Glyphs &glyphs) {
+    PlayerBar::State state;
+    state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
+    state.artist = "塞壬唱片-MSR";
+    state.album = "孤星";
+    state.hasTrack = true;
+    state.canLike = true;
+    state.likeKnown = true;
+    state.musicVideo = true;
+    state.seekable = true;
+    state.applicationVolume = true;
+    state.volume = .72;
+    state.mode = "one";
+    state.durationMs = 195000;
+    state.positionMs = 0;
+
+    const auto transport = QStringList{"player:prev", "player:toggle", "player:next"};
+    const auto companions = QStringList{"player:mv", "player:sleep-timer"};
+    const auto widthList = QVector<double>{1122.3, 1238., 1344., 1492., 1920.};
+
+    const auto evaluate = [&](bool glass, double width, bool verbose) -> QPair<bool, QString> {
+        const QRectF row(0., 1080. - PlayerBar::RowHeight, width, PlayerBar::RowHeight);
+        const auto drawing =
+            glass ? PlayerBar::renderGlassControls(state, row, true, glyphs, 10., {}, {}, {})
+                  : PlayerBar::render(state, row, true, glyphs);
+        QVector<PlayerBarBox> transportBoxes;
+        QVector<PlayerBarBox> companionBoxes;
+        QVector<PlayerBarBox> lyricBoxes;
+        bool lyricsButton = false;
+        for (const auto &value : drawing.hits) {
+            const auto hit = value.toObject();
+            const auto action = hit["action"].toString();
+            const auto rect = playerBarHitRect(hit);
+            if (transport.contains(action)) {
+                transportBoxes.append({action, rect});
+            } else if (companions.contains(action)) {
+                companionBoxes.append({action, rect});
+            } else if (action == "player:lyrics") {
+                lyricBoxes.append({action, rect});
+                // 曲名資訊區的歌詞熱區寬度遠大於按鈕，48x48 才是「词」按鈕。
+                if (std::abs(rect.width() - 48.) < .01 && std::abs(rect.height() - 48.) < .01) {
+                    lyricsButton = true;
+                }
+            }
+        }
+        bool mv = false;
+        bool sleep = false;
+        for (const auto &box : companionBoxes) {
+            mv = mv || box.action == "player:mv";
+            sleep = sleep || box.action == "player:sleep-timer";
+        }
+        QStringList failures;
+        // A1：中央播放鍵命中區不得與右側附加控件或任一個歌詞熱區相交。
+        for (const auto &left : transportBoxes) {
+            for (const auto &right : companionBoxes + lyricBoxes) {
+                if (playerBarOverlap(left.rect, right.rect) > .5) {
+                    failures.append(QString("%1×%2").arg(left.action, right.action));
+                }
+            }
+        }
+        // A2：右側附加控件彼此（含歌詞按鈕）不得相交。
+        QVector<PlayerBarBox> rightSide = companionBoxes;
+        if (lyricsButton) {
+            for (const auto &box : lyricBoxes) {
+                if (std::abs(box.rect.width() - 48.) < .01) {
+                    rightSide.append(box);
+                }
+            }
+        }
+        for (int i = 0; i < rightSide.size(); ++i) {
+            for (int j = i + 1; j < rightSide.size(); ++j) {
+                if (playerBarOverlap(rightSide.at(i).rect, rightSide.at(j).rect) > .5) {
+                    failures.append(QString("%1×%2").arg(rightSide.at(i).action, rightSide.at(j).action));
+                }
+            }
+        }
+        // A3：用實際字形寬度量測 MV / 歌詞文字盒，不得壓到時長文字盒或中央播放鍵。
+        QStringList clockTexts;
+        QRectF mvText;
+        QRectF lyricText;
+        QRectF clockUnion;
+        for (const auto &value : drawing.commands) {
+            const auto command = value.toArray();
+            if (command.at(0).toString() != "text") {
+                continue;
+            }
+            const auto text = command.at(1).toString();
+            if (text == "MV") {
+                mvText = playerBarTextRect(glyphs, command);
+            } else if (text == "词") {
+                lyricText = playerBarTextRect(glyphs, command);
+            } else if (QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(text).hasMatch()) {
+                clockTexts.append(text);
+                const auto rect = playerBarTextRect(glyphs, command);
+                clockUnion = clockUnion.isNull() ? rect : clockUnion.united(rect);
+            }
+        }
+        const auto centerX = row.center().x();
+        const auto clockWidth = 50. + 22. * (glyphs.textScale() - 1.);
+        const auto transportRight = glass ? centerX + 78. : centerX + 110. + clockWidth;
+        if (!mvText.isNull() && !clockUnion.isNull() && playerBarOverlap(mvText, clockUnion) > .5) {
+            failures.append(QStringLiteral("MV文字×时長文字"));
+        }
+        if (!lyricText.isNull() && !clockUnion.isNull() && playerBarOverlap(lyricText, clockUnion) > .5) {
+            failures.append(QStringLiteral("词文字×时長文字"));
+        }
+        if (!mvText.isNull() && mvText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("MV文字越過transportRight"));
+        }
+        if (!lyricText.isNull() && lyricText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("词文字越過transportRight"));
+        }
+        // A4：可見性門檻（非透明 mv=true）：>=1492 三者必須都在，1122.3 三者必須都不在。
+        QRectF infoLyricsRect;
+        for (const auto &box : lyricBoxes) {
+            if (box.rect.width() > 48.5 && infoLyricsRect.isNull()) {
+                infoLyricsRect = box.rect;
+            }
+        }
+        const auto infoLyrics = !infoLyricsRect.isNull();
+        QStringList expectFailures;
+        if (width >= 1492. - .01) {
+            if (!mv) {
+                expectFailures.append(QStringLiteral("缺MV"));
+            }
+            if (!sleep) {
+                expectFailures.append(QStringLiteral("缺睡眠定時"));
+            }
+            if (!lyricsButton) {
+                expectFailures.append(QStringLiteral("缺歌詞按鈕"));
+            }
+        }
+        const auto narrowLimit = glass ? 1074. : 1238.;
+        if (width < narrowLimit - .5 && (mv || lyricsButton || sleep)) {
+            expectFailures.append(QStringLiteral("窄寬度仍畫右側控件"));
+        }
+        if (!infoLyrics) {
+            expectFailures.append(QStringLiteral("曲名資訊區歌詞熱區消失"));
+        }
+        failures += expectFailures;
+        if (verbose || !failures.isEmpty()) {
+            qInfo().noquote() << "[playerbar-geometry] glass=" << (glass ? 1 : 0) << "w=" << width
+                              << "mv=" << (mv ? 1 : 0) << "sleep=" << (sleep ? 1 : 0)
+                              << "lyricBtn=" << (lyricsButton ? 1 : 0) << "infoLyrics=" << (infoLyrics ? 1 : 0)
+                              << "mvTextW=" << QString::number(mvText.width(), 'f', 2) << "ciTextW="
+                              << QString::number(lyricText.width(), 'f', 2) << "transportRight="
+                              << QString::number(transportRight, 'f', 2) << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << "," << QString::number(infoLyricsRect.width(), 'f', 1) << "] overlaps=" << failures.size()
+                              << (failures.isEmpty() ? "PASS" : "FAIL")
+                              << (failures.isEmpty() ? QString() : failures.join(QLatin1Char(',')));
+        }
+        return {failures.isEmpty(), failures.join(QLatin1Char(','))};
+    };
+
+    bool ok = true;
+    for (const bool glass : {false, true}) {
+        for (const auto width : widthList) {
+            const auto result = evaluate(glass, width, true);
+            if (!result.first) {
+                qCritical() << "Player bar accessory overlaps at" << width << (glass ? "glass" : "embedded")
+                            << result.second;
+                ok = false;
+            }
+        }
+    }
+    // 掃描 1024..1920 step 8 找第一個失敗寬度（非透明、mv=1，最容易踩線的組合）。
+    double firstFailure = -1.;
+    for (double width = 1024.; width <= 1920. + .01; width += 8.) {
+        if (!evaluate(false, width, false).first) {
+            firstFailure = width;
+            break;
+        }
+    }
+    qInfo().noquote() << "[playerbar-geometry] scan 1024..1920 step 8 firstFailure="
+                      << (firstFailure < 0. ? QStringLiteral("none") : QString::number(firstFailure));
+    if (firstFailure >= 0.) {
+        qCritical() << "Player bar accessory overlap reappeared at width" << firstFailure;
+        ok = false;
+    }
+    return ok;
+}
+// ===== end issue #149 =====
+
 bool checkPlayerBar(Glyphs &glyphs) {
     PlayerBar::State state;
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
@@ -8333,6 +8540,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
     ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
+
+    // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
+    ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {

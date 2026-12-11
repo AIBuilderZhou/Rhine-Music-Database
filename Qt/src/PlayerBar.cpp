@@ -376,14 +376,28 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     song(paint, state, row.x() + 28, row, songWidth, cornerRadius);
     const auto centerY = row.center().y();
     favorite(paint, state, favoriteX, centerY);
-    paint.controls(state, center, centerY, cornerRadius > 0.);
+    const bool glass = cornerRadius > 0.;
+    paint.controls(state, center, centerY, glass);
+    // 中央播放键与时长的右边界；右侧附加控件只用固定偏移排布，窗口不够宽时会压到
+    // 播放键、时长或彼此叠印（#149），因此逐个判断是否与中央区相交，放不下就不画。
+    const double clockWidth = 50. + 22. * (paint.glyphs.textScale() - 1.);
+    const double transportRight = glass ? center + 78. : center + 110. + clockWidth;
+    const auto clearsTransport = [transportRight](double x, double halfWidth) {
+        return x - halfWidth >= transportRight + 12.;
+    };
     const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
-    sleepTimer(paint, state, lyricsX - 58, centerY);
-    lyrics(paint, state, lyricsX, centerY);
+    if (clearsTransport(lyricsX - 58, 26.)) {
+        sleepTimer(paint, state, lyricsX - 58, centerY);
+    }
+    if (clearsTransport(lyricsX, 10.)) {
+        lyrics(paint, state, lyricsX, centerY);
+    }
     if (state.musicVideo) {
         const auto mvX = row.right() - 435;
-        paint.centeredLabel("MV", {mvX, centerY}, 15, "regular");
-        paint.hit({mvX - 24, centerY - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
+        if (clearsTransport(mvX, 12.)) {
+            paint.centeredLabel("MV", {mvX, centerY}, 15, "regular");
+            paint.hit({mvX - 24, centerY - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
+        }
     }
     playbackMode(paint, state, row.right() - 380, centerY);
 }
