@@ -13,6 +13,19 @@ bool NativeScene::detailSettled() const {
            (m_reduced || m_decryption.settled()) && themeSettled();
 }
 
+bool NativeScene::archiveOverviewBreathingOnly() const {
+    constexpr double motionThreshold = .002;
+    const bool previewSettled =
+        std::all_of(m_archivePreviewLifts.cbegin(), m_archivePreviewLifts.cend(), [](const auto &lift) {
+            return std::abs(lift.velocity) <= motionThreshold;
+        });
+    return m_mode == "archive" && m_archiveOverviewTarget && m_archiveOverviewCamera >= .998 &&
+           !m_holding && !m_momentum && !m_archiveLaneDirect && !m_archiveRacksDropping &&
+           previewSettled && m_returning.isEmpty() && m_pulses.isEmpty() &&
+           std::abs(m_columnCamera.velocity) <= motionThreshold && std::abs(m_rail.velocity) <= motionThreshold &&
+           std::abs(m_actor.lift.velocity) <= motionThreshold && themeSettled();
+}
+
 QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
     if (!ready()) {
         return {};

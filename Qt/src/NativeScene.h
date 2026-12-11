@@ -39,6 +39,7 @@ class NativeScene {
     bool viewerOpen() const;
     bool viewerTargetVisible() const;
     bool detailSettled() const;
+    bool archiveOverviewBreathingOnly() const;
     bool themeSettled() const {
         return m_theme.settled(m_clock);
     }

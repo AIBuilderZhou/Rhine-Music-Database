@@ -689,6 +689,9 @@ void Engine::wake(WakeSource source) {
     const auto now = clock.elapsed();
     if (source == WakeSource::Input || source == WakeSource::HudInput || source == WakeSource::ArchiveMotion) {
         m_lastInput = now;
+        if (timer.isActive() && m_archiveOverview && timer.interval() == 33 && frameIntervalMs() <= 0) {
+            timer.start(0);
+        }
     }
     if (source == WakeSource::Input) {
         // 竖屏详情的输入只操作 HUD，不能反复重置镜头收束计数。
@@ -1128,6 +1131,12 @@ void Engine::tick() {
         intervalMs = int(qMax<qint64>(1, remainingNs / 1000000));
     }
     if (rotationOnly) {
+        intervalMs = 33;
+    }
+    if (compact && m_archiveOverview && now - m_lastInput >= 750 && !m_pressed &&
+        !inputPending && !hudTransition && !app->hud.animating(m_animationTime) &&
+        scene.archiveOverviewBreathingOnly()) {
+        // 只剩资料库呼吸时降低出图节奏，输入和惯性阶段仍用原有帧调度。
         intervalMs = 33;
     }
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
