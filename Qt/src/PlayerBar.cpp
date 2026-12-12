@@ -45,6 +45,19 @@ void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, 
     commands.append(QJsonArray{"restore"});
 }
 
+void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color) {
+    static const QString path = "M 0 11 L -12 -1 L -12 -8 L -7 -13 L -2 -13 L 0 -10 "
+                                "L 2 -13 L 7 -13 L 12 -8 L 12 -1 Z";
+    commands.append(QJsonArray{"save"});
+    commands.append(QJsonArray{"translate", center.x(), center.y() + 1});
+    if (liked) {
+        commands.append(QJsonArray{"fill-path", path, color});
+    } else {
+        commands.append(QJsonArray{"path", path, 1.5, color, QJsonArray{}, 0});
+    }
+    commands.append(QJsonArray{"restore"});
+}
+
 namespace {
 QString clock(double milliseconds) {
     const auto seconds = int(std::max(0.0, milliseconds) / 1000);
@@ -241,12 +254,7 @@ void timeline(Painter &paint, const State &state, QRectF row) {
 
 // 附加操作与播放键共用行中心，图标采用相同的细线、直角和倒角语言。
 void favorite(Painter &paint, const State &state, double x, double y) {
-    paint.drawing.commands.append(QJsonArray{"save"});
-    paint.drawing.commands.append(QJsonArray{"translate", x, y + 1});
-    paint.path("M 0 11 L -12 -1 L -12 -8 L -7 -13 L -2 -13 L 0 -10 "
-               "L 2 -13 L 7 -13 L 12 -8 L 12 -1 Z",
-               state.likeKnown ? paint.ink : paint.muted, state.liked);
-    paint.drawing.commands.append(QJsonArray{"restore"});
+    appendFavoriteIcon(paint.drawing.commands, {x, y}, state.liked, state.likeKnown ? paint.ink : paint.muted);
     if (state.canLike) {
         const auto label = state.liked ? QStringLiteral("取消喜欢当前歌曲")
                                        : QStringLiteral("喜欢当前歌曲");

@@ -3,6 +3,7 @@
 #include "DiscoverArtwork.h"
 #include "MusicData.h"
 #include "PlatformFeatures.h"
+#include "PlayerBar.h"
 #include "ProviderRegistry.h"
 #include "SongDetailCard.h"
 #include <QPointer>
@@ -375,12 +376,10 @@ void NativeHud::songAlbumPanel(double x, double width) {
     constexpr double listTop = 612;
     constexpr double listBottom = 945;
     const double coverSize = std::min(212., width * 0.37);
-    const QRectF coverBounds(x + width - coverSize, 323, coverSize, coverSize);
+    const QRectF coverBounds(x + width - coverSize, 282, coverSize, coverSize);
     const double textWidth = coverBounds.left() - x - 24;
     const auto album = item["album"].toString();
     limited(album.isEmpty() ? QStringLiteral("专辑信息") : album, x, 282, 30, textWidth, "bold");
-    songDetailLink({"在资料库打开", "music:open-album"}, coverBounds.left(), 288,
-                   std::min(14., 17. / textScale()), coverSize - 48);
     if (!m_songAlbumArtwork) {
         m_songAlbumArtwork = new DiscoverArtwork(m_host, this);
     }
@@ -405,6 +404,8 @@ void NativeHud::songAlbumPanel(double x, double width) {
     } else if (coverUrl.isEmpty() && !loadingAlbum) {
         centeredText("暂无封面", coverBounds.center().x(), coverBounds.center().y(), 12, "regular", true);
     }
+    songDetailLink({"在资料库打开", "music:open-album"}, coverBounds.left(), coverBounds.bottom() + 12,
+                   std::min(14., 17. / textScale()), coverSize);
     const auto artist = item["artist"].toString();
     const auto date = item["date"].toString();
     QStringList metadata;
@@ -689,9 +690,6 @@ void NativeHud::detail(double width, double opacity) {
             const auto remaining = (1 - percent) * (1 - percent) * (1 - percent);
             pageOffset = m_songPageDirection * 14 * remaining;
             songDetailTabs(bounds, x, music.commentsAvailable(), albumAvailable);
-            const auto closeX = x + usable - 44;
-            text("×", closeX + 12, 273, std::min(24., 30. / textScale()), "demibold");
-            hit(closeX, 265, 44, 44, "song-detail:close", "关闭歌曲详情");
             pageViewport = {bounds.x(), 263, bounds.width(), bounds.bottom() - 263};
             pageFirstHit = hits.size();
             save();
@@ -847,20 +845,14 @@ void NativeHud::detail(double width, double opacity) {
         return;
     }
     if (paged) {
-        limited("ID · " + card.id, x, 283, 11, usable - 92);
-        const auto closeX = x + usable - 44;
+        limited("ID · " + card.id, x, 283, 11, usable - (canLike ? 48 : 0));
         rule(x, 314, usable, 0.22);
         if (canLike) {
-            save();
-            translate(closeX - 22, 291);
-            const QString heart = "M 0 9 L -9 0 C -15 -7 -5 -13 0 -6 C 5 -13 15 -7 9 0 Z";
-            if (liked) {
-                op({"fill-path", heart, ink()});
-            } else {
-                op({"path", heart, 1.5, ink()});
+            const auto likeX = x + usable - 40;
+            if (!m_contentSink) {
+                PlayerBar::appendFavoriteIcon(commands, {likeX + 20, 291.5}, liked, ink());
             }
-            restore();
-            hit(closeX - 42, 273, 40, 37, "music:like", liked ? "取消喜欢" : "喜欢");
+            hit(likeX, 273, 40, 37, "music:like", liked ? "取消喜欢" : "喜欢");
         }
         const auto bodyTop = SongDetailCard::paintOverview(card, canvas);
         songOverviewBody(item, {x, bodyTop, usable, 898 - bodyTop});

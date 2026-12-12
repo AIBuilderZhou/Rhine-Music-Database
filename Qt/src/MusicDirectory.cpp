@@ -609,10 +609,10 @@ void MusicLibrary::showDirectoryInfo(bool refreshPlaylist) {
     }
 }
 
-/** 歌曲详情归位保留当前身份和物理槽位，只有目录资料页需要恢复歌曲选择。 */
-void MusicLibrary::returnToDirectory() {
+/** 返回资料库时保留当前歌曲与物理槽位，旧资料页可沿用目录详情入口。 */
+void MusicLibrary::returnToDirectory(bool allowCollectionDetails) {
     if (directory) {
-        if (!archiveViewing() && directory->item["key"] != "playback:queue") {
+        if (allowCollectionDetails && !archiveViewing() && directory->item["key"] != "playback:queue") {
             if (!directoryInfo) {
                 showDirectoryInfo();
             } else {

@@ -56,6 +56,7 @@ constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
+void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color);
 Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
                             double cornerRadius, const QJsonArray &muted, const QJsonArray &line,
                             const QJsonArray &accent);

@@ -72,10 +72,9 @@ void NativeHud::commentsPanel(double x, double width) {
     }
     const auto sourceHeadWidth = m_glyphs->width(sourceHead, 18, "demibold");
     const double sourceY = PlatformFeatures::PagedSongDetail ? 288 : 358;
-    const double sourceWidth = PlatformFeatures::PagedSongDetail ? width - 52 : width;
     text(sourceHead, x, sourceY, 18, "demibold");
     if (!sourceRest.isEmpty()) {
-        text(fit(sourceRest, 18, sourceWidth - sourceHeadWidth - 12), x + sourceHeadWidth + 6, sourceY, 18,
+        text(fit(sourceRest, 18, width - sourceHeadWidth - 12), x + sourceHeadWidth + 6, sourceY, 18,
              "regular", 0, secondary);
     }
 

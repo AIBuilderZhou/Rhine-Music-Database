@@ -1916,22 +1916,17 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (value == "song-detail:close") {
-        if (commentsMode) {
-            playSurfaceSound(false);
-        }
-        commentsMode = false;
-        tab = "overview";
-        playlistSearchActive = false;
-        detailQuery.clear();
-        if (music.directory && music.directory->item["key"] != "playback:queue") {
-            music.showDirectoryInfo();
-        } else {
-            action("back");
-        }
-        return;
-    }
     if (value == "back") {
+        const bool pagedSong = PlatformFeatures::PagedSongDetail && !m_responsive.compact() &&
+                               frame["mode"] == "detail" && music.current["kind"] == "song" && !lyricsMode;
+        if (pagedSong) {
+            if (commentsMode) {
+                playSurfaceSound(false);
+            }
+            tab = "overview";
+            m_songTextScroll = 0;
+            m_songTrackScroll = 0;
+        }
         lyricsMode = false;
         suspendLyricsControls();
         commentsMode = false;
@@ -1946,7 +1941,7 @@ void NativeHud::action(QString value) {
         }
         if (music.directory) {
             if (frame["mode"] == "detail") {
-                music.returnToDirectory();
+                music.returnToDirectory(!pagedSong);
             } else {
                 music.leaveDirectory();
             }
@@ -2428,10 +2423,6 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         } else if (modal == "menu-bar-lyrics") {
             action("menu-bar-lyrics:back");
 #endif
-        } else if (modal.isEmpty() && PlatformFeatures::PagedSongDetail && !m_responsive.compact() &&
-                   frame["mode"] == "detail" && m_music->current["kind"] == "song" && !lyricsMode &&
-                   (commentsMode || tab == "history")) {
-            action(commentsMode ? "comments:close" : "tab:overview");
         } else if (modal.isEmpty()) {
             const bool returnToPlaying = frame["mode"] == "archive" && !lyricsMode && !commentsMode &&
                                          m_music->archiveCanReturnToPlaybackSource();

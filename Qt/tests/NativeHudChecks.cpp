@@ -1309,10 +1309,13 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             return false;
         }
         const auto artwork = artworkBounds(albumCover);
+        const auto albumLink = getHit(hud.hits, "music:open-album");
         if (artwork.isEmpty() || !artworkBounds(trackCover).isEmpty() ||
-            artwork.left() <= hud.m_songTextViewport.right() || artwork.bottom() >= 555 ||
+            artwork.left() <= hud.m_songTextViewport.right() || artwork.top() >= 323 ||
+            albumLink["y"].toDouble() <= artwork.bottom() ||
+            albumLink["y"].toDouble() + albumLink["height"].toDouble() >= 555 ||
             !qFuzzyCompare(artwork.width() / artwork.height(), 320. / 240.)) {
-            qCritical() << "Album cover is missing, distorted or overlaps the album text";
+            qCritical() << "Album cover or library link overlaps the text or track list";
             return false;
         }
         const QRectF listBounds = hud.m_songTrackViewport;
@@ -1364,10 +1367,13 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             return false;
         }
         hud.reduced = true;
+        QString escapeMode;
+        QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &mode) {
+            escapeMode = mode;
+        });
         hud.key("Escape", false);
-        hud.draw(glassFrame, 1920, 53);
-        if (hud.tab != "overview" || hud.animating(53) || !hasAction(hud.hits, "music:play")) {
-            qCritical() << "Reduced-motion escape did not return to the song overview immediately";
+        if (escapeMode != "archive" || music.directoryInfo || hud.tab != "overview") {
+            qCritical() << "Escape from the album tab did not return to the library";
             return false;
         }
         hud.action("tab:history");
@@ -1415,7 +1421,7 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     auto manifests = previous;
     manifests.append(QJsonObject{{"manifest", QJsonObject{{"id", provider},
         {"display", QJsonObject{{"name", "Overview fixture"}}},
-        {"capabilities", QJsonObject{{"mv", true}}},
+        {"capabilities", QJsonObject{{"mv", true}, {"mutations", QJsonObject{{"likeSong", true}}}}},
         {"operations", QJsonObject{{"mv", true}, {"mvVersions", true}, {"comments", true}}}}}});
     registry.load(root, manifests);
     MusicLibrary music(&host, content);
@@ -1579,19 +1585,27 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         qCritical() << "The second song did not load its hot comment preview";
         return false;
     }
-    const auto recordClose = getHit(hud.hits, "song-detail:close");
+    const auto toggleLike = getHit(hud.hits, "music:like");
+    const auto right = hud.detailBounds(1920).right() - 24;
+    if (hasAction(hud.hits, "song-detail:close") || hasHudText(hud, "×") ||
+        !qFuzzyCompare(toggleLike["x"].toDouble() + toggleLike["width"].toDouble(), right)) {
+        qCritical() << "Song overview must place its favorite control at the right edge";
+        return false;
+    }
     hud.action("tab:history");
     draw();
-    const auto albumClose = getHit(hud.hits, "song-detail:close");
+    if (hasAction(hud.hits, "song-detail:close") || hasHudText(hud, "×")) {
+        qCritical() << "Album tab must not show a close control";
+        return false;
+    }
     hud.action("tab:overview");
     hud.action("tab:comments");
     if (!wait([&] { return music.comments.status == "ready"; })) {
         return false;
     }
-    const auto commentsClose = getHit(hud.hits, "song-detail:close");
-    if (recordClose["label"] != "关闭歌曲详情" || recordClose != albumClose || recordClose != commentsClose ||
-        hasAction(hud.hits, "comments:close")) {
-        qCritical() << "All three song detail pages must share the same close control";
+    if (hasAction(hud.hits, "song-detail:close") || hasAction(hud.hits, "comments:close") ||
+        hasHudText(hud, "×")) {
+        qCritical() << "Comments tab must not show a close control";
         return false;
     }
     hud.action("comments:sort:new");
@@ -1624,10 +1638,22 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
     }
     music.directory = std::make_shared<MusicDirectory>();
     music.directory->item = MusicData::item("playlist", "85", "原歌单", {}, provider);
-    hud.action("song-detail:close");
-    if (hud.commentsMode || !music.directoryInfo || music.current["id"] != "85") {
-        qCritical() << "The shared close control did not return directly to the original collection detail";
-        return false;
+    music.directory->songs.append(music.current);
+    const auto originalTrack = music.current["id"];
+    QString escapeMode;
+    QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &mode) {
+        escapeMode = mode;
+    });
+    for (const auto &tabRoute : {"tab:comments", "tab:history", "tab:overview"}) {
+        hud.action(tabRoute);
+        draw();
+        escapeMode.clear();
+        hud.key("Escape", false);
+        if (escapeMode != "archive" || hud.commentsMode || music.directoryInfo ||
+            music.current["id"] != originalTrack) {
+            qCritical() << "Escape must return from each song tab to the library" << tabRoute;
+            return false;
+        }
     }
     return true;
 }
@@ -4853,21 +4879,6 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     QString mode;
     QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &next) { mode = next; });
     hud.draw(detailFrame, 1920, 13.);
-    const auto close = getHit(hud.hits, PlatformFeatures::PagedSongDetail ? "song-detail:close" : "back");
-    if (close["label"] != "关闭歌曲详情" || close["x"].toDouble() < 1800. || hasAction(hud.hits, returnToPlaying)) {
-        return false;
-    }
-    hud.action(close["action"].toString());
-    if constexpr (PlatformFeatures::PagedSongDetail) {
-        if (mode != "detail" || !music.directoryInfo || music.current["title"] != "Playing collection") {
-            qCritical() << "Closing the song page did not return to its playlist detail";
-            return false;
-        }
-        hud.draw(detailFrame, 1920, 13.1);
-    } else if (mode != "archive") {
-        return false;
-    }
-    mode.clear();
     hud.key("Escape", false);
     // History points at a different track than playback when we leave this collection.
     if (mode != "archive" || !music.archiveSelectTrack(1, false) ||
@@ -6231,7 +6242,7 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
     };
     require(commentsEntry, "desktop comments entry");
     require(hud.commentsMode, "desktop mode");
-    require(hasAction(hud.hits, PlatformFeatures::PagedSongDetail ? "song-detail:close" : "comments:close"),
+    require(hasAction(hud.hits, "comments:close") == !PlatformFeatures::PagedSongDetail,
             "close hit");
     require(hasAction(hud.hits, "comments:sort:new"), "sort hit");
     require(hasAction(hud.hits, "comments:expand:1"), "expand hit");

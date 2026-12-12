@@ -232,7 +232,7 @@ class MusicLibrary : public QObject {
     void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
     void setDirectorySort(QString field, bool descending);
     void showDirectoryInfo(bool refreshPlaylist = true);
-    void returnToDirectory();
+    void returnToDirectory(bool allowCollectionDetails = true);
     void leaveDirectory(bool restore = true);
     void followPlayback(QJsonObject track, bool showDetails = true, bool trackChanged = false);
     bool archiveOverviewActive = false;
