@@ -22,6 +22,40 @@ namespace SettingsSchema {
 namespace {
 constexpr const char *On = "on";
 constexpr const char *Off = "off";
+constexpr auto PlaybackFirst = "playback-first";
+constexpr auto BrowseFirst = "browse-first";
+
+struct PlaybackPresetEntry {
+    const char *id;
+    const char *browseValue;
+};
+
+// 播放优先沿用各平台原有默认值。浏览优先按资料库操作定义八项偏好。
+constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
+    {"archive-disc-double-click-action", "play"},
+    {"archive-disc-action", "preview"},
+    {"archive-enter-action", "details"},
+    {ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalTracksValue},
+    {"archive-track-key-action", "preview"},
+    {"archive-column-key-action", "preview"},
+    {"archive-wheel-action", "preview"},
+    {"archive-drag-action", "preview"},
+};
+
+QString currentPlaybackPreset(const SettingsContext &context) {
+    bool matchesPlayback = true;
+    bool matchesBrowse = true;
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto &setting = *find(QLatin1String(entry.id));
+        const auto current = read(setting, context).canonical;
+        matchesPlayback &= current == resolvedDefault(setting, context);
+        matchesBrowse &= current == QLatin1String(entry.browseValue);
+        if (!matchesPlayback && !matchesBrowse) {
+            return QStringLiteral("custom");
+        }
+    }
+    return QLatin1String(matchesPlayback ? PlaybackFirst : BrowseFirst);
+}
 
 QVector<SettingChoice> onOffChoices() {
     return {{Off, QStringLiteral("关闭")}, {On, QStringLiteral("开启")}};
@@ -463,6 +497,9 @@ QString choiceLabel(const SettingDescriptor &descriptor, const SettingsContext &
             return choice.label;
         }
     }
+    if (descriptor.binding.kind == BindingKind::PlaybackPreset) {
+        return QStringLiteral("自定义");
+    }
     return value.canonical;
 }
 
@@ -788,6 +825,16 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
+        add({.id = "playback-preset",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::PlaybackPreset, .actionPrefix = "setting:playback-preset:"},
+             .order = 80,
+             .titleEn = "PRESET",
+             .titleZh = "预设",
+             .defaultValue = PlaybackFirst,
+             .choices = {{PlaybackFirst, QStringLiteral("播放优先")}, {BrowseFirst, QStringLiteral("浏览优先")}},
+             .visible = desktopHudVisible});
         add({.id = "single-play-mode",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -1275,6 +1322,21 @@ QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsConte
     return defaultFor(descriptor, context, {});
 }
 
+QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context) {
+    const bool browse = preset == QLatin1String(BrowseFirst);
+    if (!browse && preset != QLatin1String(PlaybackFirst)) {
+        return {};
+    }
+    QVector<QPair<QString, QString>> values;
+    values.reserve(std::size(PlaybackPresetEntries));
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto id = QLatin1String(entry.id);
+        const auto value = browse ? QString::fromLatin1(entry.browseValue) : resolvedDefault(*find(id), context);
+        values.append({id, value});
+    }
+    return values;
+}
+
 QString normalize(const SettingDescriptor &descriptor, const SettingsContext &context, const QString &raw) {
     const auto options = choices(descriptor, context);
     const auto fallback = defaultFor(descriptor, context, {});
@@ -1413,6 +1475,9 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
             value.raw = context.host->preference(descriptor.binding.preferenceKey);
         }
         break;
+    case BindingKind::PlaybackPreset:
+        value.raw = currentPlaybackPreset(context);
+        break;
     case BindingKind::Action:
     case BindingKind::CustomSection:
         return value;
@@ -1440,10 +1505,13 @@ QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext 
 }
 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context) {
+    return displayLabel(descriptor, context, read(descriptor, context));
+}
+
+QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value) {
     if (descriptor.kind == SettingKind::Action || descriptor.kind == SettingKind::Link) {
         return descriptor.actionLabel;
     }
-    auto value = read(descriptor, context);
     if (descriptor.id == "archive-disc-action" && !archiveDiscClickEnabled(context)) {
         value.canonical = QStringLiteral("preview");
     }

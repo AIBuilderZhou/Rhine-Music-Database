@@ -35,6 +35,7 @@
 #include <QJsonDocument>
 #include <QPainter>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -180,7 +181,7 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
          {
-             "lyrics-font-scale", "lyrics-blur",
+             "playback-preset", "lyrics-font-scale", "lyrics-blur",
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
              "cantonese-spelling",
 #endif
@@ -8969,6 +8970,96 @@ static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject 
     return true;
 }
 
+static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    using namespace SettingsSchema;
+    const auto *preset = find("playback-preset");
+    const SettingsContext context{.host = &host};
+    if (!preset || visible(*preset, context) != PlatformFeatures::desktopHudAvailable()) {
+        return false;
+    }
+    if (!visible(*preset, context)) {
+        return true;
+    }
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    // 复用测试进程的临时配置目录，验证真实偏好读写，无需启动播放服务。
+    const QScopedValueRollback offline(host.offline, false);
+    const auto hasPreset = [&](const QString &label) { return displayLabel(*preset, context) == label; };
+    if (!hasPreset(QStringLiteral("播放优先"))) {
+        return false;
+    }
+
+    hud.reduced = true;
+    hud.openModal("settings");
+    const QJsonObject frame{{"mode", "archive"}};
+    const auto draw = [&] { hud.draw(frame, 1920., 1.); };
+    draw();
+    hud.setSettingsSearch(QStringLiteral("预设"));
+    draw();
+    if (!hasAction(hud.hits, "settings:found:0")) {
+        return false;
+    }
+    hud.action("settings:found:0");
+    draw();
+    const auto presetHit = getHit(hud.hits, "expand:playback-preset");
+    const auto firstPlaybackHit = getHit(hud.hits, "expand:single-play-mode");
+    if (presetHit.isEmpty() || firstPlaybackHit.isEmpty() ||
+        presetHit["y"].toDouble() >= firstPlaybackHit["y"].toDouble()) {
+        return false;
+    }
+    hud.action("expand:playback-preset");
+    draw();
+    if (!hasAction(hud.hits, "setting:playback-preset:playback-first") ||
+        !hasAction(hud.hits, "setting:playback-preset:browse-first") ||
+        hasAction(hud.hits, "setting:playback-preset:custom")) {
+        return false;
+    }
+
+    hud.action("setting:single-play-mode:append");
+    hud.action("setting:playback-preset:browse-first");
+    const QPair<const char *, const char *> browseValues[]{
+        {"archive-disc-action", "preview"},
+        {"archive-disc-double-click-action", "play"},
+        {"archive-enter-action", "details"},
+        {"archive-arrow-keys", "vertical-tracks"},
+        {"archive-track-key-action", "preview"},
+        {"archive-column-key-action", "preview"},
+        {"archive-wheel-action", "preview"},
+        {"archive-drag-action", "preview"},
+    };
+    for (const auto &[id, value] : browseValues) {
+        if (host.preference(QLatin1String(id)) != QLatin1String(value) &&
+            read(*find(QLatin1String(id)), context).canonical != QLatin1String(value)) {
+            qCritical() << "浏览优先未应用设置" << id;
+            return false;
+        }
+    }
+    if (!hasPreset(QStringLiteral("浏览优先")) ||
+        hud.archiveDragAction() != MusicLibrary::TrackAction::Preview ||
+        enabled(*find("archive-disc-action"), context)) {
+        return false;
+    }
+    hud.action("setting:archive-wheel-action:play");
+    draw();
+    if (!hasPreset(QStringLiteral("自定义")) || !hasHudText(hud.commands, QStringLiteral("自定义"))) {
+        return false;
+    }
+    hud.action("setting:archive-wheel-action:preview");
+    if (!hasPreset(QStringLiteral("浏览优先"))) {
+        return false;
+    }
+    hud.action("setting:playback-preset:playback-first");
+    for (const auto &entry : browseValues) {
+        const auto &setting = *find(QLatin1String(entry.first));
+        if (read(setting, context).canonical != resolvedDefault(setting, context)) {
+            qCritical() << "播放优先未恢复平台默认值" << entry.first;
+            return false;
+        }
+    }
+    return hasPreset(QStringLiteral("播放优先")) && host.preference("single-play-mode") == "append" &&
+           enabled(*find("archive-disc-action"), context);
+}
+
 static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -10991,6 +11082,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--archive-disc-actions")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        if (!checkPlaybackPresets(host, glyphs, content)) {
+            qCritical() << "播放预设回归失败";
+            return 1;
+        }
         return checkArchiveTrackListPlayback(host, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {

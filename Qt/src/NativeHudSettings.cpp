@@ -193,11 +193,13 @@ SettingsCard::Model buildSettingsModel(const SettingsSchema::SettingsContext &co
                 row.descriptor = &descriptor;
                 row.value = SettingsSchema::read(descriptor, context);
                 row.title = SettingsSchema::displayTitle(descriptor, context);
-                row.label = SettingsSchema::displayLabel(descriptor, context);
+                row.label = SettingsSchema::displayLabel(descriptor, context, row.value);
                 row.choices = SettingsSchema::choices(descriptor, context);
-                row.targetValue = SettingsSchema::switchTarget(descriptor, context);
-                row.decrementValue = SettingsSchema::nextValue(descriptor, context, -1);
-                row.incrementValue = SettingsSchema::nextValue(descriptor, context, 1);
+                if (descriptor.kind == SettingsSchema::SettingKind::Stepper ||
+                    descriptor.kind == SettingsSchema::SettingKind::Slider) {
+                    row.decrementValue = SettingsSchema::nextValue(descriptor, context, -1);
+                    row.incrementValue = SettingsSchema::nextValue(descriptor, context, 1);
+                }
                 row.numericValues = numericValues(descriptor);
                 row.enabled = SettingsSchema::enabled(descriptor, context);
                 row.expanded = expandedId == descriptor.id && row.enabled;
@@ -1294,6 +1296,12 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     if (target == current.canonical) {
         return;
     }
+    if (descriptor->binding.kind == SettingsSchema::BindingKind::PlaybackPreset) {
+        for (const auto &[settingId, settingValue] : SettingsSchema::playbackPresetValues(value, context)) {
+            applySettingValue(settingId, settingValue);
+        }
+        return;
+    }
 
     // 主题需要同时更新缓存、磁盘与场景波形，不能只写偏好。
     if (id == "theme") {
@@ -1433,6 +1441,7 @@ void NativeHud::restoreSettingsDefaults() {
             descriptor.kind == SettingsSchema::SettingKind::Link ||
             descriptor.kind == SettingsSchema::SettingKind::Custom ||
             descriptor.binding.kind == SettingsSchema::BindingKind::CustomSection ||
+            descriptor.binding.kind == SettingsSchema::BindingKind::PlaybackPreset ||
             !SettingsSchema::visible(descriptor, context)) {
             continue;
         }
