@@ -134,7 +134,6 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     const bool useCoarseSpines = overview >= HideTitlesAt;
     const bool distant = overview >= DistantDetailAt;
     const bool showSpineTitles = showsArchiveSpineTitles() && (!useCoarseSpines || distant);
-    const bool useDistantRack = distant && !m_appearance.distantRack.isEmpty();
     // Freeze the near-to-far source before assigning any per-material draw buffers.
     const auto instanceBytes = drawBuffers.value(10);
     SceneDrawData glassInstances;
@@ -174,8 +173,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                         sizeof(float));
         }
     }
-    const auto rackDraws = useDistantRack ? QJsonArray{m_appearance.distantRack} : m_appearance.instances;
-    for (const auto &entry : rackDraws) {
+    // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
+    for (const auto &entry : m_appearance.instances) {
         auto draw = entry.toObject();
         const auto id = draw["id"].toInt();
         retained.insert(id);

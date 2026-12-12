@@ -80,10 +80,6 @@ void main() {
     velocityOut = vec4(v_velocity, 0.0, 1.0);
 #endif
 #endif
-    if (m.flags.x == 17.0) {
-        fragColor = archiveDistantRackColor(m, v_normal, v_theme, v_viewZ);
-        return;
-    }
     if (m.flags.x == 12.0) {
         vec2 indexUvFw = fwidth(v_uv);
         vec2 digitBaseUv = vec2((v_uv.x - 0.26) / (0.18 * 10.0), 1.0 - (v_uv.y - 0.24) / 0.52);

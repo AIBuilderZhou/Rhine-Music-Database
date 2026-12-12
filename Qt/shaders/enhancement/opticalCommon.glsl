@@ -66,12 +66,6 @@ vec3 linearColor(vec3 v) {
 }
 // 每个图块只存文字覆盖率。选中位与边缘淡出权重随实例提交，滚动高亮和淡出不触发图块重绘。
 #ifdef RHINE_SURFACE_FRAGMENT
-vec4 archiveDistantRackColor(Surface material, vec3 normal, float theme, float depth) {
-    float diffuse = max(dot(normalize(normal), normalize(vec3(-0.33, 0.86, 0.39))), 0.0);
-    vec3 paper = mix(material.color.rgb, material.darkColor.rgb, theme);
-    vec3 color = paper * (0.55 + 0.45 * diffuse);
-    return vec4(mix(color, g.fogColor.rgb, smoothstep(g.fog.x, g.fog.y, depth)), 1.0);
-}
 vec4 archiveHudColor(sampler2D atlas, float state, float fade, vec2 uv, float opacity) {
     float row = mod(floor(state + 0.5), 8.0);
     vec2 atlasSize = vec2(textureSize(atlas, 0));

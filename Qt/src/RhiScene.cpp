@@ -346,8 +346,6 @@ class Renderer {
     QRhiBuffer *globalBuffer = nullptr, *floor = nullptr, *coverPlane = nullptr, *musicLabelPlane = nullptr,
                *discBody = nullptr, *discHub = nullptr, *caseDecoration = nullptr,
                *caseLetteringFront = nullptr, *caseLetteringSpine = nullptr, *archiveSpinePlane = nullptr;
-    QRhiBuffer *distantRackBox = nullptr;
-    static constexpr int DistantRackVertexCount = 36;
     int glassSpineMesh = -1;
     QRhiTexture *glassAtlas = nullptr;
     QVector4D glassDiscPlane;
@@ -1644,35 +1642,6 @@ class Renderer {
         return buffer(QByteArray(reinterpret_cast<const char *>(vertices.data()), vertices.size() * 4),
                       QRhiBuffer::VertexBuffer);
     }
-    QRhiBuffer *makeDistantRackBox(const QJsonObject &shell) {
-        const auto low = vector(shell["minimum"]);
-        const auto span = vector(shell["maximum"]) - low;
-        const QVector3D x{span.x(), 0, 0};
-        const QVector3D y{0, span.y(), 0};
-        const QVector3D z{0, 0, span.z()};
-        struct Face {
-            QVector3D origin, u, v;
-        };
-        const Face faces[] = {{low, z, y},     {low + x, y, z}, {low, x, z},
-                              {low + y, z, x}, {low, y, x},     {low + z, x, y}};
-        std::vector<float> vertices;
-        vertices.reserve(DistantRackVertexCount * 8);
-        for (const auto &face : faces) {
-            const auto &origin = face.origin;
-            const auto u = origin + face.u;
-            const auto v = origin + face.v;
-            const auto uv = u + face.v;
-            const auto normal = QVector3D::crossProduct(face.u, face.v).normalized();
-            for (const auto &point : {origin, u, uv, origin, uv, v}) {
-                const float vertex[] = {point.x(),  point.y(),  point.z(), normal.x(),
-                                        normal.y(), normal.z(), 0.f,       0.f};
-                vertices.insert(vertices.end(), std::begin(vertex), std::end(vertex));
-            }
-        }
-        return buffer(
-            QByteArray(reinterpret_cast<const char *>(vertices.data()), vertices.size() * sizeof(float)),
-            QRhiBuffer::VertexBuffer);
-    }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     Target makeTarget(QRhiTexture *texture, QRhiTexture *depth = nullptr, QRhiTexture *resolve = nullptr,
                       QRhiTexture *vectors = nullptr, bool discardDepth = false) {
@@ -2195,8 +2164,7 @@ class Renderer {
         }
         bool optical = name.startsWith("Optical_Glass") || name == "Optical_Bridge_Glass";
         const int mesh = d["mesh"].toInt();
-        float type = d["distantRack"].toBool()                                                    ? 17
-                     : d["discArtwork"].toBool()                                                  ? 16
+        float type = d["discArtwork"].toBool()                                                  ? 16
                      : name == "Glass_Disc"                                                       ? 14
                      : name == "Glass_Glass" || name == "Glass_Back" || name == "Glass_RackGlass" ? 15
                      : name.startsWith("Glass_")                                                  ? 13
@@ -2221,9 +2189,7 @@ class Renderer {
         const auto base = vector(d["color"]);
         const float overviewFloor = d["floor"].toBool() ? n(d, "archiveOverview") : 0.f;
         // The overview exposes much more of the floor. Its already-themed color keeps labels legible.
-        const auto darkColor = d["distantRack"].toBool()
-                                   ? vector(d["darkColor"])
-                                   : dark(name) * (1.f - overviewFloor) + base * overviewFloor;
+        const auto darkColor = dark(name) * (1.f - overviewFloor) + base * overviewFloor;
         const bool rotatedDisc = type == 6 || type == 14 || type == 16;
         const float coverWeight = d.contains("sharpCover") ? float(d["sharpCover"].toDouble())
                                   : d.contains("coverFade") ? float(d["coverFade"].toDouble())
@@ -3572,18 +3538,10 @@ class Renderer {
                        mesh < meshes[d["asset"].toString()].parts.size()) {
                 auto m = meshes[d["asset"].toString()];
                 auto part = m.parts[mesh].toObject();
-                if (d["distantRack"].toBool()) {
-                    if (!distantRackBox) {
-                        distantRackBox = makeDistantRackBox(part);
-                    }
-                    vertices = distantRackBox;
-                    count = DistantRackVertexCount;
-                } else {
-                    start = part["start"].toInt();
-                    count = part["count"].toInt();
-                    vertices = m.vertices;
-                    indices = m.indices;
-                }
+                start = part["start"].toInt();
+                count = part["count"].toInt();
+                vertices = m.vertices;
+                indices = m.indices;
             } else if (d["label"].toBool()) {
                 vertices = musicLabelPlane;
             } else if (!d["floor"].toBool()) {

@@ -179,18 +179,6 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
             draw["subdued"] = 0;
             draw["theme"] = 0;
             instances.append(draw);
-            // 透明盒已使用低面数外盖和盘片，拉远时沿用同一套网格和玻璃混合。
-            if (name == "Ivory_Edges") {
-                distantRack = draw;
-                distantRack["id"] = 10;
-                distantRack["distantRack"] = true;
-                distantRack["color"] = color("#dfd5c9");
-                distantRack["darkColor"] = color("#343d42");
-                distantRack["opacity"] = 1.;
-                distantRack["transparent"] = false;
-                distantRack["depthWrite"] = true;
-                distantRack["side"] = 0;
-            }
         }
     }
     if (maximum.x >= minimum.x) {

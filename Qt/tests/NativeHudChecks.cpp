@@ -3407,10 +3407,11 @@ bool checkArchivePickBoundary(const QString &root) {
 }
 
 bool checkArchiveOverviewDetail(const QString &root) {
-    for (const bool glass : {false, true}) {
+    // 透明盒仅在深色模式启用，莱茵盒需覆盖两种明暗模式。
+    for (const auto &[dark, glass] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
         NativeScene scene(root);
         scene.resize(1280, 720);
-        scene.theme(true);
+        scene.theme(dark);
         scene.setGlassCase(glass);
         scene.setMode("archive");
         QJsonArray tracks;
@@ -3427,16 +3428,26 @@ bool checkArchiveOverviewDetail(const QString &root) {
                 return !spine.toObject()["title"].toString().isEmpty();
             });
         };
-        const auto rackProxy = [](const QJsonObject &frame) {
-            const auto draws = frame["draws"].toArray();
-            return std::any_of(draws.cbegin(), draws.cend(), [](const auto &entry) {
+        const QSet<QString> expected = glass
+            ? QSet<QString>{"Glass_Rack", "Glass_RackGlass"}
+            : QSet<QString>{"Frosted_Polymer", "Ivory_Edges", "Optical_Diffuser"};
+        const auto hasRackMaterials = [&](const QJsonObject &frame) {
+            QSet<QString> materials;
+            for (const auto &entry : frame["draws"].toArray()) {
                 const auto draw = entry.toObject();
-                return draw["distantRack"].toBool() && draw["count"].toInt() > 0 &&
-                       draw["depthWrite"].toBool();
-            });
+                if (draw["asset"] == "cassette" && draw["instanced"].toBool() && draw["count"].toInt() > 0) {
+                    materials.insert(draw["name"].toString());
+                }
+            }
+            if (materials != expected) {
+                qCritical() << "Archive rack materials" << materials << "expected" << expected
+                            << "overview" << frame["archiveOverview"];
+                return false;
+            }
+            return true;
         };
         const auto near = scene.sample(1.);
-        if (!hasTitle(near) || rackProxy(near) || near["archiveSpineLowDetail"].toBool()) {
+        if (!hasTitle(near) || !hasRackMaterials(near) || near["archiveSpineLowDetail"].toBool()) {
             qCritical() << "Near archive must keep full-detail titles and geometry" << glass;
             return false;
         }
@@ -3447,14 +3458,13 @@ bool checkArchiveOverviewDetail(const QString &root) {
             const auto frame = scene.sample(tick / 60.);
             const bool lowDetail = frame["archiveSpineLowDetail"].toBool();
             const bool titled = hasTitle(frame);
-            const bool proxy = rackProxy(frame);
-            if (proxy && (glass || !lowDetail || !titled)) {
-                qCritical() << "Unexpected rack proxy during zoom-out" << glass << tick;
+            if (!hasRackMaterials(frame)) {
                 return false;
             }
             if (lowDetail && titled) {
-                farShown = hiddenDuringZoom && (proxy == !glass) && !frame["archiveHudLabels"].toArray().isEmpty();
-                break;
+                farShown = hiddenDuringZoom && !frame["archiveHudLabels"].toArray().isEmpty() &&
+                           frame["archiveOverview"].toDouble() >= .99;
+                continue;
             }
             const auto spines = frame["archiveSpines"].toArray();
             const bool hasCover = std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
@@ -3471,8 +3481,11 @@ bool checkArchiveOverviewDetail(const QString &root) {
         QJsonObject returned;
         for (int tick = 181; tick <= 320; ++tick) {
             returned = scene.sample(tick / 60.);
+            if (!hasRackMaterials(returned)) {
+                return false;
+            }
         }
-        if (!hasTitle(returned) || rackProxy(returned) || returned["archiveSpineLowDetail"].toBool()) {
+        if (!hasTitle(returned) || returned["archiveSpineLowDetail"].toBool()) {
             qCritical() << "Zoom-in must restore full-detail titles and geometry" << glass;
             return false;
         }
