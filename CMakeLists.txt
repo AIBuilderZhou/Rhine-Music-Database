@@ -379,6 +379,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
 if(APPLE AND NOT IOS)
     target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
                                      Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)
@@ -1215,6 +1216,9 @@ set_tests_properties(qt_discovery_single_play_queue_regression PROPERTIES ENVIRO
 add_test(NAME qt_detail_autoplay_queue_regression COMMAND RhineNativeHudRegression
          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --detail-autoplay-queue)
 set_tests_properties(qt_detail_autoplay_queue_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_quality_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --portrait-quality)
+set_tests_properties(qt_portrait_quality_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -1032,6 +1032,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             } else if (modal == "settings") {
                 advanceSettingsFlick(time);
                 prepareCompactSettings();
+            } else if (modal == "quality") {
+                qualityPanel(0, 0, width);
             } else if (modal == "audio-cache") {
                 audioCachePanel(0, 0, width);
             } else if (!modal.isEmpty() && modal != "search" && modal != "saved" &&

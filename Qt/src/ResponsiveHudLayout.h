@@ -44,6 +44,22 @@ class ResponsiveHudLayout {
     void setQueue(const PlaybackQueueCard::Model &v) {
         m_queue = v;
     }
+    struct QualityOption {
+        QString id;
+        QString title;
+        QString caption;
+        QString detail;
+    };
+    struct QualityModel {
+        QString actual;
+        QString badge;
+        QString caption;
+        QString selected;
+        QVector<QualityOption> options;
+    };
+    void setQuality(QualityModel model) {
+        m_quality = std::move(model);
+    }
     void setAudioCache(const AudioCacheCard::Model &v) {
         m_audioCache = v;
     }
@@ -221,6 +237,7 @@ class ResponsiveHudLayout {
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
+    QualityModel m_quality;
     AudioCacheCard::Model m_audioCache;
     std::optional<SongDetailCard::Model> m_song;
     std::optional<CollectionDetailCard::Model> m_collection;
@@ -249,6 +266,7 @@ class ResponsiveHudLayout {
     double collection(ResponsiveHudCanvas &c);
     double discover(ResponsiveHudCanvas &c);
     double queue(ResponsiveHudCanvas &c, bool newScope, const QJsonObject &source);
+    double qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double audioCachePage(ResponsiveHudCanvas &c);
     void settings(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &source);

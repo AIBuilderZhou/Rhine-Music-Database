@@ -103,7 +103,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     m_scopeChanged = false;
     ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool(),
                           appleGlass);
-    if (lyricVisual) {
+    if (lyricVisual && modal != "quality") {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
     if (source["viewer"].toBool()) {
@@ -190,10 +190,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
     const bool songPage = m_song.has_value() && modal.isEmpty() && !comments;
     const bool queuePage = modal == "player";
+    const bool quality = modal == "quality";
     const double bottomInset = lyric ? 172. : MiniPlayerNavigationHeight;
     const double glassDockHeight = lyric ? ImmersiveGlassFooterHeight : glassFooterHeight();
     if (songPage) {
         c.contentBottom = m_height;
+    } else if (quality) {
+        c.contentBottom = m_height;
+        c.setInteractionBottom(m_height - BottomGestureInset);
     } else if (queuePage) {
         c.contentBottom = m_height - BottomGestureInset;
     } else if (appleGlass) {
@@ -213,7 +217,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
-        if ((modal == "discover" || modal == "audio-cache") && !source["dark"].toBool()) {
+        if ((modal == "discover" || modal == "audio-cache" || quality) && !source["dark"].toBool()) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
             c.surface = {248. / 255., 247. / 255., 238. / 255., 1.};
@@ -223,7 +227,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.line = {204. / 255., 206. / 255., 192. / 255., 1.};
             c.amber = {213. / 255., 163. / 255., 72. / 255., 1.};
         }
-        if (aggregateSearch && source["searchSceneBackdrop"].toBool()) {
+        if (quality && c.glass()) {
+            c.fill({0, 0, 393, m_height}, {.06, .12, .18, .87});
+        } else if (aggregateSearch && source["searchSceneBackdrop"].toBool()) {
             auto tint = c.paper;
             tint[3] = .84;
             c.fill({0, 0, 393, m_height}, tint);
@@ -282,6 +288,11 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.text(m_player.artist, 88, infoTop + 28., 11, 260, "regular", c.muted);
         c.icon("more", 352, infoTop + 12., 20);
         c.hit({340, infoTop, 44, 44}, "mobile:song-options", "歌曲更多操作");
+    } else if (quality) {
+        c.icon("back", 22, 78, 22);
+        c.hit({10, 64, 46, 50}, "close-modal", "返回");
+        c.text("RHINE LAB / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
+        c.text("播放音质", 57, 81, 26, 310, "demibold");
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
             c.icon("back", 20, 66, 20);
@@ -339,12 +350,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else {
         const auto searchViewport = source["compactSearchViewport"].toObject();
         const double contentTop = aggregateSearch ? searchViewport["y"].toDouble() / m_unit
-                                  : terminalPage ? 130
+                                  : (terminalPage || quality) ? 130
                                   : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
                                   : lyric      ? lyricsTop
                                                : 158;
         c.beginContent(contentTop);
-        if (queuePage) {
+        if (quality) {
+            end = qualityPage(c, source);
+        } else if (queuePage) {
             end = queue(c, newScope, source);
         } else if (modal == "audio-cache") {
             end = audioCachePage(c);
@@ -367,7 +380,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (m_collection && modal.isEmpty()) {
             end = collection(c);
         } else {
-            // 登录、确认、音质等辅助弹层沿用其现有动作；主页面均有明确的设计版式。
+            // 登录、确认等辅助弹层沿用其现有动作；主页面均有明确的设计版式。
             double y = 158 - m_scroll;
             for (const auto &entry : m_auxiliary) {
                 if (!entry.field.isEmpty()) {
@@ -408,7 +421,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
         }
-    } else if (!queuePage) {
+    } else if (!queuePage && !quality) {
         QString activeTab;
         if (home) {
             activeTab = QStringLiteral("home");

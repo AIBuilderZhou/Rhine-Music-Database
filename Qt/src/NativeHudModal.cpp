@@ -902,11 +902,6 @@ void NativeHud::qualityChoice(const QString &id, int number, double x, double y,
     const auto description = qualityDescriptionFor(m_music->provider, id);
     const auto selected = m_music->player.quality == id ||
                           (m_music->isSiren() && id == ProviderRegistry::instance().defaultQuality("siren"));
-    if (m_contentSink) {
-        m_contentSink->action(description.title + (selected ? " / 已选择" : ""), "quality:set:" + id);
-        m_contentSink->text(description.detail);
-        return;
-    }
     const auto height = featured ? 174. : 57.;
     const auto accent =
         glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
@@ -969,6 +964,28 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     } else if (player.trial) {
         actual = "试听片段";
     }
+    const auto options = MusicPlayer::qualityOptions(music.provider);
+    if (m_responsive.compact()) {
+        ResponsiveHudLayout::QualityModel model;
+        model.actual = actual;
+        if (!player.failed && !player.loading && !player.trial && !player.actualQuality.isEmpty()) {
+            const auto description = qualityDescriptionFor(music.provider, player.actualQuality);
+            model.caption = description.caption;
+            if (description.badge == "sq" || description.badge == "hq") {
+                model.badge = description.badge.toUpper();
+                model.caption.remove(" / " + model.badge);
+            }
+        }
+        model.selected = music.isSiren() ? ProviderRegistry::instance().defaultQuality(music.provider)
+                                         : player.quality;
+        for (auto option = options.crbegin(); option != options.crend(); ++option) {
+            const auto description = qualityDescriptionFor(music.provider, option->first);
+            const auto title = description.title.isEmpty() ? option->second : description.title;
+            model.options.append({option->first, title, description.caption, description.detail});
+        }
+        m_responsive.setQuality(std::move(model));
+        return;
+    }
     const auto accent =
         glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
     fill(left, y + 195, 3, 48, accent);
@@ -983,7 +1000,6 @@ void NativeHud::qualityPanel(double x, double y, double width) {
         qualityChoice(featured.at(index), index + 1, left + index * (cardWidth + 18), y + 278, cardWidth,
                       true);
     }
-    const auto options = MusicPlayer::qualityOptions(music.provider);
     int row = 0;
     for (auto option = options.crbegin(); option != options.crend(); ++option) {
         if (!featured.contains(option->first)) {

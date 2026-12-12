@@ -1916,6 +1916,10 @@ QString Host::qr(QString text) {
     return name;
 }
 QImage Host::image(const QString &key) const {
+    if (key == ":/hud/quality-disc.png") {
+        static const QImage disc(QStringLiteral(":/hud/quality-disc.png"));
+        return disc;
+    }
     // 质量徽章由插件 manifest quality.badges 指向插件内相对资产；core 不写平台文件名。
     static const QRegularExpression qualityKey("^quality:([a-z0-9-]{1,40}):([A-Za-z0-9_-]{1,40})$");
     const auto match = qualityKey.match(key);

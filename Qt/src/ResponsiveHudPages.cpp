@@ -361,6 +361,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
     const auto qualityDisplay =
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
+    const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
     const double body = top + layout.bodyOffset;
     c.save();
@@ -442,6 +443,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
         c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
         c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+        if (canOpenQuality && infoOut > .05) {
+            const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
+            c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+        }
     }
     c.restore();
 
@@ -528,7 +533,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 c.restore();
             }
             if (canSeek) {
-                c.field("seek", {20., trackCenterY - 18., 353., 36.});
+                // 音质徽标从轨道中心下方 10.5pt 开始，避免进度条截获徽标上沿的点击。
+                const double seekTop = trackCenterY - (canOpenQuality ? 26. : 18.);
+                c.field("seek", {20., seekTop, 353., 36.});
             }
             const double timeY = trackCenterY + expandedThickness / 2. + 7.;
             QJsonArray timeColor = playedColor;
@@ -553,6 +560,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 badgeFg[3] = .88;
                 c.roundedFill(badgeRect, 5., badgeBg);
                 c.centered(qualityDisplay, 196.5, badgeRect.center().y(), 9.5, "demibold", badgeFg);
+                if (canOpenQuality) {
+                    c.hit(badgeRect.adjusted(-8., 0., 8., 14.), "quality:open", "音质说明与切换");
+                }
             }
             const double centerY = layout.transportTop + 38.;
             const PlayerBar::State idlePlayer;
@@ -984,6 +994,91 @@ double ResponsiveHudLayout::queue(ResponsiveHudCanvas &c, bool newScope, const Q
     }
     return std::max(y + m_scroll + 20,
                     409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.interactionBottom() - 158);
+}
+
+namespace {
+void drawQualitySource(ResponsiveHudCanvas &c, const ResponsiveHudLayout::QualityModel &model, double top,
+                       const QJsonArray &accent, const QJsonArray &muted, const QJsonArray &gold) {
+    c.save();
+    c.clip({22, top, 371, 146});
+    c.fill({22, top, 371, 1}, c.ink);
+    c.ellipseOutline({172, top - 4, 282, 282}, c.line, .8);
+    c.image(":/hud/quality-disc.png", {184, top + 11, 252, 252});
+    c.commands.append(QJsonArray{"ellipse", accent, 22, top + 35, 6, 6});
+    c.text("当前播放", 35, top + 30, 12, 115, "demibold");
+    const double available = model.badge.isEmpty() ? 132. : 100.;
+    const double natural = c.measure(model.actual, 36, "demibold");
+    const double size = std::clamp(36. * available / std::max(1., natural), 16., 36.);
+    c.text(model.actual, 22, top + 72 - size * .5, size, available, "demibold");
+    const double labelWidth = std::min(available, c.measure(model.actual, size, "demibold"));
+    c.text(model.badge, 32 + labelWidth, top + 72, 14, 25, "demibold", accent);
+    c.text(model.caption, 22, top + 107, 10, 143, "demibold", muted);
+    c.translate(0, top);
+    c.commands.append(QJsonArray{"path", "M 157 78 H 215 L 248 45 H 273 M 313 1 V 23 M 307 8 H 319",
+                                 .8, c.ink});
+    c.commands.append(QJsonArray{"ellipse", gold, 269, 41, 8, 8});
+    c.restore();
+}
+} // namespace
+
+/** 顶部展示实际音源，列表只标记用户偏好，避免降级或试听时混淆两者。 */
+double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source) {
+    const bool dark = source["dark"].toBool();
+    const QJsonArray gold{.835, .639, .282, 1.};
+    const auto accent = dark ? QJsonArray{.93, .74, .41, 1.} : QJsonArray{.50, .337, 0., 1.};
+    const auto muted = dark ? QJsonArray{.75, .79, .79, 1.} : QJsonArray{.325, .36, .325, 1.};
+    constexpr double rowHeight = 70.;
+    constexpr double listTop = 130. + 146. + 57.;
+    const double end = listTop + rowHeight * m_quality.options.size() + 48.;
+    // 窗口变高或来源档位减少时，首帧就要回到新的可滚动范围内。
+    m_scroll = std::min(m_scroll, std::max(0., end - c.interactionBottom()));
+    const double top = 130. - m_scroll;
+    drawQualitySource(c, m_quality, top, accent, muted, gold);
+
+    const double panel = top + 146.;
+    if (c.glass()) {
+        c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
+    }
+    c.fill({22, panel, 349, 1}, c.ink);
+    c.text("音质偏好", 22, panel + 20, 14, 140, "demibold");
+    const auto provider = source["providerName"].toString();
+    const double providerWidth = std::min(200., c.measure(provider, 10, "demibold"));
+    c.text(provider, 371 - providerWidth, panel + 22, 10, 200, "demibold", muted);
+    const double firstTop = listTop - m_scroll;
+    const auto [first, last] = c.visibleRows(firstTop, rowHeight, m_quality.options.size());
+    for (int index = first; index < last; ++index) {
+        const auto &option = m_quality.options.at(index);
+        const double y = firstTop + rowHeight * index;
+        const bool selected = option.id == m_quality.selected;
+        const auto color = selected ? accent : c.ink;
+        const auto secondary = selected ? accent : muted;
+        c.fill({22, y, 349, .6}, c.line);
+        if (selected) {
+            const auto tint = c.glass() ? QJsonArray{1., 1., 1., .09} : QJsonArray{.835, .639, .282, .12};
+            c.fill({12, y, 369, rowHeight}, tint);
+            c.fill({12, y, 3, rowHeight}, gold);
+            c.commands.append(QJsonArray{"ellipse", gold, 348, y + 25, 20, 20});
+            c.save();
+            c.translate(358, y + 35);
+            c.commands.append(QJsonArray{"path", "M -5 0 L -1 4 L 6 -4", 2., QJsonArray{.13, .16, .14, 1.}});
+            c.restore();
+        } else {
+            c.ellipseOutline({350, y + 27, 16, 16}, muted);
+        }
+        const double titleTop = y + (option.detail.isEmpty() ? 24. : 13.);
+        c.text(MusicData::pad(index + 1), 22, titleTop + 4, 11, 31, "regular", secondary);
+        c.text(option.title, 56, titleTop, 17, 280, "demibold", color);
+        const double captionX = 66. + c.measure(option.title, 17, "demibold");
+        if (captionX + c.measure(option.caption, 9, "demibold") <= 336.) {
+            c.text(option.caption, captionX, titleTop + 7, 9, 336. - captionX, "demibold", secondary);
+        }
+        c.text(option.detail, 56, y + 40, 12, 280, "regular", muted);
+        c.hit({12, y, 369, rowHeight}, "quality:set:" + option.id, option.title + (selected ? "，已选择" : ""));
+    }
+    const double y = end - m_scroll - 48.;
+    c.fill({22, y, 349, .6}, c.line);
+    c.text("可用音质取决于歌曲和平台权益，以实际播放为准。", 22, y + 17, 12, 349, "regular", muted);
+    return end;
 }
 
 /** 移动端本地音频缓存管理页：延续播放队列布局，支持查看大小、音质、上限步进与多选删除。 */

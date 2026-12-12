@@ -2534,7 +2534,15 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     music.player.current = music.current;
     music.replaceLikedIDs(QJsonArray{"802"});
     const QJsonObject songDetail{{"mode", "detail"}, {"detail", 1.}, {"glassCase", true}};
+    music.player.actualQuality = "standard";
     hud.draw(songDetail, 500, 14.);
+    const auto qualityHit = getHit(hud.hits, "quality:open");
+    const auto seekHit = hud.state()["seek"].toObject();
+    if (qualityHit.isEmpty() ||
+        qualityHit["y"].toDouble() < seekHit["y"].toDouble() + seekHit["height"].toDouble()) {
+        qCritical() << "Portrait glass quality badge missing or covered by seek";
+        return false;
+    }
     const auto artistAt20pt = [](const QJsonValue &value) {
         const auto command = value.toArray();
         return command.at(0) == "text" && command.at(1) == "测试歌手" && command.at(4).toDouble() == 20.;
@@ -6546,6 +6554,111 @@ struct SearchProviderFixture {
         ProviderRegistry::instance().load(root, manifests);
     }
 };
+
+bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    QJsonArray options;
+    for (const auto *id : {"standard", "higher", "hq", "lossless", "hires", "master"}) {
+        options.append(QJsonObject{{"id", id}, {"label", id}});
+    }
+    const QJsonObject descriptions{
+        {"higher", QJsonObject{{"title", "较高"}, {"caption", "HIGH QUALITY"},
+                               {"detail", "提升声音细节，保持轻量传输"}}},
+        {"master", QJsonObject{{"title", "超清母带"}, {"caption", "MASTER AUDIO"},
+                               {"detail", "聆听母带版本中的细腻质感与动态"}}}};
+    const SearchProviderFixture providers(
+        root, {{"id", "quality-test"}, {"display", QJsonObject{{"name", "测试音乐源"}}},
+               {"capabilities", QJsonObject{}},
+               {"quality", QJsonObject{{"options", options}, {"descriptions", descriptions}}}});
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, "quality-test", content));
+    music->player.actualQuality = "lossless";
+    music->player.quality = "hires";
+    NativeHud hud(&host, &glyphs, music.get(), {});
+    hud.reduced = true;
+    constexpr double width = 393. * 1080. / 852.;
+    const auto disc = host.image(":/hud/quality-disc.png");
+    if (disc.isNull() || disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0) {
+        qCritical() << "Missing portrait quality disc or opaque center";
+        return false;
+    }
+    QJsonObject detail{{"mode", "detail"}, {"detail", 1.}};
+    double time = 0.;
+    for (const QString theme : {"light", "dark", "glass"}) {
+        hud.dark = theme != "light";
+        detail["glassCase"] = theme == "glass";
+        hud.draw(detail, width, ++time);
+        hud.action(getHit(hud.hits, "quality:open")["action"].toString());
+        hud.draw(detail, width, ++time);
+        const auto selected = getHit(hud.hits, "quality:set:hires");
+        const bool hasDisc = std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &item) {
+            const auto command = item.toArray();
+            return command.at(0) == "image" && command.at(1) == ":/hud/quality-disc.png";
+        });
+        if (!hasDisc || hud.modal != "quality" || !hasHudText(hud, "播放音质") || !hasHudText(hud, "SQ") ||
+            !hasHudText(hud, "超清母带") || !selected["label"].toString().contains("已选择") ||
+            !hud.state()["seek"].isNull() || hasAction(hud.hits, "player:toggle") ||
+            !hasAction(hud.hits, "close-modal")) {
+            qCritical() << "Portrait quality state mismatch" << theme << hud.hits;
+            return false;
+        }
+        double bottom = 0.;
+        for (qsizetype i = options.size() - 1; i >= 0; --i) {
+            const auto hit = getHit(hud.hits, "quality:set:" + options.at(i).toObject()["id"].toString());
+            if (hit["height"].toDouble() < 44. * width / 393. || hit["y"].toDouble() < bottom - .01) {
+                qCritical() << "Quality option missing, clipped or overlapping" << theme << hit;
+                return false;
+            }
+            bottom = hit["y"].toDouble() + hit["height"].toDouble();
+        }
+        const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!folder.isEmpty()) {
+            QDir().mkpath(folder);
+            QImage image(786, 1704, QImage::Format_ARGB32_Premultiplied);
+            image.fill(QColor("#324559"));
+            QPainter painter(&image);
+            painter.scale(1704. / 1080., 1704. / 1080.);
+            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+            painter.end();
+            if (!image.save(folder + "/quality-" + theme + ".png")) {
+                return false;
+            }
+        }
+        hud.action("close-modal");
+        hud.draw(detail, width, ++time);
+        if (!hud.modal.isEmpty() || !hasAction(hud.hits, "quality:open")) {
+            qCritical() << "Quality back action did not return to the player" << theme;
+            return false;
+        }
+    }
+    hud.action("quality:open");
+    hud.draw(detail, 900, ++time);
+    if (hasAction(hud.hits, "quality:set:standard")) {
+        qCritical() << "Short screen accepted an offscreen quality action";
+        return false;
+    }
+    hud.wheel(450, 650, -120, 1, 1800);
+    hud.draw(detail, 900, ++time);
+    // 加载中只更新偏好，不请求真实音源。
+    music->player.loading = true;
+    hud.action(getHit(hud.hits, "quality:set:standard")["action"].toString());
+    hud.draw(detail, width, ++time);
+    if (music->player.quality != "standard" || music->player.actualQuality != "lossless" ||
+        !getHit(hud.hits, "quality:set:standard")["label"].toString().contains("已选择") ||
+        !hasHudText(hud, "正在获取音源…") || hasHudText(hud, "SQ")) {
+        qCritical() << "Quality selection or loading state mismatch" << hud.hits;
+        return false;
+    }
+    hud.draw(detail, 1920, ++time);
+    if (!hasAction(hud.hits, "quality:set:standard") || hasHudText(hud, "音质偏好")) {
+        qCritical() << "Portrait quality layout leaked into desktop";
+        return false;
+    }
+    hud.closeModal();
+    music->provider = "local";
+    music->api.provider = "local";
+    hud.draw(detail, width, ++time);
+    return !hasAction(hud.hits, "quality:open");
+}
 
 bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -11062,6 +11175,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--spotlight-search")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkSpotlightSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--portrait-quality")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitQuality(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--portrait-cover-viewer")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

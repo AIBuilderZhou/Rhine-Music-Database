@@ -55,7 +55,7 @@ run(
               'output/qt-build',
               '--output-on-failure',
               '-R',
-              '^qt_(offline|storage_regression|playback_queue_regression|playback_follow_guard_regression|playback_report_regression|archive_playback_source_regression|archive_double_click_regression|archive_disc_actions_regression|transition_analysis_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|windows_bridge_proxy_regression|global_shortcut_regression|mac_menu_bar_regression|render_policy_regression|disc_label_cache_regression|hud_glass_regression|archive_overview_detail_regression|settings_category_highlight_regression|portrait_cover_viewer_regression|discovery_single_play_queue_regression|detail_autoplay_queue_regression|album_scroll_rail_regression)$',
+              '^qt_(offline|storage_regression|playback_queue_regression|playback_follow_guard_regression|playback_report_regression|archive_playback_source_regression|archive_double_click_regression|archive_disc_actions_regression|transition_analysis_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|windows_bridge_proxy_regression|global_shortcut_regression|mac_menu_bar_regression|render_policy_regression|disc_label_cache_regression|hud_glass_regression|archive_overview_detail_regression|settings_category_highlight_regression|portrait_quality_regression|portrait_cover_viewer_regression|discovery_single_play_queue_regression|detail_autoplay_queue_regression|album_scroll_rail_regression)$',
           ]
         : ['--test-dir', 'output/qt-build', '--output-on-failure'],
 );
