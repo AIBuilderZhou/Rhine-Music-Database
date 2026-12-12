@@ -1217,10 +1217,43 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             }
             return QJsonArray{};
         };
+        const auto tabsMatch = [&hud](double start, double width) {
+            const auto bounds = hud.detailBounds(1920);
+            const auto overview = getHit(hud.hits, "tab:overview");
+            const auto comments = getHit(hud.hits, "tab:comments");
+            bool railMatches = false;
+            bool highlightMatches = false;
+            bool overviewTextMatches = false;
+            int railFills = 0;
+            for (const auto &value : hud.commands) {
+                const auto command = value.toArray();
+                if (command.first() == "fill" && command.at(3) == 260 && command.at(5) == 3) {
+                    ++railFills;
+                    const auto color = command.at(1).toArray();
+                    railMatches |= command.at(2) == bounds.x() && command.at(4) == bounds.width() &&
+                                   color.at(3).toDouble() > 0 && color.at(3).toDouble() < 1;
+                    highlightMatches |= command.at(2) == bounds.x() + bounds.width() * start &&
+                                        qFuzzyCompare(command.at(4).toDouble(), bounds.width() * width) &&
+                                        color.at(3) == 1;
+                } else if (command.first() == "text" && command.at(1) == "01" && command.at(3) == 233) {
+                    overviewTextMatches |= command.at(2) == 1920 * .56;
+                }
+            }
+            return railFills == 2 && railMatches && highlightMatches && overviewTextMatches &&
+                   overview["x"] == bounds.x() &&
+                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * 3. / 7.) &&
+                   (comments.isEmpty() ||
+                    (qFuzzyCompare(comments["x"].toDouble(), bounds.x() + bounds.width() * 3. / 7.) &&
+                     qFuzzyCompare(comments["width"].toDouble(), bounds.width() * 2. / 7.)));
+        };
         hud.reduced = false;
         hud.themeMode = "dark";
         hud.dark = true;
         hud.draw(frame, 1920, 50);
+        if (!tabsMatch(0., 3. / 7.)) {
+            qCritical() << "Song detail overview tab lost its rail, highlight or text alignment";
+            return false;
+        }
         capture("song-detail-01");
         bool albumLinked = false;
         for (const auto &value : hud.hits) {
@@ -1246,6 +1279,8 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         hud.glassBackend = NativeHud::GlassBackend::Frosted;
         auto glassFrame = frame;
         glassFrame["glassCase"] = true;
+        hud.draw(glassFrame, 1920, 50);
+        capture("song-detail-01-glass");
         const auto topTab = getHit(hud.hits, "tab:overview");
         hud.action("tab:history");
         hud.draw(glassFrame, 1920, 51);
@@ -1264,6 +1299,10 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         capture("song-detail-03-transition");
         music.current["albumCover"] = albumCover;
         hud.draw(glassFrame, 1920, 52);
+        if (!tabsMatch(5. / 7., 2. / 7.)) {
+            qCritical() << "Song detail album tab must highlight the last two sevenths of the rail";
+            return false;
+        }
         const auto stableRow = getHit(hud.hits, "music:album-track:2");
         if (movingRow["x"].toDouble() <= stableRow["x"].toDouble() || surface() != movingSurface) {
             qCritical() << "Forward navigation did not land inside the same translucent surface";

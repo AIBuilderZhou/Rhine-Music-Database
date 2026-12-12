@@ -674,7 +674,7 @@ class NativeHud : public QObject {
     QJsonArray glassInsetFill() const;
     QJsonArray glassAccent(const QJsonArray &fallback) const;
     void albumTrackList(double x, double width);
-    void songDetailTabs(double x, double width, bool comments, bool album);
+    void songDetailTabs(const QRectF &bounds, double overviewTextX, bool comments, bool album);
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);

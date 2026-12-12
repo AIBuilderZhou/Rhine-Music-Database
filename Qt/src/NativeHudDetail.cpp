@@ -50,33 +50,37 @@ SongWiki overviewWiki(const QString &wiki) {
 }
 }
 
-void NativeHud::songDetailTabs(double x, double width, bool comments, bool album) {
+void NativeHud::songDetailTabs(const QRectF &bounds, double overviewTextX, bool comments, bool album) {
     const QStringList numbers{"01", "02", "03"};
     const QStringList titles{"TRACK RECORD / 歌曲档案", "COMMENTS / 评论", "ALBUM / 专辑"};
     const QStringList shortTitles{"歌曲档案", "评论", "专辑"};
     const QStringList routes{"tab:overview", "tab:comments", "tab:history"};
     const bool available[]{true, comments, album};
-    const double columns[]{0., .42, .72, 1.};
+    const double columns[]{0., 3. / 7., 5. / 7., 1.};
     const auto foreground = ink();
     auto muted = foreground;
     muted[3] = 0.74;
     const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
+    auto inactiveAccent = accent;
+    inactiveAccent[3] = 0.35;
+    fill(bounds.x(), 260, bounds.width(), 3, inactiveAccent);
     for (int page = 0; page < 3; ++page) {
         if (!available[page]) {
             continue;
         }
-        const auto left = x + width * columns[page];
-        const auto cellWidth = width * (columns[page + 1] - columns[page]);
+        const auto left = bounds.x() + bounds.width() * columns[page];
+        const auto right = bounds.x() + bounds.width() * columns[page + 1];
+        const auto textX = page == 0 ? overviewTextX : left;
         const bool active = page == m_songDetailPage;
         const auto size = std::min(12., 14. / textScale());
         const auto weight = active ? "demibold" : "regular";
-        text(numbers[page], left, 233, 10, weight, 0, active ? foreground : muted);
+        text(numbers[page], textX, 233, 10, weight, 0, active ? foreground : muted);
         const auto title =
-            m_glyphs->width(titles[page], size, weight) <= cellWidth - 32 ? titles[page] : shortTitles[page];
-        text(title, left + 25, 231, size, weight, 0, active ? foreground : muted);
-        hit(left - 4, 220, cellWidth - 2, 40, routes[page], numbers[page] + " " + titles[page]);
+            m_glyphs->width(titles[page], size, weight) <= right - textX - 32 ? titles[page] : shortTitles[page];
+        text(title, textX + 25, 231, size, weight, 0, active ? foreground : muted);
+        hit(left, 220, right - left, 43, routes[page], numbers[page] + " " + titles[page]);
         if (active) {
-            fill(left, 260, cellWidth - 12, 3, accent);
+            fill(left, 260, right - left, 3, accent);
         }
     }
 }
@@ -684,8 +688,7 @@ void NativeHud::detail(double width, double opacity) {
                                      : std::clamp((lastTime - m_songPageStart) / SongPageDuration, 0., 1.);
             const auto remaining = (1 - percent) * (1 - percent) * (1 - percent);
             pageOffset = m_songPageDirection * 14 * remaining;
-            fill(bounds.x(), 260, bounds.width(), 3);
-            songDetailTabs(x, usable, music.commentsAvailable(), albumAvailable);
+            songDetailTabs(bounds, x, music.commentsAvailable(), albumAvailable);
             const auto closeX = x + usable - 44;
             text("×", closeX + 12, 273, std::min(24., 30. / textScale()), "demibold");
             hit(closeX, 265, 44, 44, "song-detail:close", "关闭歌曲详情");
