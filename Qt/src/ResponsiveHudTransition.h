@@ -89,6 +89,7 @@ class ResponsiveHudTransition {
             m_followScene = m_enteringScene || (m_scenePage == ScenePage::Song && scenePage == ScenePage::Archive);
             m_old = m_last;
             m_oldGlass = m_lastGlass;
+            m_fromQuality = m_key.startsWith("quality:");
             m_fromPage = isFullPage(m_key);
             m_toPage = isFullPage(key);
             m_drag = 0;
@@ -149,13 +150,15 @@ class ResponsiveHudTransition {
         };
         if (progress < 1 && (m_fromPage || m_toPage)) {
             const bool enteringGlassPage = glassSurfaces && !glassSurfaces->isEmpty();
-            const double offset = m_toPage && !enteringGlassPage ? height * (1 - eased) : 18 * (1 - eased);
+            // 音质页没有玻璃底栏，仍沿用玻璃评论页的短距离淡入淡出。
+            const bool slide = m_toPage && !enteringGlassPage && !m_key.startsWith("quality:");
+            const double offset = (slide ? height : 18.) * (1 - eased);
             layer(commands, eased, offset);
             if (glassSurfaces) {
                 if (enteringGlassPage) {
                     transformGlass(*glassSurfaces, eased);
-                } else if (!m_oldGlass.isEmpty()) {
-                    // 退出评论时，列表和玻璃底栏必须来自同一个旧页面。
+                } else if (m_fromQuality || !m_oldGlass.isEmpty()) {
+                    // 退出时旧页内容与其底栏同步淡出。
                     const double outgoingOffset = -18. * eased;
                     layer(m_old, 1. - eased, outgoingOffset);
                     *glassSurfaces = m_oldGlass;
@@ -200,7 +203,7 @@ class ResponsiveHudTransition {
 
   private:
     static bool isFullPage(const QString &key) {
-        return key == "comments";
+        return key == "comments" || key.startsWith("quality:");
     }
 
     QString m_key;
@@ -212,6 +215,7 @@ class ResponsiveHudTransition {
     double m_start = -1;
     double m_drag = 0;
     double m_lastTime = 0;
+    bool m_fromQuality = false;
     bool m_fromPage = false;
     bool m_toPage = false;
     bool m_returning = false;

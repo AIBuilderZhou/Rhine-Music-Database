@@ -36,6 +36,10 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#ifdef Q_OS_WIN
+#include "../WindowsWindowSize.h"
+#endif
+
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -442,7 +446,15 @@ void PresentationShell::syncSizes() {
                               << pixelSize();
         }
     }
-    const QSize windowSize = m_window->size();
+    QSize windowSize = m_window->size();
+#ifdef Q_OS_WIN
+    // Qt geometry can lag behind the native client area during window state changes.
+    const QSize clientSize = WindowsWindowSize::logicalClientSize(*m_window);
+    if (!clientSize.isEmpty() && (std::abs(clientSize.width() - windowSize.width()) > 1 ||
+                                  std::abs(clientSize.height() - windowSize.height()) > 1)) {
+        windowSize = clientSize;
+    }
+#endif
     if (windowSize.isEmpty()) {
         return;
     }
@@ -1291,6 +1303,11 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             ensureOverlayFocus(overlay);
             QCoreApplication::sendEvent(overlay, event);
             break;
+#ifdef Q_OS_WIN
+        // 跨屏时原生窗口收到 Enter/Leave，离屏窗口需据此更新全屏标题栏的悬停状态。
+        case QEvent::Enter:
+        case QEvent::Leave:
+#endif
         case QEvent::KeyRelease:
             QCoreApplication::sendEvent(overlay, event);
             break;

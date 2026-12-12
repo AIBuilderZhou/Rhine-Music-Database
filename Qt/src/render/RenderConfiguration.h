@@ -15,7 +15,7 @@ namespace RhineRender {
 /** 每个 Engine 独立持有的渲染设置；渲染线程只读取加锁复制后的值。 */
 struct Settings {
     QString modeName = QStringLiteral("off");
-    int renderPercent = 100;
+    int renderPercent = defaultRenderPercent();
     int supersample = 1;
     bool interpolation = false;
     bool vsync = true;

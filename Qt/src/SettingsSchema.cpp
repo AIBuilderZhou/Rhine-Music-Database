@@ -22,6 +22,40 @@ namespace SettingsSchema {
 namespace {
 constexpr const char *On = "on";
 constexpr const char *Off = "off";
+constexpr auto PlaybackFirst = "playback-first";
+constexpr auto BrowseFirst = "browse-first";
+
+struct PlaybackPresetEntry {
+    const char *id;
+    const char *browseValue;
+};
+
+// 播放优先沿用各平台原有默认值。浏览优先按资料库操作定义八项偏好。
+constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
+    {"archive-disc-double-click-action", "play"},
+    {"archive-disc-action", "preview"},
+    {"archive-enter-action", "details"},
+    {ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalTracksValue},
+    {"archive-track-key-action", "preview"},
+    {"archive-column-key-action", "preview"},
+    {"archive-wheel-action", "preview"},
+    {"archive-drag-action", "preview"},
+};
+
+QString currentPlaybackPreset(const SettingsContext &context) {
+    bool matchesPlayback = true;
+    bool matchesBrowse = true;
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto &setting = *find(QLatin1String(entry.id));
+        const auto current = read(setting, context).canonical;
+        matchesPlayback &= current == resolvedDefault(setting, context);
+        matchesBrowse &= current == QLatin1String(entry.browseValue);
+        if (!matchesPlayback && !matchesBrowse) {
+            return QStringLiteral("custom");
+        }
+    }
+    return QLatin1String(matchesPlayback ? PlaybackFirst : BrowseFirst);
+}
 
 QVector<SettingChoice> onOffChoices() {
     return {{Off, QStringLiteral("关闭")}, {On, QStringLiteral("开启")}};
@@ -42,8 +76,13 @@ QVector<SettingChoice> trayQuitChoices() {
 }
 
 QVector<SettingChoice> archiveTrackChoices() {
-    return {{"play", QStringLiteral("直接播放")}, {"preview", QStringLiteral("查看下首歌名")},
+    return {{"play", QStringLiteral("直接播放")},
+            {"preview", QStringLiteral("查看下首歌名")},
             {"details", QStringLiteral("展示详情")}};
+}
+
+bool archiveDiscClickEnabled(const SettingsContext &context) {
+    return !context.host || context.host->preference("archive-disc-double-click-action") != "play";
 }
 
 bool archiveVerticalCollections(const SettingsContext &context) {
@@ -190,7 +229,7 @@ int renderPercent(const SettingsContext &context) {
                          : QString::fromUtf8(environment);
     bool valid = false;
     const int value = raw.toInt(&valid);
-    return RhineRender::normalizedRenderPercent(valid ? value : 0, 100);
+    return RhineRender::normalizedRenderPercent(valid ? value : 0);
 }
 
 int supersample(const SettingsContext &context) {
@@ -458,6 +497,9 @@ QString choiceLabel(const SettingDescriptor &descriptor, const SettingsContext &
             return choice.label;
         }
     }
+    if (descriptor.binding.kind == BindingKind::PlaybackPreset) {
+        return QStringLiteral("自定义");
+    }
     return value.canonical;
 }
 
@@ -597,8 +639,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 116,
              .titleEn = "TASKBAR TITLE",
              .titleZh = "任务栏标题",
+             .description = "标题显示当前歌曲；悬停任务栏缩略图可播放、暂停或切歌。",
+             .showDescription = true,
              .defaultValue = "track",
-             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")}, {"app", QStringLiteral("软件名称")}}});
+             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
+                         {"app", QStringLiteral("软件名称")}}});
 #endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
@@ -780,6 +825,16 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
+        add({.id = "playback-preset",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::PlaybackPreset, .actionPrefix = "setting:playback-preset:"},
+             .order = 80,
+             .titleEn = "PRESET",
+             .titleZh = "预设",
+             .defaultValue = PlaybackFirst,
+             .choices = {{PlaybackFirst, QStringLiteral("播放优先")}, {BrowseFirst, QStringLiteral("浏览优先")}},
+             .visible = desktopHudVisible});
         add({.id = "single-play-mode",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -806,6 +861,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "play",
              .defaultTarget = archivePreviewDefault,
              .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible,
+             .enabled = archiveDiscClickEnabled});
+        add({.id = "archive-disc-double-click-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-disc-double-click-action",
+                         .actionPrefix = "setting:archive-disc-double-click-action:"},
+             .storage = StorageType::Enum,
+             .order = 122,
+             .titleEn = "DISC DOUBLE CLICK",
+             .titleZh = "双击唱片的操作",
+             .defaultValue = "details",
+             .choices = {{Off, QStringLiteral("关闭")},
+                         {"play", QStringLiteral("播放歌曲")},
+                         {"details", QStringLiteral("打开歌曲详情")}},
              .visible = desktopHudVisible});
         add({.id = "archive-enter-action",
              .section = SectionId::Playback,
@@ -814,7 +885,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-enter-action",
                          .actionPrefix = "setting:archive-enter-action:"},
              .storage = StorageType::Enum,
-             .order = 122,
+             .order = 123,
              .titleEn = "ENTER KEY ACTION",
              .titleZh = "Enter 键操作",
              .defaultValue = "play",
@@ -828,7 +899,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = ArchiveKeyboard::PreferenceKey,
                          .actionPrefix = "setting:archive-arrow-keys:"},
              .storage = StorageType::Enum,
-             .order = 123,
+             .order = 124,
              .titleEn = "ARROW KEY LAYOUT",
              .titleZh = "方向键布局",
              .defaultValue = ArchiveKeyboard::DefaultVerticalCollections
@@ -844,7 +915,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-track-key-action",
                          .actionPrefix = "setting:archive-track-key-action:"},
              .storage = StorageType::Enum,
-             .order = 124,
+             .order = 125,
              .titleEn = "TRACK ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "左右方向键操作" : "上下方向键操作",
              .defaultValue = "preview",
@@ -858,7 +929,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-column-key-action",
                          .actionPrefix = "setting:archive-column-key-action:"},
              .storage = StorageType::Enum,
-             .order = 125,
+             .order = 126,
              .titleEn = "ALBUM ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "上下方向键操作" : "左右方向键操作",
              .defaultValue = "preview",
@@ -872,7 +943,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-wheel-action",
                          .actionPrefix = "setting:archive-wheel-action:"},
              .storage = StorageType::Enum,
-             .order = 126,
+             .order = 127,
              .titleEn = "MOUSE WHEEL",
              .titleZh = "鼠标滚轮操作",
              .defaultValue = "play",
@@ -886,7 +957,7 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-drag-action",
                          .actionPrefix = "setting:archive-drag-action:"},
              .storage = StorageType::Enum,
-             .order = 127,
+             .order = 128,
              .titleEn = "DISC DRAG",
              .titleZh = "拖动唱片的操作",
              .defaultValue = "play",
@@ -1068,9 +1139,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "RENDER SCALE",
              .titleZh = "渲染分辨率",
-             .defaultValue = "100",
+             .description = QStringLiteral("设定 3D 渲染比例的上限。"),
+             .showDescription = true,
+             .defaultValue = QString::number(RhineRender::defaultRenderPercent()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
              .label = renderScaleLabel});
+        add({.id = "dynamic-resolution",
+             .section = SectionId::Rendering,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "dynamic-resolution",
+                         .actionPrefix = "setting:dynamic-resolution:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "DYNAMIC RESOLUTION",
+             .titleZh = "可变刷新率",
+             .description = QStringLiteral("开启后可在运动中降低 3D 渲染分辨率，停稳后恢复上限。"),
+             .showDescription = true,
+             .defaultValue = On,
+             .choices = onOffChoices()});
         add({.id = "aa-mode",
              .section = SectionId::Rendering,
              .kind = SettingKind::Choice,
@@ -1202,7 +1289,7 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Rendering, 5, 50, "RENDERING SETTINGS", "渲染设置", {}, 0, alwaysVisible},
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
-        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 274, alwaysVisible},
+        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
 #if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
@@ -1233,6 +1320,21 @@ QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const Settin
 
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context) {
     return defaultFor(descriptor, context, {});
+}
+
+QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context) {
+    const bool browse = preset == QLatin1String(BrowseFirst);
+    if (!browse && preset != QLatin1String(PlaybackFirst)) {
+        return {};
+    }
+    QVector<QPair<QString, QString>> values;
+    values.reserve(std::size(PlaybackPresetEntries));
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto id = QLatin1String(entry.id);
+        const auto value = browse ? QString::fromLatin1(entry.browseValue) : resolvedDefault(*find(id), context);
+        values.append({id, value});
+    }
+    return values;
 }
 
 QString normalize(const SettingDescriptor &descriptor, const SettingsContext &context, const QString &raw) {
@@ -1373,6 +1475,9 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
             value.raw = context.host->preference(descriptor.binding.preferenceKey);
         }
         break;
+    case BindingKind::PlaybackPreset:
+        value.raw = currentPlaybackPreset(context);
+        break;
     case BindingKind::Action:
     case BindingKind::CustomSection:
         return value;
@@ -1400,10 +1505,17 @@ QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext 
 }
 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context) {
+    return displayLabel(descriptor, context, read(descriptor, context));
+}
+
+QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value) {
     if (descriptor.kind == SettingKind::Action || descriptor.kind == SettingKind::Link) {
         return descriptor.actionLabel;
     }
-    return choiceLabel(descriptor, context, read(descriptor, context));
+    if (descriptor.id == "archive-disc-action" && !archiveDiscClickEnabled(context)) {
+        value.canonical = QStringLiteral("preview");
+    }
+    return choiceLabel(descriptor, context, value);
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {

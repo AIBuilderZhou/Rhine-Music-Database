@@ -7,13 +7,17 @@
 // 这些判断写错不会崩溃，只会让面板/CSV 把"没请求"说成"没样本"、把配置缺口算成驱动延迟，
 // 所以只能靠用例拦。本文件只依赖 Qt6::Core：不建 QGuiApplication、不碰 QRhi，三平台 CI
 // 都能离线跑。
+#include "render/DiscRotation.h"
+#include "render/FrameGenerationHistory.h"
 #include "render/MaterialSlotKey.h"
+#include "render/LyricsBackdropPolicy.h"
 #include "render/RenderModePolicy.h"
 #include "render/RenderPolicy.h"
 #include "render/SceneSyncCache.h"
-#include "render/FrameGenerationHistory.h"
 
+#include <QList>
 #include <QString>
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -51,6 +55,90 @@ QString statusText(RhineRender::GpuTimingStatus status)
 QString quoted(const QString &value)
 {
     return QStringLiteral("\"%1\"").arg(value);
+}
+
+bool motionResolution() {
+    RhineRender::MotionResolution resolution;
+    const auto step = [&](bool scrolling, bool settled) {
+        resolution.advance(scrolling, settled);
+        return resolution.low();
+    };
+    bool ok = true;
+    for (const int intervalMs : {5, 16, 42}) {
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 600; ms += intervalMs) {
+            resolution.scroll(intervalMs * .004, ms);
+        }
+        ok &= check(!resolution.low(), "Slow scrolling uses the cap at different input rates",
+                    "cap", boolText(resolution.low()));
+
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 120; ms += intervalMs) {
+            resolution.scroll(intervalMs * .009, ms);
+        }
+        ok &= check(step(false, true) && step(true, true) && step(false, false),
+                    "A medium swipe drops once, even if released before sampling",
+                    "low", boolText(resolution.low()));
+        resolution.scroll(-1., 130);
+        ok &= check(step(false, false) && !step(false, true),
+                    "Reversal holds low until the scene settles", "low then cap", boolText(resolution.low()));
+    }
+
+    resolution.beginScroll(0);
+    resolution.scroll(.4, 15);
+    resolution.scroll(-.4, 20);
+    resolution.scroll(.4, 25);
+    ok &= check(!resolution.low(), "Reversals below the travel threshold use the cap",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginDiscTransition(false, false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(false, false) && !step(false, true) && !resolution.active(),
+                "Extraction locks the sampled cap even with a pending low request",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(true, false);
+    ok &= check(step(false, false) && step(false, false) && !step(false, true),
+                "Extraction locks the sampled low tier until settled",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(false, true);
+    resolution.beginScroll(0);
+    resolution.scroll(.2, 30);
+    ok &= check(!step(true, false), "Slow browsing during a return stays at the cap",
+                "cap", boolText(resolution.low()));
+    resolution.scroll(.8, 60);
+    ok &= check(step(true, false) && step(false, false) && !step(false, true) && !resolution.active(),
+                "Fast browsing can take over during a return", "low then cap", boolText(resolution.low()));
+
+    resolution.beginCollectionTransition(true);
+    ok &= check(step(false, true) && step(false, false) && !step(false, true),
+                "iPhone collection switch immediately uses low through settling",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginCollectionTransition(false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(true, false) && !step(false, true) && !resolution.active(),
+                "Other platforms use the cap during collection switches", "cap", boolText(resolution.low()));
+    const QSize screen(1000, 2000);
+    ok &= check(RhineRender::motionRenderViewport({750, 1500}, screen, true, false).size() == QSize(600, 1200) &&
+                    RhineRender::motionRenderViewport({500, 1000}, screen, true, false).size() == QSize(500, 1000) &&
+                    RhineRender::motionRenderViewport({1500, 3000}, screen, true, false).size() == QSize(600, 1200),
+                "Low uses 60% of output and respects smaller caps", "600×1200 or cap", "viewport check");
+    const QSize target(1179, 2557);
+    const auto metal = RhineRender::motionRenderViewport(target, target, true, false);
+    const auto gl = RhineRender::motionRenderViewport(target, target, true, true);
+    ok &= check(metal == QRect(0, 1023, 707, 1534) && gl == QRect(0, 0, 707, 1534) &&
+                    RhineRender::motionRenderViewport(target, target, false, false) == QRect(QPoint(), target),
+                "Scaled viewport keeps the texture origin and full-size destination", "60% anchored to texture",
+                QStringLiteral("%1x%2, y=%3/%4").arg(metal.width()).arg(metal.height()).arg(metal.y()).arg(gl.y()));
+    return ok;
 }
 
 /** 超采样时保留画质请求，降回原生或更低倍率时恢复。 */
@@ -405,19 +493,170 @@ bool normalAtlasFormatTable() {
     return ok;
 }
 
+bool spineAtlasAllocationFallback() {
+    struct TestCase {
+        const char *name;
+        int requested;
+        int current;
+        int allocationLimit;
+        int expected;
+        QList<int> attempts;
+    };
+    const TestCase cases[] = {
+        {"requested tier succeeds", 8, 4, 8, 8, {8}},
+        {"cold start falls back", 8, 0, 4, 4, {8, 7, 6, 5, 4}},
+        {"higher fallback replaces current atlas", 8, 4, 6, 6, {8, 7, 6}},
+        {"failed upgrade keeps current atlas", 8, 4, 3, 4, {8, 7, 6, 5}},
+        {"failed downgrade keeps current atlas", 4, 8, 3, 8, {4}},
+        {"successful downgrade replaces current atlas", 4, 8, 4, 4, {4}},
+        {"no atlas available", 4, 0, 0, 0, {4, 3, 2, 1}},
+        {"current tier needs no allocation", 4, 4, 0, 4, {}},
+        {"unsupported atlas stays disabled", 0, 0, 0, 0, {}},
+    };
+    bool ok = true;
+    for (const auto &test : cases) {
+        QList<int> attempts;
+        const int scale = RhineRender::allocateSpineAtlasScale(
+            test.requested, test.current, [&](int tier) {
+                attempts.append(tier);
+                return tier <= test.allocationLimit;
+            });
+        const auto name = QString::fromLatin1(test.name);
+        ok &= check(scale == test.expected, name, QString::number(test.expected), QString::number(scale));
+        ok &= check(attempts == test.attempts, name + " (allocation order)", "true",
+                    boolText(attempts == test.attempts));
+    }
+    return ok;
+}
+
+/**
+ * issue #150：关掉「唱片旋转」后，已经转开的唱片必须回正。
+ *
+ * 角度原来只在旋转时前进、从不下落，设置一关就停在半路，封面标签永远歪着。
+ * 这里守住四条：
+ *  · 设置关闭（含平台不支持、减弱动态）→ 逐帧单调回正，两秒内收敛到精确的 0，
+ *    引擎才能用 `settled()` 判定结束、允许休眠；
+ *  · 暂停、弹窗、翻页（设置仍开）→ 冻结当前角度，回来接着转；
+ *  · 减弱动态用更快的衰减，不会留下持续动画；
+ *  · 休眠或跳帧后的长间隔只吃 50ms，不补转不可见期间的角度。
+ */
+bool discRotationReset() {
+    using namespace DiscRotation;
+    bool ok = check(!requested(false, true, false), QStringLiteral("关闭设置后不再要求旋转"),
+                    QStringLiteral("false"), boolText(requested(false, true, false)));
+    ok &= check(!requested(true, false, false), QStringLiteral("平台不支持视同关闭"),
+                QStringLiteral("false"), boolText(requested(true, false, false)));
+    ok &= check(!requested(true, true, true), QStringLiteral("减弱动态视同关闭"),
+                QStringLiteral("false"), boolText(requested(true, true, true)));
+    ok &= check(requested(true, true, false), QStringLiteral("设置开启且平台可用才旋转"),
+                QStringLiteral("true"), boolText(requested(true, true, false)));
+
+    const auto quarterTurn = StepLimitSeconds * (Arc / TurnPeriodSeconds);
+    ok &= check(std::abs(advance(0, StepLimitSeconds) - quarterTurn) < 1e-12,
+                QStringLiteral("推进按 20 秒一圈"),
+                QString::number(quarterTurn), QString::number(advance(0, StepLimitSeconds)));
+    ok &= check(std::abs(advance(0, 5.) - quarterTurn) < 1e-12,
+                QStringLiteral("长间隔只推进 50ms"),
+                QString::number(quarterTurn), QString::number(advance(0, 5.)));
+    ok &= check(advance(6.2, 0) == 6.2, QStringLiteral("零步长不推进"), QStringLiteral("6.2"),
+                QString::number(advance(6.2, 0)));
+    // 角度落在 [0, 2π)：跨零后不能向外溢出，否则 shader 里的 cos/sin 与回正都不再单调。
+    ok &= check(advance(Arc - .001, StepLimitSeconds) < .02, QStringLiteral("跨零后回绕到 [0, 2π)"),
+                QStringLiteral("<0.02"), QString::number(advance(Arc - .001, StepLimitSeconds)));
+
+    // 暂停 / 弹窗 / 翻页：设置仍要求旋转，角度原地不动，回来接着转。
+    ok &= check(step(1.2, 1 / 60., false, true, false) == 1.2, QStringLiteral("暂停或弹窗冻结角度"),
+                QStringLiteral("1.2"), QString::number(step(1.2, 1 / 60., false, true, false)));
+    ok &= check(step(0, 1 / 60., true, true, false) > 0, QStringLiteral("旋转中继续推进"),
+                QStringLiteral(">0"), QString::number(step(0, 1 / 60., true, true, false)));
+
+    // 关闭设置：逐帧单调回落，两秒内落到精确的 0（否则引擎会一直睡不着）。
+    double angle = 2.6;
+    int frames = 0;
+    bool monotonic = true;
+    while (!settled(angle) && frames < 600) {
+        const auto next = step(angle, 1 / 60., false, false, false);
+        monotonic = monotonic && next <= angle;
+        angle = next;
+        ++frames;
+    }
+    ok &= check(monotonic, QStringLiteral("回正单调不回头"), QStringLiteral("true"), boolText(monotonic));
+    ok &= check(settled(angle), QStringLiteral("关闭旋转后回正到 0"), QStringLiteral("0"),
+                QString::number(angle));
+    ok &= check(frames > 0 && frames < 120, QStringLiteral("回正在两秒内收敛"), QStringLiteral("0<f<120"),
+                QString::number(frames));
+
+    double reducedAngle = 2.6;
+    for (int i = 0; i < 20; ++i) {
+        reducedAngle = step(reducedAngle, 1 / 60., false, false, true);
+    }
+    ok &= check(settled(reducedAngle), QStringLiteral("减弱动态下回正立刻收住"), QStringLiteral("0"),
+                QString::number(reducedAngle));
+    return ok;
+}
+
+bool lyricsBackdropColors() {
+    using namespace RhineRender;
+    constexpr std::array<float, 4> glass{.055f, .078f, .125f, 1.f};
+    const auto blue = lyricsBackdropTint({.11f, .14f, .23f}, glass, true);
+    const auto accent = lyricsBackdropTint({.42f, .51f, .66f}, glass, true);
+    const auto white = lyricsBackdropTint({1.f, 1.f, 1.f}, glass, true);
+    bool ok = check(blue[0] < blue[1] && blue[1] < blue[2], QStringLiteral("歌词背景保留蓝色封面色相"),
+                    "R < G < B", QString::number(blue[2]));
+    ok &= check(accent[2] - blue[2] > .14f, QStringLiteral("深蓝封面保留次色与主色的层次"),
+                "> 0.14", QString::number(accent[2] - blue[2]));
+    ok &= check(white[2] < .30f && white[2] > blue[2], QStringLiteral("白色封面压缩高光"),
+                "blue < white < 0.30", QString::number(white[2]));
+    const auto light = lyricsBackdropTint({1.f, 1.f, 1.f}, {.933f, .925f, .894f, .84f}, false);
+    ok &= check(light[0] > .9f, QStringLiteral("浅色歌词背景不套用暗色压缩"), "> 0.90",
+                QString::number(light[0]));
+    return ok;
+}
+
+bool lyricsBackdropMotion() {
+    using namespace RhineRender;
+    bool ok = true;
+    for (int mask = 0; mask < 16; ++mask) {
+        const bool active = lyricsBackdropShouldAnimate(mask & 1, mask & 2, mask & 4, mask & 8);
+        ok &= check(active == (mask == 11), QStringLiteral("歌词背景播放与可见性门控 %1").arg(mask),
+                    boolText(mask == 11), boolText(active));
+    }
+    for (int index = 0; index < 4; ++index) {
+        double distance = 0;
+        double largestStep = 0;
+        auto previous = lyricsBackdropCenter(index, 0);
+        for (int frame = 1; frame <= 900; ++frame) {
+            const auto center = lyricsBackdropCenter(index, frame * LyricsBackdropIntervalMs / 1000.);
+            const auto delta = center - previous;
+            const double step = std::hypot(delta.x(), delta.y());
+            distance += step;
+            largestStep = std::max(largestStep, step);
+            previous = center;
+        }
+        ok &= check(distance > 4., QStringLiteral("歌词色块一分钟累计位移"), "> 4", QString::number(distance));
+        ok &= check(largestStep < .01, QStringLiteral("歌词色块单帧位移"), "< 0.01", QString::number(largestStep));
+    }
+    return ok;
+}
+
 } // namespace
 
 int main()
 {
     bool ok = true;
     ok &= renderModePolicy();
+    ok &= motionResolution();
     ok &= timingTruthTable();
     ok &= timingStatusNames();
     ok &= motionModeTable();
     ok &= normalAtlasFormatTable();
+    ok &= spineAtlasAllocationFallback();
     ok &= materialSlotKeys();
     ok &= sceneSyncCache();
     ok &= frameGenerationHistory();
+    ok &= discRotationReset();
+    ok &= lyricsBackdropMotion();
+    ok &= lyricsBackdropColors();
     RhineRender::MetalFrameGenerationBudget budget;
     budget.configure(1, {2560, 1440}, 120.);
     budget.record(25.);

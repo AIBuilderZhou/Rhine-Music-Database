@@ -169,6 +169,8 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicPlayer.h
     Qt/src/PlaybackQueue.cpp
     Qt/src/PlaybackQueue.h
+    Qt/src/PlaybackReporter.cpp
+    Qt/src/PlaybackReporter.h
     Qt/src/storage/StorageCoordinator.cpp
     Qt/src/storage/StorageCoordinator.h
     Qt/src/storage/AudioCacheStore.cpp
@@ -189,6 +191,7 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicSiren.cpp
     Qt/src/NativeHudLocal.cpp
     Qt/src/MusicLibrary.cpp
+    Qt/src/MusicSearch.cpp
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
     Qt/src/NativeHud.h
@@ -353,7 +356,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
         RHINE_PLAYBACK_SOURCES
         INCLUDE
         REGEX
-        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
+        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|PlaybackReporter|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
     )
     list(REMOVE_ITEM RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
     add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
@@ -376,6 +379,7 @@ if(NOT RHINE_MOBILE_PLATFORM)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
 if(APPLE AND NOT IOS)
     target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
                                      Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)
@@ -457,6 +461,13 @@ endif()
 if(RHINE_FFX_DX12_AVAILABLE)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_FSR3_DX12=1)
     target_compile_definitions(RhineCore PRIVATE RHINE_FSR3_DX12=1)
+endif()
+# 没有 Vulkan SDK 的开发机也要把 Vulkan 后端编进来，否则 main.cpp 的 __has_include
+# 判负、vulkanUsable() 恒假，程序会静默回退到平台默认后端。子模块只提供头文件；
+# 系统装了 SDK 时优先用系统版本，避免两套头文件混用。运行期是否有可用设备仍由
+# vulkanDeviceAvailable() 探测决定。
+if(NOT Vulkan_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
+    target_include_directories(RhineMusicDatabase PRIVATE third_party/vulkan-headers/include)
 endif()
 set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase PROPERTIES QT_RESOURCE_ALIAS
                                                                                            Main.qml)
@@ -890,6 +901,13 @@ if(WIN32)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_scaled_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
+    add_test(NAME qt_windows_screen_switch_regression COMMAND RhineWindowsWindowSizeRegression --screen-switch)
+    set_tests_properties(qt_windows_screen_switch_regression
+                         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/fixtures"
+                                    ENVIRONMENT "QT_QPA_PLATFORM=offscreen:configfile=windows-screens.json")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -1168,9 +1186,49 @@ endif()
 add_test(NAME qt_native_hud_regression COMMAND RhineNativeHudRegression
                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_native_hud_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME qt_spotlight_search_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --spotlight-search)
+    add_test(NAME qt_siren_spotlight_search_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --siren-spotlight-search)
+    set_tests_properties(qt_spotlight_search_regression qt_siren_spotlight_search_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME qt_settings_category_highlight_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --settings-category-highlight)
+    set_tests_properties(qt_settings_category_highlight_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --archive-playback-source)
+set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_playback_follow_guard_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --playback-follow-guard)
+set_tests_properties(qt_playback_follow_guard_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_disc_actions_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-disc-actions)
+set_tests_properties(qt_archive_disc_actions_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --portrait-cover-viewer)
+set_tests_properties(qt_portrait_cover_viewer_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_discovery_single_play_queue_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --discovery-single-play-queue)
+set_tests_properties(qt_discovery_single_play_queue_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_detail_autoplay_queue_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --detail-autoplay-queue)
+set_tests_properties(qt_detail_autoplay_queue_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_quality_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --portrait-quality)
+set_tests_properties(qt_portrait_quality_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_overview_detail_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-overview-detail)
+set_tests_properties(qt_archive_overview_detail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_plugin_initialization_regression COMMAND RhineNativeHudRegression
                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                          --plugin-initialization)
@@ -1183,6 +1241,10 @@ add_test(NAME qt_personal_liked_collection_regression COMMAND RhineNativeHudRegr
                                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                                --personal-liked-collection)
 set_tests_properties(qt_personal_liked_collection_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_album_scroll_rail_regression COMMAND RhineNativeHudRegression
+                                                       "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                       --album-scroll-rail)
+set_tests_properties(qt_album_scroll_rail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
 target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)
@@ -1217,6 +1279,13 @@ if(MSVC)
 endif()
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
 
+qt_add_executable(RhinePlaybackReportRegression Qt/tests/PlaybackReportChecks.cpp)
+target_link_libraries(RhinePlaybackReportRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhinePlaybackReportRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_playback_report_regression COMMAND RhinePlaybackReportRegression)
+
 qt_add_executable(RhineSleepTimerRegression Qt/tests/SleepTimerChecks.cpp)
 target_include_directories(RhineSleepTimerRegression PRIVATE Qt/src)
 target_link_libraries(RhineSleepTimerRegression PRIVATE RhineCore)
@@ -1224,6 +1293,14 @@ if(MSVC)
     target_compile_options(RhineSleepTimerRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_sleep_timer_regression COMMAND RhineSleepTimerRegression)
+
+qt_add_executable(RhineArchiveDoubleClickRegression Qt/tests/ArchiveDoubleClickChecks.cpp)
+target_include_directories(RhineArchiveDoubleClickRegression PRIVATE Qt/src)
+target_link_libraries(RhineArchiveDoubleClickRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhineArchiveDoubleClickRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_archive_double_click_regression COMMAND RhineArchiveDoubleClickRegression)
 
 qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
                   Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
@@ -1293,3 +1370,7 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
     add_test(NAME qt_windows_vulkan_overlay_regression COMMAND RhinePresentationBackendRegression --vulkan)
     set_tests_properties(qt_windows_vulkan_overlay_regression PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
+get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${rhine_regression_tests} APPEND PROPERTY ENVIRONMENT "RHINE_DISABLE_PLATFORM_CREDENTIALS=1")

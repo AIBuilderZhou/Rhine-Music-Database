@@ -16,11 +16,18 @@ Item {
     property bool dark: false
     readonly property color ink: dark ? "#ebebeb" : "#141613"
     readonly property bool maximized: chromeWindow.visibility === Window.Maximized
+    readonly property bool fullscreen: chromeWindow.visibility === Window.FullScreen
+    property bool showScreenButton: false
     anchors.fill: parent
     signal minimizeRequested
+    signal exitFullscreenRequested
+    signal dragFullscreenRequested
+    signal nextScreenRequested
 
     function toggleMaximized() {
-        if (maximized) {
+        if (fullscreen) {
+            exitFullscreenRequested();
+        } else if (maximized) {
             chromeWindow.showNormal();
         } else {
             chromeWindow.showMaximized();
@@ -33,9 +40,15 @@ Item {
         width: parent.width
         height: 32
 
-        Item {
+        HoverHandler {
+            id: titleHover
+            enabled: chrome.fullscreen
+        }
+        MouseArea {
             width: parent.width - windowButtons.width
             height: parent.height
+            // 全屏时没有原生 HTCAPTION，先接住按下事件，避免拖动标题栏同时操作下方的页面。
+            acceptedButtons: chrome.fullscreen ? Qt.LeftButton : Qt.NoButton
             TapHandler {
                 acceptedButtons: Qt.LeftButton
                 onDoubleTapped: chrome.toggleMaximized()
@@ -44,7 +57,9 @@ Item {
                 target: null
                 acceptedButtons: Qt.LeftButton
                 onActiveChanged: {
-                    if (active) {
+                    if (active && chrome.fullscreen) {
+                        chrome.dragFullscreenRequested();
+                    } else if (active) {
                         chrome.chromeWindow.startSystemMove();
                     }
                 }
@@ -54,13 +69,23 @@ Item {
             id: windowButtons
             anchors.right: parent.right
             height: parent.height
+            // 竖屏顶部留有安全区，常驻退出入口。横屏全屏时移到顶部再显示。
+            visible: !chrome.fullscreen || chrome.width < chrome.height || titleHover.hovered
             Repeater {
-                model: ["minimize", "maximize", "close"]
+                model: ["nextScreen", "minimize", "maximize", "close", "exitFullscreen"]
                 delegate: Rectangle {
                     id: button
                     required property string modelData
                     readonly property bool closing: modelData === "close"
+                    readonly property bool nextScreen: modelData === "nextScreen"
+                    readonly property bool exitFullscreen: modelData === "exitFullscreen"
                     readonly property string label: {
+                        if (nextScreen) {
+                            return "移到下一台显示器";
+                        }
+                        if (exitFullscreen) {
+                            return "退出全屏";
+                        }
                         if (closing) {
                             return "关闭";
                         }
@@ -76,15 +101,20 @@ Item {
                         return closing ? "#a25f55" : "#777b60";
                     }
                     objectName: "windowButton_" + modelData
-                    width: 44
+                    visible: nextScreen ? chrome.showScreenButton : exitFullscreen === chrome.fullscreen
+                    width: exitFullscreen ? 88 : 44
                     height: titleBar.height
-                    color: "transparent"
+                    color: chrome.fullscreen ? (chrome.dark ? "#df202420" : "#dff0efe5") : "transparent"
                     Accessible.role: Accessible.Button
                     Accessible.name: label
                     Accessible.onPressAction: activate()
 
                     function activate() {
-                        if (modelData === "minimize") {
+                        if (nextScreen) {
+                            chrome.nextScreenRequested();
+                        } else if (exitFullscreen) {
+                            chrome.exitFullscreenRequested();
+                        } else if (modelData === "minimize") {
                             chrome.minimizeRequested();
                         } else if (modelData === "maximize") {
                             chrome.toggleMaximized();
@@ -93,6 +123,13 @@ Item {
                         }
                     }
 
+                    Text {
+                        anchors.centerIn: parent
+                        visible: button.nextScreen || button.exitFullscreen
+                        text: button.nextScreen ? "换屏" : button.label
+                        color: button.glyph
+                        font.pixelSize: 13
+                    }
                     // 图标由细线构成，避免依赖系统符号字体和不同 Windows 版本的字形。
                     Rectangle {
                         anchors.centerIn: parent
@@ -151,7 +188,7 @@ Item {
             readonly property bool topEdge: (modelData & Qt.TopEdge) !== 0
             readonly property bool bottomEdge: (modelData & Qt.BottomEdge) !== 0
             readonly property bool corner: (leftEdge || rightEdge) && (topEdge || bottomEdge)
-            enabled: !chrome.maximized && chrome.chromeWindow.visibility !== Window.FullScreen
+            enabled: !chrome.maximized && !chrome.fullscreen
             x: {
                 if (leftEdge) {
                     return 0;

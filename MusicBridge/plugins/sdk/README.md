@@ -260,6 +260,7 @@ export interface PluginRuntime {
 | `mutate`        | `(route, values)`                                         | `MutationResult`                                |
 | `comments`      | `(track, id, sort, page, cursor?)`                        | `CommentsPage`                                  |
 | `commentReplies`| `(track, id, parentCommentId, cursor?, limit?)`           | `CommentReplies`                                |
+| `playbackReport`| `(payload: PlaybackReportPayload)`                        | `PlaybackReportResult`                          |
 | `vip`           | `()`                                                      | `VipStatus`                                     |
 | `request`       | `(route, params)`                                         | 原始上游 body（不做模型校验）                   |
 
@@ -313,8 +314,8 @@ host 包成 Promise，非允许 code 会 reject 并附带 `safeLoginDetails`。�
 
 ## 6. 统一模型与校验
 
-worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`，`request` 与原始路由除外。
-校验失败会变成结构化错误，所以返回值必须严格符合模型。
+worker 在每个 native operation 返回后先归一化可缺失的平台元数据，再调用 `models.cjs` 的
+`assertValid`；`request` 与原始路由除外。校验失败会变成结构化错误，所以其余字段必须严格符合模型。
 
 ### 6.1 Entity / Track / Album / Artist / Playlist
 
@@ -325,7 +326,7 @@ worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`
 - `id`、`key`：`key` 必须是 `<provider>:<kind>:<id>` 形式
 - `title`
 - `artist`：单一展示字符串
-- `artists[]`：`{id, name}` 数组，可为空
+- `artists[]`：`{id, name}` 数组，可为空；空或纯空白的 `name` 会被宿主移除，而不是拒绝整页数据
 
 常用可选字段：`creatorID`、`albumID`、`album`、`albumAudioID`、`mediaId`、`cover`、`description`、
 `wiki`、`date`、`duration`（毫秒）、`trackCount`、`mvID`、`special`、`owned`、`dirId`、`listid`、
@@ -441,6 +442,23 @@ commentReplies(track, id, parentCommentId, cursor, limit) -> {
 `CommentItem` 至少 `{id, content, nickname}`，可选 `userId`、`avatarUrl`、`time`、`likedCount`、
 `replyCount`、`replyTo`、`location`、`inlineReplies`。`sort` 为 `hot`/`new`；分页和 cursor 语义由插件
 自己解释，但必须返回 `hasMore` 和下一页 cursor。头像 URL 会经过 Host 的封面 allowlist 校验。
+
+### 6.7 PlaybackReport
+
+播放记录与听歌时长上报是可选写入 operation，由插件 manifest 的 `operations.playbackReport` 声明：
+
+```ts
+playbackReport(payload: PlaybackReportPayload) -> {
+  reported: boolean;
+  skipped?: boolean;
+  reason?: string;
+  sessionId?: string;
+  steps?: Record<string, boolean>;
+}
+```
+
+宿主只在已登录、在线来源、非本地曲目、非试听/预览且满足真实播放阈值后按生命周期调用
+`start`、`progress`、`state` 和 `finish`；上报失败或限流由插件/宿主静默隔离，不中断播放。
 
 ---
 

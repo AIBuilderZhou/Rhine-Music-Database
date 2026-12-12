@@ -69,6 +69,7 @@ class PlaybackService : public QObject {
     /// 不可 seek 的源停止后只能重新加载曲目，从 0 开始播放。
     bool m_restartOnPlay = false;
     QElapsedTimer m_stopClock;
+    QString m_previousTrackIdentity;
     bool m_stopping = false;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);

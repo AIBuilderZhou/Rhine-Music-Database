@@ -33,13 +33,20 @@ class NativeApplication : public QObject {
     bool m_hudPointerSequence = false;
     bool m_moved = false;
     QPointF m_down;
+    /// 正在拖动的滚动条：0 无、1 播放队列、2 评论列表、3 同专辑曲目、4 详情正文、5 曲目卡。
+    int m_railDrag = 0;
+    /// 指针相对滑块顶端的偏移；按在滑块上时不改变滚动位置。
+    double m_railGrab = 0;
+    QRectF railThumb(int drag) const;
+    void beginRailDrag(double y);
+    void applyRailDrag(double y);
     HudSceneActions sceneActions(NativeScene *scene);
     void setSceneMode(QString mode);
     void beginProtectedStartup(ProtectedStartup reason);
     void updateProtectedStartupProgress(double time);
     void completeProtectedStartup();
     void traceProtectedStartup(const char *event) const;
-    void finishDesktopStartup();
+    void finishStartup();
     QString m_startupDetailKey;
     QByteArray m_lastSavedSession;
     void playViewerTransition(bool wasVisible);

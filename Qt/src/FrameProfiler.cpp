@@ -7,7 +7,6 @@
 #include "IOSWindow.h"
 #endif
 
-#include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
 #include "Engine.h"
 #include "ProcessMetrics.h"
@@ -516,6 +515,10 @@ void FrameProfiler::updateSampling() {
             m_previousSampleNs = clock.nsecsElapsed();
             m_previousCpuNs = readProcessMetrics().cpuNanoseconds;
             m_previousPresents = presents.load(std::memory_order_relaxed);
+            const auto fg = RhineFg::stats();
+            m_previousFgPresented = fg.presented;
+            m_previousFgInterpolated = fg.interpolated;
+            m_previousFgRendered = fg.rendered;
             m_previousSceneFrames = m_engine->performance().value("renderFrames").toULongLong();
         } else {
             m_engine->scene.profileFrames(m_previousProfiling);
@@ -755,7 +758,7 @@ void FrameProfiler::sample() {
         }
     }
 #ifdef Q_OS_LINUX
-    // 保留诊断报告的旧字段。面板标题直接使用应用侧提交间隔。
+    // Linux 自管呈现可能提交重复帧，面板沿用渲染帧与生成帧的统计口径。
     const bool interpolating = fg.layerActive && fg.interpolationAvailable && fg.interpolationWanted;
     m_metrics.insert("headlineFps",
                      interpolating ? fgRenderFps + fgInterpolatedFps : m_metrics.value("qtFps").toDouble());
@@ -779,9 +782,12 @@ void FrameProfiler::sample() {
     }
     // 详情按自己的节奏重建：面板收起时完全不建，展开时默认 1 s 一次。
     // headline 仍然每次采样都刷——它只有一行，重排成本可以忽略。
-    const bool wantDetails = m_detailsEnabled && (m_detailsIntervalMs <= 0 ||
-                                                  clock.elapsed() - m_detailsBuiltMs >= m_detailsIntervalMs);
-    formatMetrics(wantDetails);
+    const bool detailsDue = m_detailsBuiltMs == 0 || m_detailsIntervalMs <= 0 ||
+                            clock.elapsed() - m_detailsBuiltMs >= m_detailsIntervalMs;
+    const bool wantDetails = m_visible && m_detailsEnabled && detailsDue;
+    if (m_visible) {
+        formatMetrics(wantDetails);
+    }
     if (wantDetails) {
         m_detailsBuiltMs = clock.elapsed();
     }
@@ -840,182 +846,71 @@ void FrameProfiler::updateTransitionDetails(const QJsonObject &audio) {
 }
 
 void FrameProfiler::formatMetrics(bool withDetails) {
-    const auto number = [this](const char *key, int precision = 1) {
-        return QString::number(m_metrics.value(key).toDouble(), 'f', precision);
-    };
-    const bool shown = m_metrics.value("visible").toBool();
-    const bool idle = m_metrics.value("idle").toBool();
-    const auto residentBytes = m_metrics.value("mainProcessResidentBytes").toLongLong();
-    const auto cpu = m_metrics.value("mainProcessCpuOneCorePercent").toDouble();
-    const bool fgActive = m_metrics.value("fgLayerActive").toBool();
-    const bool fgDefault = m_metrics.value("fgDefaultWindow").toBool();
-    const auto gapSource = fgActive && !fgDefault ? QStringLiteral("呈现提交间隔") : QStringLiteral("Qt 交换间隔");
-    const bool hasGaps = m_metrics.value("gapSamples").toInt() > 0;
-    const auto headline = !shown ? QStringLiteral("后台")
-                          : hasGaps ? QStringLiteral("%1 P99 %2 ms").arg(gapSource, number("gapP99Ms"))
-                          : idle    ? QStringLiteral("按需休眠")
-                                    : QStringLiteral("等待帧间隔采样");
-    // 只在真的变了才通知：QML 那边重新求值一次属性、再比一次字符串，都是白付的。
+    const auto fps = m_metrics.value("headlineFps", m_metrics.value("qtFps")).toDouble();
+    const auto headline = QStringLiteral("%1 FPS").arg(fps, 0, 'f', 0);
     if (headline != m_headline) {
         m_headline = headline;
         emit headlineChanged();
     }
     if (!withDetails) {
-        // 面板收起，或还没到详情刷新间隔：后面几百行拼接一个字符都不必做。
         return;
     }
-    // 隐式共享拷贝，只是把旧缓冲的引用计数 +1；后面 `m_details = ...` 会把引用还回去，
-    // 不会多复制一次正文。用来在末尾判断"这段文本到底变没变"。
+
+    const auto adapter = m_metrics.value("gpuAdapter").toString();
+    auto backend = m_metrics.value("gpuBackend").toString();
+    if (backend.isEmpty()) {
+        backend = graphicsApiName(m_window);
+    }
+
+    const bool customPresenter = m_metrics.value("fgLayerActive").toBool() &&
+                                 !m_metrics.value("fgDefaultWindow").toBool();
+    const auto dimension = [this, customPresenter](const char *key, const char *fgKey) {
+        const int presenterSize = m_metrics.value(fgKey).toInt();
+        return customPresenter && presenterSize > 0 ? presenterSize : m_metrics.value(key).toInt();
+    };
+    const int renderWidth = dimension("renderWidth", "fgRenderWidth");
+    const int renderHeight = dimension("renderHeight", "fgRenderHeight");
+    const int displayWidth = dimension("displayWidth", "fgDisplayWidth");
+    const int displayHeight = dimension("displayHeight", "fgDisplayHeight");
+    const auto resolution = [](int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return QStringLiteral("—");
+        }
+        return QStringLiteral("%1 × %2").arg(width).arg(height);
+    };
+    auto renderSize = resolution(renderWidth, renderHeight);
+    if (renderWidth > 0 && renderHeight > 0 && displayWidth > 0 && displayHeight > 0) {
+        renderSize += QStringLiteral(" · %1%").arg(100.0 * renderWidth / displayWidth, 0, 'f', 0);
+    }
+
+    auto interpolation = QStringLiteral("关闭");
+    if (m_metrics.value("frameGenerationEffective").toBool()) {
+        interpolation = QStringLiteral("开启");
+    } else if (m_metrics.value("frameGenerationRequested").toBool()) {
+        const auto reason = m_metrics.value("frameGenerationBlockedReason").toString();
+        if (reason == "supersampling") {
+            interpolation = QStringLiteral("暂停（超采样）");
+        } else if (reason == "gpu-budget") {
+            interpolation = QStringLiteral("暂停（GPU 预算）");
+        } else {
+            interpolation = QStringLiteral("未生效");
+        }
+    }
+
+    const QVariantMap renderDetails{
+        {"backend", backend.isEmpty() ? QStringLiteral("—") : backend},
+        {"gpu", adapter.isEmpty() ? QStringLiteral("—") : adapter},
+        {"renderSize", renderSize},
+        {"outputSize", resolution(displayWidth, displayHeight)},
+        {"interpolation", interpolation},
+    };
+    if (renderDetails != m_renderDetails) {
+        m_renderDetails = renderDetails;
+        emit renderDetailsChanged();
+    }
+
     const auto previousDetails = m_details;
-    const auto memory = residentBytes < 0 ? QStringLiteral("不可用")
-                                          : QString::number(residentBytes / 1048576., 'f', 1) + " MiB";
-    // 应用层完成的呈现提交、3D 渲染和生成帧各自计数。
-    QString fgDetails;
-    if (!fgActive && RhineFg::capability().compiledIn) {
-        // 没接管时也给一行：否则用户看不出"这台机器本可以插帧，只是这次走了默认路径"。
-        const auto &capability = RhineFg::capability();
-        const auto note =
-            !capability.presentLayerActive
-                ? (capability.reason.isEmpty() ? QStringLiteral("默认呈现路径") : capability.reason)
-                : (capability.interpolationAvailable
-                       ? QStringLiteral("未开启")
-                       : (capability.reason.isEmpty() ? QStringLiteral("暂不可用") : capability.reason));
-        fgDetails = QStringLiteral("帧生成        未接管 · %1\n\n").arg(note);
-    } else if (fgActive) {
-        const auto ready = [this](const char *key) {
-            return m_metrics.value(key).toBool() ? QStringLiteral("就绪") : QStringLiteral("等待");
-        };
-        const auto sizeText = [this](const char *widthKey, const char *heightKey) {
-            return QStringLiteral("%1×%2")
-                .arg(m_metrics.value(widthKey).toInt())
-                .arg(m_metrics.value(heightKey).toInt());
-        };
-        const auto millis = [&number](const char *key) { return number(key, 2); };
-        const auto interpolationState =
-            !m_metrics.value("fgInterpolationAvailable").toBool()
-                ? QStringLiteral("插值 不可用")
-                : (m_metrics.value("fgInterpolationWanted").toBool() ? QStringLiteral("插值 开")
-                                                                     : QStringLiteral("插值 关"));
-        if (fgDefault) {
-            // 默认 QQuickWindow 内补帧：只保留与它相关的数，交换链和离屏耗时归 Qt。
-            fgDetails =
-                QStringLiteral("帧生成        默认窗口 · %1\n呈现提交 / 3D 渲染    %2 / %3 FPS · 插值 %4 FPS\n")
-                    .arg(interpolationState, number("fgPresentedFps"), number("fgRenderFps"),
-                         number("fgInterpolatedFps")) +
-                QStringLiteral("输入 / 显示    %1 → %2\n深度 / 运动矢量  %3 / %4\n\n")
-                    .arg(sizeText("fgRenderWidth", "fgRenderHeight"),
-                         sizeText("fgDisplayWidth", "fgDisplayHeight"), ready("fgDepthReady"),
-                         ready("fgMotionVectorsReady"));
-        }
-        if (!fgDefault) {
-            fgDetails =
-                QStringLiteral("帧生成        %1 · %2\n呈现提交 / 3D 渲染    %3 / %4 FPS · 插值 %5 FPS\n")
-                    .arg(QStringLiteral("已接管"), interpolationState, number("fgPresentedFps"),
-                         number("fgRenderFps"), number("fgInterpolatedFps")) +
-                QStringLiteral("每帧耗时      取图 %1 · 场景 %2 · 光流+重建 %3 · 插值 %4 ms\n")
-                    .arg(millis("fgAcquireMs"), millis("fgSceneMs"), millis("fgPrepareMs"),
-                         millis("fgDispatchMs")) +
-                QStringLiteral("              合成 %1 ms · 整帧 %2 ms\n")
-                    .arg(millis("fgCompositeMs"), millis("fgFrameMs")) +
-                QStringLiteral("交换链        %1 张 · %2 · %3 → %4 · 呈现 %5\n")
-                    .arg(number("fgSwapchainImages", 0), m_metrics.value("fgSwapchainFormat").toString(),
-                         sizeText("fgRenderWidth", "fgRenderHeight"),
-                         sizeText("fgDisplayWidth", "fgDisplayHeight"),
-                         m_metrics.value("fgPresentMode").toString())
-                // 重建/等待/去重三个数要一起看才算证据：跳过数随帧数增长、等待数不增长，
-                // 才说明同尺寸的尺寸同步没有再去等 GPU 空闲。
-                + QStringLiteral("重建 / 设备等待 / 尺寸去重  %1 / %2 / %3 次\n")
-                      .arg(number("fgSwapchainRecreates", 0), number("fgDeviceIdleWaits", 0),
-                           number("fgResizeSkips", 0)) +
-                QStringLiteral("深度 / 运动矢量  %1 / %2\n\n")
-                    .arg(ready("fgDepthReady"), ready("fgMotionVectorsReady"));
-        }
-    }
-    m_details =
-        fgDetails +
-        QStringLiteral("3D 提交      %1 FPS\n").arg(number("sceneFps")) +
-        gapSource +
-        QStringLiteral(" P50 / P95  %1 / %2 ms\n"
-                       "P99 / 峰值    %3 / %4 ms\n>33 / 50 / 100 ms   %5 / %6 / %7\n"
-                       "逻辑 CPU 均值 / 峰值  %8 / %9 ms\n同步 / 提交 CPU  %10 / %11 ms\n"
-                       "主进程 CPU    %12%\n主进程常驻内存  %13\n"
-                       "Draw calls / GPU 资源  %14 / %15\n封面 GPU 纹理  %16 MiB")
-            .arg(number("gapP50Ms"), number("gapP95Ms"), number("gapP99Ms"))
-            .arg(number("gapMaxMs"), number("over33ms", 0), number("over50ms", 0), number("over100ms", 0))
-            .arg(number("stepMeanCpuMs", 2), number("stepMaxCpuMs", 2), number("latestSyncCpuMs", 2),
-                 number("latestSubmitCpuMs", 2))
-            .arg(cpu < 0 ? QStringLiteral("不可用") : number("mainProcessCpuOneCorePercent"), memory,
-                 number("gpuDrawCalls", 0), number("gpuResources", 0))
-            .arg(QString::number(m_metrics.value("gpuMusicTextureBytes").toDouble() / 1048576., 'f', 1));
-    // 提交/等待放在始终显示的详情区，而不是只在 FG 接管时才出现的 fgDetails——
-    // 默认呈现路径同样有 begin 等槽与 end 收尾，少一次提交也要能看见。
-    m_details += QStringLiteral("\n提交 / 等待    每帧提交 %1 次 · 帧槽等待 %2 ms（P95/P99 %3/%4）\n"
-                                "              离屏收尾 %5 ms（P95/P99 %6/%7）")
-                     .arg(number("fgSubmitsPerFrame", 0), number("fgSlotWaitMs", 2),
-                          number("fgBeginP95Ms", 2), number("fgBeginP99Ms", 2))
-                     .arg(number("fgEndMs", 2), number("fgEndP95Ms", 2), number("fgEndP99Ms", 2));
-    // 整帧资源账本（本帧 + 滚动峰值 + 重传率 + 预算）。峰值带帧号，便于回查 CSV 的
-    // render_frames；预算开关只告警不降级，所以这里显示"上限"而不是"是否已降级"。
-    const quint64 budgetMb = m_metrics.value("resourceBudgetMb").toULongLong();
-    m_details +=
-        QStringLiteral("\n整帧资源      本帧 资源 %1 个 · 纹理 %2 MiB\n"
-                       "              峰值（滚动 240 帧） 资源 %3 个 @帧 %4 · "
-                       "纹理 %5 MiB @帧 %6\n"
-                       "              SRB 新建 %7 个/帧 · 封面纹理上传 %8 次/帧 · "
-                       "封面重传率 %9 次/千帧\n"
-                       "              预算 %10")
-            .arg(number("gpuResources", 0),
-                 QString::number(m_metrics.value("gpuMusicTextureBytes").toDouble() / 1048576., 'f', 1),
-                 number("gpuResourcesPeak", 0), number("gpuResourcesPeakFrame", 0))
-            .arg(QString::number(m_metrics.value("gpuTextureBytesPeak").toDouble() / 1048576., 'f', 1),
-                 number("gpuTextureBytesPeakFrame", 0), number("frameBindings", 0),
-                 number("frameCoverUploads", 0))
-            .arg(number("coverRetransmitPerKFrame", 2),
-                 budgetMb ? QStringLiteral("%1 MiB").arg(budgetMb)
-                          : QStringLiteral("关（RHINE_RESOURCE_BUDGET_MB）"));
-    // GPU 计时状态必须显式写出来：状态不是 ok 时数值列是空的（或上一个可信样本），
-    // 只显示数字会让读者把"没测到"当成"GPU 不花时间"——这就是要修的坑。
-    const QString gpuTiming = m_metrics.value("gpuTimingStatus").toString();
-    QString gpuTimingText;
-    if (gpuTiming == QLatin1String("ok")) {
-        gpuTimingText = QStringLiteral("%1 ms").arg(number("gpuTimeMs", 2));
-    } else if (gpuTiming == QLatin1String("disabled")) {
-        gpuTimingText = QStringLiteral("未启用 · 后端支持时间戳，但创建 QRhi / 图形配置时没请求");
-    } else if (gpuTiming == QLatin1String("noSample")) {
-        gpuTimingText = QStringLiteral("无样本 · 已请求时间戳，这一帧还没有已完成的查询结果");
-    } else if (gpuTiming == QLatin1String("unsupported")) {
-        gpuTimingText = QStringLiteral("不支持 · 当前图形后端没有时间戳查询能力");
-    } else {
-        gpuTimingText = QStringLiteral("未知（%1）")
-                            .arg(gpuTiming.isEmpty() ? QStringLiteral("没有状态字段") : gpuTiming);
-    }
-    m_details += QStringLiteral("\n\nGPU 时间  %1").arg(gpuTimingText);
-#ifdef Q_OS_DARWIN
-    const auto metal = m_metrics.value("metalDiagnostics").toMap();
-    const auto describeMetal = [](const QVariantMap &samples) {
-        const int count = samples.value("samples").toInt();
-        const int missing = samples.value("missing").toInt();
-        if (!count) {
-            return missing ? QStringLiteral("无有效时间戳（%1 次缺样）").arg(missing)
-                           : QStringLiteral("无样本");
-        }
-        return QStringLiteral("中位数 %1 ms · P95 %2 ms · %3 个样本 · %4 次缺样")
-            .arg(samples.value("medianMs").toDouble(), 0, 'f', 2)
-            .arg(samples.value("p95Ms").toDouble(), 0, 'f', 2)
-            .arg(count)
-            .arg(missing);
-    };
-    const QStringList thermalLevels{
-        QStringLiteral("正常"), QStringLiteral("偏高"), QStringLiteral("严重"), QStringLiteral("危急"),
-    };
-    m_details += QStringLiteral("\nMetal 渲染命令  %1\nMetal 异步插帧命令  %2"
-                                "\n系统热状态  %3 · 低电量模式 %4"
-                                "\n应用 GPU 功率（W）  Apple 未开放应用级读数")
-                     .arg(describeMetal(metal.value("rendering").toMap()),
-                          describeMetal(metal.value("asyncInterpolation").toMap()),
-                          thermalLevels.value(metal.value("thermalState", -1).toInt(), QStringLiteral("未知")),
-                          metal.value("lowPowerMode").toBool() ? QStringLiteral("开") : QStringLiteral("关"));
-#endif
+    m_details.clear();
     const auto audio = m_metrics.value("audio").toMap();
     const int outputBackend = audio.value("outputBackend").toInt();
     if (outputBackend == 2) {
@@ -1033,7 +928,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
             }
             trackFormat += QStringLiteral(" · %1").arg(QString::fromLatin1(name).trimmed());
         }
-        m_details += QStringLiteral("\n\n音频输出链路 · AVPlayer\n源音轨  %1\n进度 / 时长  %2 / %3 ms"
+        m_details = QStringLiteral("音频输出链路 · AVPlayer\n源音轨  %1\n进度 / 时长  %2 / %3 ms"
                                     "\n前向缓冲  %4 ms · AVPlayer 错误码  %5")
                          .arg(trackFormat)
                          .arg(audio.value("positionMs").toLongLong())
@@ -1057,7 +952,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                              : QStringLiteral("\n系统路由空间音频  未启用");
         }
     } else {
-        m_details += QStringLiteral("\n\n音频状态 / 错误码  %1 / %2\n进度 / 时长  %3 / %4 ms\n"
+        m_details = QStringLiteral("音频状态 / 错误码  %1 / %2\n进度 / 时长  %3 / %4 ms\n"
                                     "缓冲  %5% · 解码缓冲  %6\n解码格式  %7 Hz / %8 声道\n"
                                     "输出设备数  %9 · 系统网络状态  %10")
                          .arg(audio.value("mediaStatus").toInt())
@@ -1160,101 +1055,6 @@ void FrameProfiler::formatMetrics(bool withDetails) {
             m_details += QStringLiteral("\nWASAPI 错误  0x%1").arg(wasapiError, 8, 16, QLatin1Char('0'));
         }
     }
-    // 当前渲染配置：后端取自窗口实际使用的图形 API（不是启动时的选择，回退后也能看出来），
-    // 其余取自运行时环境变量——RhiScene 读的是同一份值，所以这里显示的就是真正生效的配置。
-    const auto adapter = m_metrics.value("gpuAdapter").toString();
-    auto backend = m_metrics.value("gpuBackend").toString();
-    if (backend.isEmpty()) {
-        backend = graphicsApiName(m_window);
-    }
-    if (backend.isEmpty()) {
-        backend = QStringLiteral("未知");
-    }
-    const auto aaMode = m_metrics.value("aaModeEffective").toString().toLower();
-    const bool supersampling = m_metrics.value("supersampling").toBool();
-    const auto aaName = [&aaMode]() -> QString {
-        if (aaMode.isEmpty() || aaMode == "off") {
-            return QStringLiteral("关闭");
-        }
-        if (aaMode == "fxaa") {
-            return QStringLiteral("FXAA");
-        }
-        if (aaMode == "ssaa") {
-            return QStringLiteral("SSAA 超采样");
-        }
-        if (aaMode == "msaa") {
-            return QStringLiteral("MSAA 多重采样");
-        }
-        if (aaMode == "taa") {
-            return QStringLiteral("TAA 时间抗锯齿");
-        }
-        // 设置页只有一个 FSR 选项；实际跑的是 FSR3 计算后端还是 EASU/RCAS 片元实现，
-        // 由下面附加的引擎标记区分，用户仍然能一眼看出走的是哪一代。
-        if (aaMode == "fsr" || aaMode == "fsr1" || aaMode == "fsr3") {
-            return QStringLiteral("FSR");
-        }
-        return aaMode;
-    }();
-    QString aaLine = supersampling ? QStringLiteral("关闭（超采样模式）") : aaName;
-    if (!supersampling && aaMode == "msaa") {
-        // 与 RhiScene::msaaSampleCount() 保持同一套默认值：未设置时目标 4x，
-        // 实际采样数由设备能力下取（这里只显示目标值，实际值要看画面）。
-        const int configured = qEnvironmentVariableIntValue("RHINE_MSAA");
-        const int wanted = configured > 1 ? qBound(2, configured, 8) : 4;
-        aaLine += QStringLiteral(" %1x").arg(wanted);
-        if (configured <= 1) {
-            aaLine += QStringLiteral("（自动）");
-        }
-    } else if (!supersampling && aaMode == "ssaa") {
-        aaLine += QStringLiteral(" · 倍率 %1%").arg(qEnvironmentVariableIntValue("RHINE_AA_SCALE"));
-    } else if (!supersampling && (aaMode == "fsr" || aaMode == "fsr1" || aaMode == "fsr3")) {
-        // 引擎由渲染器写入：fsr3 = FFX 计算后端，shader = EASU/RCAS 片元实现。
-        const auto engine = qEnvironmentVariable("RHINE_FSR_ENGINE");
-        aaLine += engine == "fsr3" ? QStringLiteral("（FSR3）") : QStringLiteral("（FSR1 EASU/RCAS）");
-        // 档位和锐化都直接改变画面，放进监视窗方便和眼睛看到的对照。
-        const auto quality = qEnvironmentVariable("RHINE_FSR_QUALITY");
-        QString qualityName = QStringLiteral("原生 AA");
-        double divisor = 1.;
-        if (quality == "super") {
-            qualityName = QStringLiteral("超级性能");
-            divisor = 3.;
-        } else if (quality == "performance") {
-            qualityName = QStringLiteral("性能");
-            divisor = 2.;
-        } else if (quality == "balanced") {
-            qualityName = QStringLiteral("平衡");
-            divisor = 1.7;
-        } else if (quality == "quality") {
-            qualityName = QStringLiteral("高质量");
-            divisor = 1.5;
-        }
-        aaLine += QStringLiteral(" · %1 %2x").arg(qualityName).arg(divisor, 0, 'g', 3);
-        const int sharpness = qEnvironmentVariableIsEmpty("RHINE_FSR_SHARPNESS")
-                                  ? 50
-                                  : qEnvironmentVariableIntValue("RHINE_FSR_SHARPNESS");
-        aaLine += QStringLiteral(" · 锐化 %1%").arg(sharpness);
-    }
-#ifdef Q_OS_DARWIN
-    if (!supersampling && aaMode == "metalfx") {
-        const auto actual = m_engine->renderTelemetry.snapshot().value("implementation").toString();
-        aaLine = actual == "metalfx-temporal" ? QStringLiteral("MetalFX 时域抗锯齿 / 超分")
-                                              : QStringLiteral("MetalFX 未运行（系统或设备不支持）");
-    }
-#endif
-    const int renderScale = m_metrics.value("renderScalePercent").toInt();
-    const int supersample = m_metrics.value("supersample").toInt();
-    QString renderLine = QStringLiteral("渲染 %1%").arg(renderScale);
-    if (supersample > 1) {
-        renderLine += QStringLiteral(" · 超采样 %1x").arg(supersample);
-    }
-    if (supersampling) {
-        renderLine += QStringLiteral(" · AA/帧生成关闭");
-    }
-    // 这一行既有抗锯齿也有 FSR 超分，所以叫"画质模式"；与上面"渲染后端"等宽以便对齐。
-    m_details.prepend(
-        QStringLiteral("渲染后端  %1 · GPU 设备  %2\n画质模式  %3 · %4\n")
-            .arg(backend, adapter.isEmpty() ? QStringLiteral("未知") : adapter, aaLine, renderLine));
-    // 文本真正变了才通知 QML。一次 memcmp 远比一次整段 Text 重排便宜。
     if (m_details != previousDetails) {
         emit detailsChanged();
     }

@@ -107,8 +107,8 @@ QString CommentsController::compactCount(int value) {
     return text + QStringLiteral(" 万");
 }
 
-CommentsController::CommentsController(Host *host, QObject *parent)
-    : QObject(parent), m_host(host), m_api(host) {
+CommentsController::CommentsController(Host *host, QObject *parent, bool preloadAvatars)
+    : QObject(parent), m_host(host), m_api(host), m_preloadAvatars(preloadAvatars) {
 }
 
 MusicApi::Valid CommentsController::valid(quint64 generation) {
@@ -143,6 +143,10 @@ void CommentsController::clear() {
 
 void CommentsController::resetItems() {
     items.clear();
+    m_presentedItems.clear();
+    m_presentedAvatarKeys.clear();
+    m_commentPresentation = {};
+    m_commentPresentationSecond = -1;
 }
 
 int CommentsController::indexOf(const QString &commentId) const {
@@ -238,15 +242,18 @@ QJsonObject CommentsController::normalizeComment(const QJsonObject &raw) const {
     return item;
 }
 
-void CommentsController::load(const QJsonObject &track, bool retry) {
+void CommentsController::load(const QJsonObject &track, bool retry, const QString &sortOverride) {
     const auto key = trackKey(track);
     if (key.isEmpty() || track["kind"] != "song") {
         return;
     }
-    if (key == m_trackKey && !retry && status != "error" && status != "empty" && status != "idle") {
+    const bool sameTrack = key == m_trackKey;
+    const auto requestedSort = sortOverride == "hot" || sortOverride == "new" ? sortOverride : sort;
+    if (sameTrack && !retry && requestedSort == sort && status != "error" && status != "empty" &&
+        status != "idle") {
         return;
     }
-    const bool sameTrack = key == m_trackKey;
+    sort = requestedSort;
     const auto provider = track["provider"].toString();
     const auto commentProvider = commentsProvider(provider);
     if (commentProvider.isEmpty()) {
@@ -447,7 +454,9 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
         }
         seen.insert(id);
         items.append(item);
-        ensureAvatar(item["avatarUrl"].toString());
+        if (m_preloadAvatars) {
+            ensureAvatar(item["avatarUrl"].toString());
+        }
     }
     ++m_pages;
     const auto reportedTotal =
@@ -463,6 +472,27 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
     status = items.isEmpty() ? "empty" : "ready";
     message.clear();
     emit changed();
+}
+
+QString CommentsController::hotExcerpt(const QJsonObject &track,
+                                       const std::function<bool(const QString &)> &fits) const {
+    if (sort != "hot" || status != "ready" || m_trackKey != trackKey(track)) {
+        return {};
+    }
+    QString hottest;
+    int likes = 0;
+    for (const auto &item : items) {
+        const auto count = item["likedCount"].toInt();
+        if (!hottest.isEmpty() && count <= likes) {
+            continue;
+        }
+        const auto text = item["content"].toString().simplified();
+        if (!text.isEmpty() && (!fits || fits(text))) {
+            hottest = text;
+            likes = count;
+        }
+    }
+    return hottest;
 }
 
 void CommentsController::failFirstPage(const QString &error) {
@@ -655,14 +685,23 @@ QString CommentsController::avatar(const QString &url) const {
 }
 
 QJsonObject CommentsController::state() const {
-    QJsonArray list;
-    for (const auto &item : items) {
-        auto value = item;
-        const auto url = value["avatarUrl"].toString();
-        value["avatarKey"] = m_avatarKeys.value(url);
-        value["timeLabel"] = relativeTime(value["time"].toDouble());
-        value["likedLabel"] = compactCount(value["likedCount"].toInt());
-        list.append(value);
+    const auto second = QDateTime::currentSecsSinceEpoch();
+    // HUD 动画会多次读取同一页。评论时间只按秒刷新，条目或头像改变时立即重建。
+    if (second != m_commentPresentationSecond || items != m_presentedItems ||
+        m_avatarKeys != m_presentedAvatarKeys) {
+        QJsonArray list;
+        for (const auto &item : items) {
+            auto value = item;
+            const auto url = value["avatarUrl"].toString();
+            value["avatarKey"] = m_avatarKeys.value(url);
+            value["timeLabel"] = relativeTime(value["time"].toDouble());
+            value["likedLabel"] = compactCount(value["likedCount"].toInt());
+            list.append(value);
+        }
+        m_presentedItems = items;
+        m_presentedAvatarKeys = m_avatarKeys;
+        m_commentPresentation = std::move(list);
+        m_commentPresentationSecond = second;
     }
     return {{"status", status},
             {"message", message},
@@ -674,5 +713,5 @@ QJsonObject CommentsController::state() const {
             {"sourceLabel", sourceLabel},
             {"sourceName", sourceName},
             {"trackName", trackName},
-            {"items", list}};
+            {"items", m_commentPresentation}};
 }

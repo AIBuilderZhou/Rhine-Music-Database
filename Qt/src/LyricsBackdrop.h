@@ -91,7 +91,6 @@ class LyricsBackdrop : public QQuickRhiItem {
 
   protected:
     QQuickRhiItemRenderer *createRenderer() override;
-    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
   private:
     void observeWindow(QQuickWindow *window);
@@ -101,7 +100,6 @@ class LyricsBackdrop : public QQuickRhiItem {
     bool shouldAdvancePalette() const;
     void tick();
     void requestWindowFrame();
-    void updateColorBufferSize();
 
     static constexpr int PaletteTransitionMs = 340;
     Engine *m_engine = nullptr;

@@ -15,11 +15,51 @@ void rule(const Model &model, const Canvas &canvas, double y, double opacity) {
     canvas.fill(model.x, y, model.width, 1, color);
 }
 
+constexpr double localTagWidth = 38.;
+constexpr double localTagHeight = 20.;
+constexpr double localTagGap = 8.;
+
+void paintLocalTag(const Model &model, const Canvas &canvas, double x, double y) {
+    const QJsonArray tagBg =
+        model.dark ? QJsonArray{0.24, 0.28, 0.22, 1} : QJsonArray{0.898, 0.906, 0.855, 1};
+    const QJsonArray tagBorder =
+        model.dark ? QJsonArray{0.39, 0.43, 0.36, 1} : QJsonArray{0.800, 0.808, 0.753, 1};
+    const QJsonArray tagInk =
+        model.dark ? QJsonArray{0.89, 0.72, 0.36, 1} : QJsonArray{0.502, 0.337, 0.0, 1};
+    canvas.fill(x, y, localTagWidth, localTagHeight, tagBg);
+    canvas.fill(x, y, localTagWidth, 1, tagBorder);
+    canvas.fill(x, y + localTagHeight - 1, localTagWidth, 1, tagBorder);
+    canvas.fill(x, y, 1, localTagHeight, tagBorder);
+    canvas.fill(x + localTagWidth - 1, y, 1, localTagHeight, tagBorder);
+    canvas.text(QStringLiteral("本地"), x + 7, y + 3, 11, "demibold", tagInk);
+}
+
+void paintQuality(const Model &model, const Canvas &canvas, double x, double textY, double badgeY,
+                  double available) {
+    const bool showLocalTag = !model.local && model.cached && !model.quality.isEmpty();
+    const auto room = available - (showLocalTag ? localTagWidth + localTagGap : 0.);
+    if (model.badgeWidth > 0) {
+        const auto width = std::min(model.badgeWidth, std::max(24., room));
+        canvas.image(model.badgeKey, x, badgeY, width, 22);
+        if (showLocalTag) {
+            paintLocalTag(model, canvas, x + width + localTagGap, badgeY + 1);
+        }
+    } else {
+        const auto value = model.quality.isEmpty() ? QStringLiteral("暂无") : model.quality;
+        const auto textWidth = std::max(40., room);
+        canvas.limited(value, x, textY, 15, textWidth, "regular");
+        if (showLocalTag) {
+            const auto measured = std::min(model.qualityTextWidth, textWidth);
+            paintLocalTag(model, canvas, x + measured + localTagGap, textY);
+        }
+    }
+}
+
 void actions(const Model &model, const Canvas &canvas, const QVector<Action> &items, double y,
-             bool primaryRow) {
+             bool primaryRow, int columns = 3) {
     constexpr double gap = 12;
     constexpr double height = 44;
-    const auto width = (model.width - gap * 2) / 3;
+    const auto width = (model.width - gap * (columns - 1)) / columns;
     const auto foreground = ink(model.dark);
     const auto inverse = model.dark ? QJsonArray{0.12, 0.15, 0.13, 1} : QJsonArray{0.973, 0.969, 0.933, 1};
     const bool split = items.size() == 4 && !items.at(2).route.isEmpty() && !items.at(3).route.isEmpty();
@@ -54,6 +94,54 @@ void actions(const Model &model, const Canvas &canvas, const QVector<Action> &it
         canvas.text(label, x + inset, y + 19 - size * model.textScale / 2, size, weight, color);
     }
 }
+}
+
+double paintOverview(const Model &model, const Canvas &canvas) {
+    const auto foreground = ink(model.dark);
+    auto muted = foreground;
+    muted[3] = 0.72;
+    const double scale = model.textScale;
+    const double titleSize = std::min(32., 40. / scale);
+    constexpr double titleTop = 329;
+    const double titleStep = titleSize * scale + 8;
+    for (int index = 0; index < model.titleLines.size(); ++index) {
+        canvas.limited(model.titleLines.at(index), model.x, titleTop + index * titleStep, titleSize,
+                       model.width, "bold");
+    }
+    const double artistY = titleTop + std::max(1, int(model.titleLines.size())) * titleStep + 4;
+    const double actionsY = artistY + 42;
+    const auto artist = model.artistLink.route.isEmpty() ? Action{model.artist, {}} : model.artistLink;
+    canvas.link(artist, model.x, artistY, 18, model.width);
+    actions(model, canvas, model.primaryActions, actionsY, true, 2);
+    actions(model, canvas, model.secondaryActions, actionsY + 52, false, 2);
+    rule(model, canvas, actionsY + 110, 0.22);
+
+    const double fieldsY = actionsY + 127;
+    const double timeX = model.x + model.width * 0.45;
+    const double qualityX = model.x + model.width * 0.67;
+    const bool bilingual = model.width >= 470;
+    canvas.text(bilingual ? "ALBUM / 所属专辑" : "所属专辑", model.x, fieldsY, 10, "regular", muted);
+    canvas.text(bilingual ? "DURATION / 时长" : "时长", timeX, fieldsY, 10, "regular", muted);
+    canvas.text(bilingual ? "QUALITY / 音质" : "音质", qualityX, fieldsY, 10, "regular", muted);
+    const auto album = model.albumLink.route.isEmpty()
+                           ? Action{model.album.isEmpty() ? QStringLiteral("暂无") : model.album, {}}
+                           : model.albumLink;
+    const double valueY = fieldsY + 23;
+    canvas.link(album, model.x, valueY, 15, timeX - model.x - 12);
+    canvas.limited(model.duration, timeX, valueY, 15, qualityX - timeX - 12, "regular");
+    const double qualityWidth = model.x + model.width - qualityX;
+    paintQuality(model, canvas, qualityX, valueY, valueY + 1, qualityWidth);
+    if (!model.local && !model.quality.isEmpty()) {
+        canvas.hit(qualityX, valueY - 4, qualityWidth, 30, "quality:open", "音质说明与切换");
+    }
+
+    const double headingY = actionsY + 196;
+    const auto heading = model.local                      ? QStringLiteral("文件信息")
+                         : model.overviewTitle.isEmpty() ? QStringLiteral("歌曲百科")
+                                                         : model.overviewTitle;
+    canvas.text(canvas.fit(heading, 14, model.width, "demibold"), model.x, headingY, 14, "demibold", foreground);
+    rule(model, canvas, headingY + 26, 0.22);
+    return headingY + 38;
 }
 
 /** 在宿主原有内边距中绘制档案式卡片；坐标保持使用原舞台单位。 */
@@ -100,46 +188,12 @@ void paint(const Model &model, const Canvas &canvas) {
             const auto x = model.x + (index % 2) * (column + 12);
             const auto y = 609 + (index / 2) * 57;
             canvas.text(fields.at(index).first, x, y, 10, "regular", muted);
-            const bool showLocalTag = index == 1 && !model.local && model.cached && !model.quality.isEmpty();
-            constexpr double localTagWidth = 38.0;
-            constexpr double localTagHeight = 20.0;
-            constexpr double localTagGap = 8.0;
-            const auto paintLocalTag = [&](double tagX, double tagY) {
-                const QJsonArray tagBg =
-                    model.dark ? QJsonArray{0.24, 0.28, 0.22, 1} : QJsonArray{0.898, 0.906, 0.855, 1};
-                const QJsonArray tagBorder =
-                    model.dark ? QJsonArray{0.39, 0.43, 0.36, 1} : QJsonArray{0.800, 0.808, 0.753, 1};
-                const QJsonArray tagInk =
-                    model.dark ? QJsonArray{0.89, 0.72, 0.36, 1} : QJsonArray{0.502, 0.337, 0.0, 1};
-                canvas.fill(tagX, tagY, localTagWidth, localTagHeight, tagBg);
-                canvas.fill(tagX, tagY, localTagWidth, 1, tagBorder);
-                canvas.fill(tagX, tagY + localTagHeight - 1, localTagWidth, 1, tagBorder);
-                canvas.fill(tagX, tagY, 1, localTagHeight, tagBorder);
-                canvas.fill(tagX + localTagWidth - 1, tagY, 1, localTagHeight, tagBorder);
-                canvas.text(QStringLiteral("本地"), tagX + 7, tagY + 3, 11, "demibold", tagInk);
-            };
-            if (index == 1 && model.badgeWidth > 0) {
-                const double maxBadgeWidth = showLocalTag
-                                                 ? std::max(24.0, column - localTagWidth - localTagGap - 12.0)
-                                                 : column - 12.0;
-                const double drawnBadgeWidth = std::min(model.badgeWidth, maxBadgeWidth);
-                canvas.image(model.badgeKey, x, y + 24, drawnBadgeWidth, 22);
-                if (showLocalTag) {
-                    paintLocalTag(x + drawnBadgeWidth + localTagGap, y + 25);
-                }
+            if (index == 1) {
+                paintQuality(model, canvas, x, y + 22 + 4 * extra, y + 24, column - 12);
             } else {
                 const auto value = fields.at(index).second;
-                const auto textValue = value.isEmpty() ? QStringLiteral("暂无") : value;
-                const double maxTextWidth = showLocalTag
-                                                ? std::max(40.0, column - localTagWidth - localTagGap - 12.0)
-                                                : column - 12.0;
-                canvas.limited(textValue, x, y + 22 + 4 * extra, 15, maxTextWidth, "regular");
-                if (showLocalTag) {
-                    const double measured = model.qualityTextWidth > 0
-                                                ? std::min(model.qualityTextWidth, maxTextWidth)
-                                                : std::min(maxTextWidth, double(textValue.size()) * 14.0);
-                    paintLocalTag(x + measured + localTagGap, y + 22 + 4 * extra);
-                }
+                canvas.limited(value.isEmpty() ? QStringLiteral("暂无") : value, x, y + 22 + 4 * extra, 15,
+                               column - 12, "regular");
             }
             if (index == 1 && !model.local && !model.quality.isEmpty()) {
                 canvas.hit(x, y + 18, column, 34, "quality:open", "音质说明与切换");

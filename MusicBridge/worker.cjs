@@ -10,7 +10,11 @@ const readline = require('node:readline');
 const { PluginRegistry } = require('./core/registry.cjs');
 const { createHost } = require('./core/host.cjs');
 const { createSystemProxyResolver } = require('./core/system-proxy.cjs');
-const { assertValid, normalizeLyricsRomanization } = require('./plugins/sdk/models.cjs');
+const {
+    assertValid,
+    normalizeLyricsRomanization,
+    normalizePluginResult,
+} = require('./plugins/sdk/models.cjs');
 const { createHostContext } = require('./plugins/sdk/compatibility.cjs');
 const {
     errorBody,
@@ -83,7 +87,9 @@ function pluginDispatchFailure(provider, error, host) {
 }
 
 function validatePluginResult(operation, value) {
-    return assertValid(operation, operation === 'lyrics' ? normalizeLyricsRomanization(value) : value);
+    const normalized =
+        operation === 'lyrics' ? normalizeLyricsRomanization(value) : normalizePluginResult(operation, value);
+    return assertValid(operation, normalized);
 }
 
 function createPluginHost(message, events) {

@@ -1,6 +1,7 @@
 #include "MusicLibrary.h"
 #include "storage/RenderCacheStorage.h"
 #include "ProviderRegistry.h"
+#include "PlatformFeatures.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "PlaybackQueue.h"
@@ -13,6 +14,13 @@
 namespace {
 int wrap(int value, int count) {
     return ((value % count) + count) % count;
+}
+
+void keepTrackTranslation(QJsonObject &track, const QJsonObject &previous) {
+    if (track.value("kind") == "song" && track.value("translatedTitle").toString().isEmpty() &&
+        !previous["translatedTitle"].toString().isEmpty()) {
+        track["translatedTitle"] = previous["translatedTitle"];
+    }
 }
 }
 
@@ -113,6 +121,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
     discover = std::make_unique<MusicDiscover>(this);
     // 播放进度与歌词通知只刷新可见播放界面，不作废资源库场景。
     connect(&player, &MusicPlayer::changed, this, [this] {
+        refreshArchivePlaybackQueue();
         if (!archiveOverviewActive && followPlaybackForLyrics && current.value("kind") == "song" && !player.current.isEmpty() &&
             PlaybackQueue::identity(current) != PlaybackQueue::identity(player.current) &&
             player.queue.indexOfId(player.current["id"].toString()) >= 0) {
@@ -131,17 +140,23 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         ++revision;
         emit playbackInvalidated();
     });
-    connect(&player, &MusicPlayer::trackSelected, this, [this](QJsonObject track) {
-        if (desktopArchiveEnabled() && frame["mode"] == "detail" &&
-            (directoryInfo || current["kind"] != "song") && !followPlaybackForLyrics) {
+    connect(&player, &MusicPlayer::trackSelected, this, [this](QJsonObject track, const QString &previousTrackIdentity) {
+        if (frame["mode"] == "detail" && (directoryInfo || current["kind"] != "song") && !followPlaybackForLyrics) {
+            return;
+        }
+        // 用户在详情页浏览另一首歌时切歌，页面留在原处；正看着上一首播放曲目时才跟随。
+        const bool viewingOutgoing = !previousTrackIdentity.isEmpty() &&
+                                     PlaybackQueue::identity(current) == previousTrackIdentity;
+        if (frame["mode"] == "detail" && current.value("kind") == "song" && !viewingOutgoing &&
+            !followPlaybackForLyrics) {
             return;
         }
         // 资料库主动播放已选中的唱片时，沿用点击或导航动作指定的页面。
-        const bool selectedArchiveDisc = desktopArchiveViewing() && frame["mode"] == "archive" &&
+        const bool selectedArchiveDisc = archiveViewing() && frame["mode"] == "archive" &&
                                          PlaybackQueue::identity(current) == PlaybackQueue::identity(track);
         const bool openDetails = !archiveOverviewActive &&
             (followPlaybackForLyrics || (followPlaybackDetails && !skipDetailOnSwitch && !selectedArchiveDisc));
-        followPlayback(track, openDetails);
+        followPlayback(track, openDetails, true);
     });
     connect(this, &MusicLibrary::invalidated, this, [this] {
         if (!m_sourcePlayback || m_sourcePlaybackScheduled) {
@@ -154,6 +169,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         });
     });
     connect(host, &Host::pluginsReloaded, this, &MusicLibrary::reloadPluginState);
+    maintainSearchIndex();
 }
 
 MusicLibrary::~MusicLibrary() = default;
@@ -168,13 +184,14 @@ void MusicLibrary::changed() {
 
 void MusicLibrary::changed(Change change) {
     if (change == Change::General) {
-        if (!m_desktopArchiveEnabled && !directory && selectedLane == 1 && frame["mode"] == "archive" &&
-            !laneVisible(1) && laneVisible(2)) {
-            showSource(2);
-            return;
-        }
         invalidateSongLikedCache();
         refreshPlaybackLike();
+    }
+    maintainSearchIndex();
+    if (m_searchAll &&
+        m_searchLibraryLanes != std::array<QJsonArray, 4>{lists[1], lists[2], lists[3], lists[4]}) {
+        refreshSearchLibrary();
+        mergeSearchResults();
     }
     scheduleArchiveRefresh();
     publishChange(change);
@@ -202,8 +219,14 @@ void MusicLibrary::reloadPluginState() {
         switchProvider(fallback.isEmpty() ? QStringLiteral("siren") : fallback);
         return;
     }
+    m_searchAll = false;
+    m_searchPages.clear();
+    resetSearchIndex();
     if (isLocal() || isSiren()) {
         player.refreshQualityPreference();
+        ++m_generation;
+        searchLoading = false;
+        changed();
         return;
     }
 
@@ -411,7 +434,7 @@ QString MusicLibrary::sourceMessage(int lane) const {
         return {};
     }
     if (lane == 0) {
-        if (searchLoading) {
+        if (searchLoading && (!m_searchAll || lists[0].isEmpty())) {
             return QStringLiteral("正在检索音乐，请稍候…");
         }
         if (keyword.isEmpty()) {
@@ -422,6 +445,14 @@ QString MusicLibrary::sourceMessage(int lane) const {
         }
         if (!m_searchStatus.isEmpty()) {
             return m_searchStatus;
+        }
+        if (m_searchAll && isSiren() && lists[0].isEmpty()) {
+            if (sirenCatalogLoading) {
+                return QStringLiteral("正在读取塞壬唱片曲库…");
+            }
+            if (!m_sourceErrors[3].isEmpty()) {
+                return QStringLiteral("塞壬唱片曲库读取失败：") + m_sourceErrors[3];
+            }
         }
         return lists[0].isEmpty() ? QStringLiteral("没有匹配的音乐")
                                   : QStringLiteral("找到 %1 条结果").arg(totals[0]);
@@ -502,7 +533,7 @@ QVector<int> MusicLibrary::sourceOrder() const {
 
 bool MusicLibrary::laneVisible(int lane) const {
     const auto values = ProviderRegistry::instance().visibleLanes(provider);
-    if (m_desktopArchiveEnabled && lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
+    if (lane == 1 && !isSiren() && (values.isEmpty() || values.contains(2))) {
         // 桌面资料库模式下插件返回原生喜欢歌单时保留其真实 ID，省略应用生成的重复栏目。
         const auto &playlists = lists[2];
         const bool hasNativeFavorites = std::any_of(playlists.cbegin(), playlists.cend(), [](const auto &value) {
@@ -521,7 +552,7 @@ QString MusicLibrary::libraryName() const {
     if (directory) {
         return directory->item["title"].toString();
     }
-    if (desktopArchiveViewing()) {
+    if (archiveViewing()) {
         return QStringLiteral("音乐资料库");
     }
     return groupLane == selectedLane ? groupName : columns.value(selectedLane);
@@ -547,7 +578,7 @@ QJsonArray MusicLibrary::libraryItems() const {
     if (directory) {
         return directory->orderedSongs();
     }
-    return desktopArchiveViewing() ? QJsonArray{} : sourceItems(selectedLane);
+    return archiveViewing() ? QJsonArray{} : sourceItems(selectedLane);
 }
 
 /** 按移动端导航的物理槽位映射封面，保持排序、分页及详情归位时的唱片身份一致。 */
@@ -590,7 +621,7 @@ int MusicLibrary::libraryTotal() const {
         return std::max({int(directory->ids.size()), directory->item["trackCount"].toInt(),
                          int(directory->songs.size())});
     }
-    if (desktopArchiveViewing()) {
+    if (archiveViewing()) {
         return 0;
     }
     return groupLane == selectedLane ? int(sourceItems(selectedLane).size()) : totals[selectedLane];
@@ -600,7 +631,7 @@ int MusicLibrary::libraryIndex() const {
     if (directory) {
         return directory->index;
     }
-    if (desktopArchiveViewing()) {
+    if (archiveViewing()) {
         return 0;
     }
     const auto row = std::max(0, int(physicalSlots[selectedLane].indexOf(selectedPhysical)));
@@ -616,7 +647,7 @@ void MusicLibrary::setGroupView(QString name, QVector<int> indices, int lane) {
     groupLane = name.isEmpty() ? -1 : lane;
     offsets[lane] = 0;
     rowMemory[lane] = 0;
-    if (desktopArchiveEnabled() && lane == 0) {
+    if (lane == 0) {
         changed();
     } else {
         showSource(lane);
@@ -624,6 +655,18 @@ void MusicLibrary::setGroupView(QString name, QVector<int> indices, int lane) {
 }
 
 void MusicLibrary::observe(int selected) {
+    if (m_pendingSceneSelection) {
+        const auto pending = *m_pendingSceneSelection;
+        if (selected == pending.target) {
+            m_pendingSceneSelection.reset();
+        } else if (selected == pending.previous) {
+            // 场景布局尚未允许换页时会继续报告旧 selected，不能让它覆盖最后一次来源点击。
+            return;
+        } else {
+            // 场景自身完成了新的导航，说明用户中断了此前待确认的来源切换。
+            m_pendingSceneSelection.reset();
+        }
+    }
     if (directory) {
         observeDirectory(selected);
         return;
@@ -696,6 +739,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
         return;
     }
     current = details.value(input.value("key").toString(), input);
+    keepTrackTranslation(current, input);
     loadCover(current);
     if (isLocal()) {
         detailLoading = false;
@@ -738,6 +782,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
                     return;
                 }
                 auto value = values.at(0).toObject();
+                keepTrackTranslation(value, current);
                 if (value["kind"] == "song") {
                     value["description"] = current.value("description").isUndefined()
                                                ? value["description"]
@@ -810,6 +855,20 @@ void MusicLibrary::setSearchStatus(QString message) {
 }
 
 void MusicLibrary::search(QString text, QString kind, bool more) {
+    if (more && searchKind == "all") {
+        if (m_searchAll) {
+            loadMoreSearch({});
+        } else {
+            searchAll(std::move(text));
+        }
+        return;
+    }
+    if (searchKind == "all") {
+        searchKind = "song";
+        lists[0] = {};
+        searchLoading = false;
+    }
+    m_searchAll = false;
     if (isLocal()) {
         searchLocal(text, kind);
         return;
@@ -837,30 +896,24 @@ void MusicLibrary::search(QString text, QString kind, bool more) {
                     rowMemory[0] = 0;
                     setSearchStatus(QStringLiteral("找到 1 条结果"));
                     status = QStringLiteral("正在读取链接…");
-                    if (!desktopArchiveEnabled()) {
-                        showSource(0);
-                        wantsSongDetails = type == "song";
-                        emit modeRequested(type == "song" ? "detail" : "archive");
-                    } else {
-                        // 桌面检索独立于唱片架，直接补全结果，不借用当前选曲的详情请求。
-                        lists[0] = {};
-                        totals[0] = 0;
-                        searchLoading = true;
-                        setSearchStatus(QStringLiteral("正在读取链接…"));
-                        api.call("detail", {value}, [this](MusicReply reply) {
-                            searchLoading = false;
-                            const auto item = reply.value.toArray().at(0).toObject();
-                            if (reply.ok() && !item["id"].toString().isEmpty()) {
-                                lists[0] = {item};
-                                totals[0] = 1;
-                                setSearchStatus(QStringLiteral("找到 1 条结果"));
-                            } else {
-                                setSearchStatus(QStringLiteral("读取链接失败：") +
-                                    (reply.ok() ? QStringLiteral("元数据格式无效") : reply.error));
-                            }
-                            changed();
-                        }, valid(detailToken, &m_generation));
-                    }
+                    // 资料库检索独立于唱片架，直接补全结果，不借用当前选曲的详情请求。
+                    lists[0] = {};
+                    totals[0] = 0;
+                    searchLoading = true;
+                    setSearchStatus(QStringLiteral("正在读取链接…"));
+                    api.call("detail", {value}, [this](MusicReply reply) {
+                        searchLoading = false;
+                        const auto item = reply.value.toArray().at(0).toObject();
+                        if (reply.ok() && !item["id"].toString().isEmpty()) {
+                            lists[0] = {item};
+                            totals[0] = 1;
+                            setSearchStatus(QStringLiteral("找到 1 条结果"));
+                        } else {
+                            setSearchStatus(QStringLiteral("读取链接失败：") +
+                                (reply.ok() ? QStringLiteral("元数据格式无效") : reply.error));
+                        }
+                        changed();
+                    }, valid(detailToken, &m_generation));
                     changed();
                     return;
                 }
@@ -915,15 +968,7 @@ void MusicLibrary::searchInternal(QString text, QString kind, bool more) {
         offsets[0] = 0;
         searchCursor = 0;
         hasMore[0] = false;
-        searchHistory.removeAll(query);
-        searchHistory.prepend(query);
-        while (searchHistory.size() > 12) {
-            searchHistory.removeLast();
-        }
-        host->setPreference(
-            "search-history",
-            QString::fromUtf8(
-                QJsonDocument(QJsonArray::fromStringList(searchHistory)).toJson(QJsonDocument::Compact)));
+        rememberSearch(query);
     }
     if (isSiren()) {
         searchSirenLocal(query, searchKind, start, more);
@@ -954,11 +999,6 @@ void MusicLibrary::searchInternal(QString text, QString kind, bool more) {
             setSearchStatus(!notice.isEmpty() ? notice
                             : lists[0].isEmpty() ? QStringLiteral("没有匹配的音乐")
                                                 : QStringLiteral("找到 %1 条结果").arg(totals[0]));
-            if (!more && !desktopArchiveEnabled()) {
-                showSource(0);
-                emit modeRequested("archive");
-                frame["mode"] = "archive";
-            }
             changed();
         },
         valid(token, &m_generation));
@@ -1000,13 +1040,17 @@ void MusicLibrary::showSource(int lane) {
     }
     privateSelection = lane > 0 && !isLocal() && !isSiren();
     const auto archiveSource = QStringLiteral("archive:source:%1").arg(lane);
-    if (m_desktopArchiveEnabled && groupLane != lane && m_archiveEntries.contains(archiveSource)) {
+    if (groupLane != lane && m_archiveEntries.contains(archiveSource)) {
         activateArchiveColumn(archiveSource);
         return;
     }
     if (directory) {
         leaveDirectory(false);
     }
+    // 换 lane 时让此前发起的选中/加载请求作废：快速连点不同页面时，先前那次
+    // selectionRequested 的异步结果可能晚到，把界面内容改回旧页面（issue #135）。
+    ++m_selectionGeneration;
+    m_pendingSceneSelection.reset();
     selectedLane = lane;
     selectedPhysical = -1;
     const auto physical = physicalSlots[lane].value(rowMemory[lane], -1);
@@ -1200,6 +1244,7 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
 
     // 同一条目仍在当前视图中：原地刷新元数据，避免重置封面、百科或详情加载状态。
     auto updated = targetItem;
+    keepTrackTranslation(updated, current);
     if (current.value("kind") == "song") {
         if (updated.value("wiki").toString().isEmpty() && !current.value("wiki").toString().isEmpty()) {
             updated["wiki"] = current.value("wiki");
@@ -1668,17 +1713,25 @@ void MusicLibrary::loadTrackPage(int start) {
 }
 
 void MusicLibrary::sameAlbum() {
+    const auto song = current;
+    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded ||
+        trackLoad) {
+        return;
+    }
     if (isLocal()) {
-        tracks = local->tracks({{"kind", "album"}, {"id", current.value("albumID")}});
+        tracks = local->tracks({{"kind", "album"}, {"id", song.value("albumID")}});
+        auto cover = song["cover"].toString();
+        for (const auto &track : tracks) {
+            if (!cover.isEmpty()) {
+                break;
+            }
+            cover = track.toObject()["cover"].toString();
+        }
+        current["albumCover"] = cover;
         albumLoaded = true;
         changed();
         return;
     }
-    const auto song = current;
-    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded) {
-        return;
-    }
-    albumLoaded = true;
     trackLoad = true;
     api.call(
         "detail",
@@ -1686,17 +1739,18 @@ void MusicLibrary::sameAlbum() {
                          song["artist"].toString(), provider)},
         [this](MusicReply result) {
             trackLoad = false;
-            if (result.ok()) {
-                const auto values = result.value.toArray();
-                const auto album = values.at(0).toObject();
+            const auto values = result.value.toArray();
+            const auto album = values.at(0).toObject();
+            if (result.ok() && !album.isEmpty()) {
                 current["description"] = album["description"];
                 current["date"] = album["date"];
+                current["albumCover"] = album["cover"].toString();
                 tracks = values.at(1).toArray();
                 trackIDs = values.at(2).toArray();
                 trackCursor = MusicData::cursor(tracks, trackIDs);
+                albumLoaded = true;
             } else {
-                albumLoaded = false;
-                status = result.error;
+                status = result.ok() ? QStringLiteral("读取失败：专辑资料格式无效") : result.error;
             }
             changed();
         },
@@ -1737,7 +1791,7 @@ void MusicLibrary::loadSongWiki() {
 void MusicLibrary::play(bool byUser) {
     if (byUser) {
         m_sourcePlayback.reset();
-        if (desktopArchiveViewing() && directory && !directoryInfo) {
+        if (archiveViewing() && directory && !directoryInfo) {
             if (frame["mode"] == "archive") {
                 archiveSelectTrack(directory->index, true);
                 return;
@@ -1783,14 +1837,12 @@ void MusicLibrary::playCollection(QJsonObject value) {
             changed();
             return;
         }
-        if (desktopArchiveEnabled()) {
-            auto folder = std::make_shared<MusicDirectory>();
-            folder->item = value;
-            folder->songs = songs;
-            folder->ids = ids;
-            folder->cursor = MusicData::cursor(songs, ids);
-            rememberArchivePlaybackSource(folder);
-        }
+        auto folder = std::make_shared<MusicDirectory>();
+        folder->item = value;
+        folder->songs = songs;
+        folder->ids = ids;
+        folder->cursor = MusicData::cursor(songs, ids);
+        rememberArchivePlaybackSource(folder);
         player.play(songs.first().toObject(), songs, std::nullopt, false, std::nullopt,
                     MusicPlayer::CollectionSource{collectionPlaybackKey(value), ids, true});
     };
@@ -1912,6 +1964,12 @@ MusicLibrary::QueueSource MusicLibrary::directorySource() const {
 
 /** 一键播放 */
 void MusicLibrary::playDirectory(bool includeAllSongSources) {
+    if (!refreshArchivePlaylistForUse(true)) {
+        playDirectoryItems(includeAllSongSources);
+    }
+}
+
+void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
     m_sourcePlayback.reset();
     if (directory && directory->artistSongsPaged && directory->artistSongsMore) {
         directory->playArtistWhenLoaded = true;
@@ -1948,7 +2006,7 @@ void MusicLibrary::playDirectory(bool includeAllSongSources) {
     }
     const auto first = source.items.first().toObject();
     if (directory) {
-        if (desktopArchiveViewing() && frame["mode"] == "archive") {
+        if (archiveViewing() && frame["mode"] == "archive") {
             archiveSelectTrack(0, false);
         }
         playDirectoryTrack(first, source, true);

@@ -17,7 +17,7 @@ bool check(bool success, const char *message) {
     return success;
 }
 
-AudioWindow makeWindow(qint64 offsetMs, int spectralBand, int onsetPeriod = 50) {
+AudioWindow makeWindow(qint64 offsetMs, int spectralBand) {
     AudioWindow window;
     window.offsetMs = offsetMs;
     window.durationMs = 30000;
@@ -26,7 +26,7 @@ AudioWindow makeWindow(qint64 offsetMs, int spectralBand, int onsetPeriod = 50) 
     window.rms.assign(2000, 0.1f);
     window.onset.assign(2000, 0.0f);
     window.spectralOnset.assign(2000, SpectralFrame{});
-    for (int frame = 50; frame <= window.lastSound; frame += onsetPeriod) {
+    for (int frame = 50; frame <= window.lastSound; frame += 50) {
         window.onset[frame] = 1.0f;
         window.spectralOnset[frame][spectralBand] = 1.0f;
     }
@@ -76,20 +76,33 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    const auto extendedLowScore =
-        planBeatMatch(outgoing, incoming, confident, makeGrid(true, 61), aEnd, bStart, true);
-    if (!check(extendedLowScore.kind == AppleTransitionPlan::Kind::Original,
-               "扩展变速区间不能在起音证据不足时强行对拍")) {
-        return 1;
-    }
-
-    const auto extendedIncoming = makeWindow(0, 0, 61);
-    const auto extendedStart = incomingStart(extendedIncoming);
-    const auto extendedAligned =
-        planBeatMatch(outgoing, extendedIncoming, confident, makeGrid(true, 61), aEnd, extendedStart, true);
-    if (!check(extendedAligned.kind == AppleTransitionPlan::Kind::BeatMatch,
-               "扩展变速区间在相位和起音证据都可靠时应允许对拍")) {
-        return 1;
+    struct TempoCase {
+        double firstBpm;
+        double secondBpm;
+        bool beatMatch;
+        bool barMatch;
+    };
+    constexpr TempoCase tempoCases[]{
+        {150, 162, true, true},   // 两项上限都允许取等。
+        {125, 136, false, false}, // 只超出相对上限。
+        {170, 183, false, false}, // 只超出绝对上限。
+        {80, 160, true, false},   // 倍拍后的拍速一致。
+        {80, 174, false, false},  // 倍拍后仍超出相对上限。
+    };
+    for (const auto &[firstBpm, secondBpm, beatMatch, barMatch] : tempoCases) {
+        for (const auto &[aBpm, bBpm] : {std::pair{firstBpm, secondBpm}, std::pair{secondBpm, firstBpm}}) {
+            const auto aGrid = makeGrid(true, 6000.0 / aBpm);
+            const auto bGrid = makeGrid(true, 6000.0 / bBpm);
+            const auto beatPlan = planBeatMatch(outgoing, incoming, aGrid, bGrid, aEnd, bStart, true);
+            const auto barPlan = planBarMatch(outgoing, incoming, aGrid, bGrid, aEnd, bStart);
+            using Kind = AppleTransitionPlan::Kind;
+            if ((beatPlan.kind == Kind::BeatMatch) != beatMatch ||
+                (barPlan.kind == Kind::BeatMatch) != barMatch) {
+                qCritical() << "拍速兼容性判断有误" << aBpm << bBpm << int(beatPlan.kind)
+                            << int(barPlan.kind);
+                return 1;
+            }
+        }
     }
     return 0;
 }

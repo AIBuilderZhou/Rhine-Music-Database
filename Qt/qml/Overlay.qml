@@ -23,6 +23,16 @@ Item {
     // 也能得到同一套舞台坐标。height 为 0 时避免除零（离屏窗口创建到设尺寸之间会短暂为 0）。
     property real stageScale: height > 0 ? height / 1080 : 1
     property real stageWidth: width / stageScale
+    HoverHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onPointChanged: {
+            if (hovered)
+                rhine.hoverPlayerOverflow(true, point.position.x / overlay.stageScale,
+                                         point.position.y / overlay.stageScale)
+        }
+        onHoveredChanged: rhine.hoverPlayerOverflow(hovered, point.position.x / overlay.stageScale,
+                                                    point.position.y / overlay.stageScale)
+    }
 
     // 受控呈现使用原生 QWindow；默认路径由 Main.qml 注入 QML Window。
     readonly property bool controlledHost: typeof rhineHostWindow !== "undefined" && rhineHostWindow !== null
@@ -34,9 +44,9 @@ Item {
     readonly property var macHostWindow: controlledMetalHost ? rhineHostWindow : hostWindow
     property bool frameless: controlledHost && Qt.platform.os === "windows"
     readonly property bool ios: Qt.platform.os === "ios"
-    readonly property bool compactLayout: rhine.state.compactLayout === true
+    readonly property bool compactLayout: rhine.state.compactLayout === true && rhine.state.spotlightSearch !== true
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
-    readonly property bool glassPage: width > height && rhine.state.glassPage === true
+    readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
@@ -55,6 +65,10 @@ Item {
     function restoreInputFocus() {
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
+            return;
+        }
+        if (rhine.state.spotlightSearch && searchInput.visible && searchInput.enabled) {
+            searchInput.forceActiveFocus();
             return;
         }
         if (!windows) {
@@ -251,7 +265,9 @@ Item {
         onActivated: Qt.quit()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"]
+        // Windows binds F11 to the native main window in Engine.
+        sequences: overlay.windows ? []
+                                   : (Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"])
         context: overlay.shortcutContext
         enabled: overlay.hostShortcutsEnabled
         onActivated: rhine.toggleFullscreen()
@@ -356,7 +372,12 @@ Item {
                         }
                     }
                     onPressed: {
-                        inputLayer.forceActiveFocus();
+                        if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
+                            modelData.action === "music:search-retry")) {
+                            searchInput.forceActiveFocus();
+                        } else {
+                            inputLayer.forceActiveFocus();
+                        }
                         if (!overlay.ios) {
                             rhine.action(modelData.action);
                         }
@@ -427,7 +448,8 @@ Item {
                     var area = overlay.hitArea(hit);
                     var inside = px >= area.x && px <= area.x + area.width && py >= area.y && py <= area.y + area.height;
                     var scrollable = hit.action.indexOf("music:result:") === 0 || hit.action.indexOf("music:expand:") === 0
-                                  || hit.action.indexOf("music:search-play:") === 0;
+                                  || hit.action.indexOf("music:search-play:") === 0
+                                  || hit.action.indexOf("music:search-playlist:") === 0;
                     if (inside && scrollable) {
                         rhine.action(hit.action);
                         break;
@@ -738,13 +760,14 @@ Item {
         readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
         readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
         readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
+        readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
         readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
         readonly property real searchFontSize: {
             if (playlistSearch) {
                 return 14;
             }
             if (overlay.compactLayout) {
-                return 14 * rhine.state.compactUnit;
+                return (rhine.state.compactAggregateSearch ? 16 : 14) * rhine.state.compactUnit;
             }
             return 22;
         }
@@ -754,6 +777,9 @@ Item {
             }
             if (playlistSearch) {
                 return "搜索当前歌单内的歌曲";
+            }
+            if (rhine.state.desktopMusicSearch && rhine.state.modal === "search") {
+                return "搜索歌曲、歌手、专辑或歌单";
             }
             if (rhine.state.localMusic) {
                 return "检索本地歌曲、歌手、专辑或文件夹";
@@ -799,9 +825,25 @@ Item {
         onVisibleChanged: {
             if (visible) {
                 syncTextFromState();
-                forceActiveFocus();
+                if (!rhine.state.compactAggregateSearch || !overlay.ios) {
+                    forceActiveFocus();
+                }
             } else {
                 inputLayer.forceActiveFocus();
+            }
+        }
+        onEnabledChanged: {
+            if (enabled && visible && aggregateSearch && !rhine.state.compactAggregateSearch) {
+                syncTextFromState();
+                forceActiveFocus();
+            }
+        }
+        onAggregateSearchChanged: {
+            if (aggregateSearch && visible && enabled) {
+                syncTextFromState();
+                if (!rhine.state.compactAggregateSearch) {
+                    forceActiveFocus();
+                }
             }
         }
         onPlaylistPageSearchChanged: {
@@ -829,8 +871,35 @@ Item {
                 rhine.action("music:playlist-search-close");
             } else {
                 rhine.searchAccepted(text, event.modifiers);
+                if (rhine.state.compactAggregateSearch) {
+                    Qt.inputMethod.hide();
+                }
             }
         }
+        function cycleTag(event, backwards) {
+            if (!aggregateSearch || inputMethodComposing ||
+                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            if (!event.isAutoRepeat) {
+                rhine.key(backwards ? "Backtab" : "Tab", false);
+            }
+        }
+        Keys.onTabPressed: function (event) { cycleTag(event, (event.modifiers & Qt.ShiftModifier) !== 0) }
+        Keys.onBacktabPressed: function (event) { cycleTag(event, true) }
+        function moveSelection(event, key) {
+            if (!aggregateSearch || inputMethodComposing ||
+                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier))) {
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            rhine.key(key, false);
+        }
+        Keys.onUpPressed: function (event) { moveSelection(event, "ArrowUp") }
+        Keys.onDownPressed: function (event) { moveSelection(event, "ArrowDown") }
         Keys.onReturnPressed: function (event) { submitSearch(event) }
         Keys.onEnterPressed: function (event) { submitSearch(event) }
         Text {
@@ -1006,14 +1075,28 @@ Item {
             window: overlay.hostWindow
             nativeWindow: overlay.windows ? overlay.chromeHostWindow : null
             onMinimizeRequested: rhine.minimizeWindow()
+            onExitFullscreenRequested: rhine.toggleFullscreen()
+            onDragFullscreenRequested: rhine.action("window:drag-fullscreen")
+            onNextScreenRequested: rhine.action("window:next-screen")
+            showScreenButton: overlay.windows && Qt.application.screens.length > 1
             enabled: overlay.frameless
-            visible: enabled && overlay.chromeHostWindow.visibility !== Window.FullScreen
+            visible: enabled
             dark: rhine.state.dark === true
         }
     }
     Loader {
         anchors.fill: parent
+        anchors.topMargin: overlay.frameless ? 32 : 0
         z: 1000
-        sourceComponent: PerformancePanel {}
+        sourceComponent: PerformancePanel {
+            dark: rhine.state.dark === true
+            // 紧凑 iOS 的系统导航及播放条另有原生触摸层。
+            bottomInset: overlay.ios && overlay.compactLayout ? 120 : inset
+            onCardBoundsChanged: {
+                if (overlay.macos || overlay.ios) {
+                    rhine.setPerformancePanelBounds(cardBounds);
+                }
+            }
+        }
     }
 }

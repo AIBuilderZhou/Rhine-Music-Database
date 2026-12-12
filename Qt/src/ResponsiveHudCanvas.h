@@ -63,6 +63,7 @@ class ResponsiveHudCanvas {
                   QString weight = "regular", QJsonArray color = {}, double radius = 1.6);
     void rightText(QString value, double right, double y, double size, QString weight, QJsonArray color);
     QStringList wrap(QString value, double width, double size, QString weight = "regular");
+    QRectF textBounds(QString value, double size, double width, const QString &weight);
     double measure(QString value, double size, QString weight = "regular");
     double paragraph(QString value, double x, double y, double size, double width, QJsonArray color = {},
                      QString weight = "regular", int maximumLines = 0, double lineSpacing = 1.5);

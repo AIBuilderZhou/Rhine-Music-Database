@@ -193,11 +193,13 @@ SettingsCard::Model buildSettingsModel(const SettingsSchema::SettingsContext &co
                 row.descriptor = &descriptor;
                 row.value = SettingsSchema::read(descriptor, context);
                 row.title = SettingsSchema::displayTitle(descriptor, context);
-                row.label = SettingsSchema::displayLabel(descriptor, context);
+                row.label = SettingsSchema::displayLabel(descriptor, context, row.value);
                 row.choices = SettingsSchema::choices(descriptor, context);
-                row.targetValue = SettingsSchema::switchTarget(descriptor, context);
-                row.decrementValue = SettingsSchema::nextValue(descriptor, context, -1);
-                row.incrementValue = SettingsSchema::nextValue(descriptor, context, 1);
+                if (descriptor.kind == SettingsSchema::SettingKind::Stepper ||
+                    descriptor.kind == SettingsSchema::SettingKind::Slider) {
+                    row.decrementValue = SettingsSchema::nextValue(descriptor, context, -1);
+                    row.incrementValue = SettingsSchema::nextValue(descriptor, context, 1);
+                }
                 row.numericValues = numericValues(descriptor);
                 row.enabled = SettingsSchema::enabled(descriptor, context);
                 row.expanded = expandedId == descriptor.id && row.enabled;
@@ -392,7 +394,7 @@ QRectF NativeHud::desktopSettingsViewport() const {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const double sidebar = desktopSettingsWide() ? SettingsSidebarWidth : 0.;
     return {bounds.x() + 24. + sidebar, bounds.y() + SettingsViewportTop, bounds.width() - 52. - sidebar,
-            SettingsViewportBottom - SettingsViewportTop};
+            bounds.height() - SettingsViewportTop};
 }
 
 QRectF NativeHud::desktopSettingsSearchRect() const {
@@ -759,7 +761,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
     fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
     QScopedValueRollback<bool> controls(m_modalControls, true);
     if (!expandedPreference.isEmpty()) {
-        hit(0, 0, m_settingsStageWidth, 984, "settings:dismiss-options", "收起选项");
+        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
     }
     const auto wide = desktopSettingsWide();
     if (wide) {
@@ -1209,34 +1211,30 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     }
 
     if (renderer == "storage") {
-        const auto localControl = QRectF(body.right() - 300, body.top() + vertical(8), 300, vertical(48));
-        if (!compactContent) {
-            text("LOCAL AUDIO CACHE", body.left(), body.top() + vertical(10), 11, "regular", 0.08, muted);
-            text(QStringLiteral("本地缓存"), body.left(), body.top() + vertical(25), SettingTitleSize, "demibold",
-                 -0.01, baseInk);
-        }
-        actionBlock(localControl, QStringLiteral("管理本地缓存 ↗"), "audio-cache:open",
-                    QStringLiteral("本地缓存"));
-        text(audioCacheUsage.isEmpty() ? QStringLiteral("远程音频边下边播自动缓存到本地") : audioCacheUsage,
-             body.left(), body.top() + vertical(72), SettingNoteSize, "regular", 0, muted);
-        fill(body.left(), body.top() + vertical(100), body.width(), 1, line);
-
-        const auto control = QRectF(body.right() - 300, body.top() + vertical(110), 300, vertical(48));
-        if (!compactContent) {
-            text("STORAGE", body.left(), body.top() + vertical(112), 11, "regular", 0.08, muted);
-            text(QStringLiteral("结构化与图片缓存"), body.left(), body.top() + vertical(127), SettingTitleSize,
-                 "demibold", -0.01, baseInk);
-        }
-        actionBlock(control, QStringLiteral("清除缓存"), "cache:clear", QStringLiteral("清除缓存"));
-        text(cacheMessage.isEmpty() ? storageUsage : cacheMessage, body.left(), body.top() + vertical(174),
-             SettingNoteSize, "regular", 0, muted);
-        fill(body.left(), body.top() + vertical(202), body.width(), 1, line);
-
-        const auto historyControl = QRectF(body.right() - 300, body.top() + vertical(212), 300, vertical(48));
-        actionBlock(historyControl, QStringLiteral("清除历史"), "history:clear", QStringLiteral("清除历史"));
-        text(QStringLiteral("搜索与播放历史"), body.left(), body.top() + vertical(226), SettingTitleSize,
-             "regular", 0, baseInk);
-        fill(body.left(), body.top() + vertical(264), body.width(), 1, line);
+        // 三行共用同一組偏移：標題/說明/分隔線都相對控件頂端定位，避免各行節奏漂移。
+        const auto storageRow = [&](double top, const QString &en, const QString &zh, const QString &label,
+                                    const QString &action, const QString &hitLabel, const QString &note) {
+            const auto control = QRectF(body.right() - 300, body.top() + vertical(top), 300, vertical(48));
+            if (!compactContent) {
+                if (!en.isEmpty()) {
+                    text(en, body.left(), body.top() + vertical(top + 2), 11, "regular", 0.08, muted);
+                }
+                text(zh, body.left(), body.top() + vertical(top + 17), SettingTitleSize, "demibold", -0.01,
+                     baseInk);
+            }
+            actionBlock(control, label, action, hitLabel);
+            if (!note.isEmpty()) {
+                text(note, body.left(), body.top() + vertical(top + 64), SettingNoteSize, "regular", 0, muted);
+            }
+            fill(body.left(), body.top() + vertical(top + 92), body.width(), 1, line);
+        };
+        storageRow(8, "LOCAL AUDIO CACHE", QStringLiteral("本地缓存"), QStringLiteral("管理本地缓存 ↗"),
+                   "audio-cache:open", QStringLiteral("本地缓存"),
+                   audioCacheUsage.isEmpty() ? QStringLiteral("远程音频边下边播自动缓存到本地") : audioCacheUsage);
+        storageRow(110, "STORAGE", QStringLiteral("结构化与图片缓存"), QStringLiteral("清除缓存"), "cache:clear",
+                   QStringLiteral("清除缓存"), cacheMessage.isEmpty() ? storageUsage : cacheMessage);
+        storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",
+                   QStringLiteral("清除历史"), {});
         return;
     }
 
@@ -1255,14 +1253,15 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto status = m_host->updater.status();
         text(compactContent ? status : fit(status, SettingNoteSize, body.width() - 340, "regular"), body.left(),
              body.top() + vertical(68), SettingNoteSize, "regular", 0, muted);
+        // 同一组动作统一从左侧起排：check / 前往更新 / 发布说明 三者在同一行连续左对齐。
         const auto check = QRectF(body.left(), body.top() + vertical(112), 170, vertical(46));
         actionBlock(check, m_host->updater.busy() ? QStringLiteral("取消") : QStringLiteral("检查更新"),
                     m_host->updater.busy() ? "update:cancel" : "update:check", QStringLiteral("检查更新"));
         if (!m_host->updater.busy() && m_host->updater.available()) {
-            actionBlock(QRectF(body.left() + 186, body.top() + vertical(112), 210, vertical(46)),
+            actionBlock(QRectF(body.left() + 186., body.top() + vertical(112), 210, vertical(46)),
                         QStringLiteral("前往更新 ↗"), "update:release", QStringLiteral("前往更新"));
         }
-        actionBlock(QRectF(body.right() - 210, body.top() + vertical(112), 210, vertical(46)),
+        actionBlock(QRectF(body.left() + 412., body.top() + vertical(112), 210, vertical(46)),
                     QStringLiteral("发布说明 ↗"), "update:release", QStringLiteral("发布说明"));
         text(QStringLiteral("更新将打开 GitHub 发布页面，请在浏览器中下载并安装。"), body.left(),
              body.top() + vertical(176), SettingNoteSize, "regular", 0, muted);
@@ -1270,11 +1269,11 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     }
 
     if (renderer == "defaults") {
-        const auto restore = QRectF(body.left(), body.top() + vertical(6), 300, vertical(46));
+        const auto restore = QRectF(body.right() - 300, body.top() + vertical(19), 300, vertical(46));
         actionBlock(restore, QStringLiteral("恢复默认设置"), "settings:restore-defaults",
                     QStringLiteral("恢复默认设置"));
-        text(QStringLiteral("仅重置终端偏好，平台、账号与更新状态保持不变。"), body.left() + 316,
-             body.top() + vertical(18), 14, "regular", 0, muted);
+        text(QStringLiteral("仅重置终端偏好，平台、账号与更新状态保持不变。"), body.left() + 18.,
+             body.top() + vertical(33), 14, "regular", 0, muted);
         return;
     }
 }
@@ -1295,6 +1294,12 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     const auto current = SettingsSchema::read(*descriptor, context);
     const auto target = SettingsSchema::normalize(*descriptor, context, value);
     if (target == current.canonical) {
+        return;
+    }
+    if (descriptor->binding.kind == SettingsSchema::BindingKind::PlaybackPreset) {
+        for (const auto &[settingId, settingValue] : SettingsSchema::playbackPresetValues(value, context)) {
+            applySettingValue(settingId, settingValue);
+        }
         return;
     }
 
@@ -1436,6 +1441,7 @@ void NativeHud::restoreSettingsDefaults() {
             descriptor.kind == SettingsSchema::SettingKind::Link ||
             descriptor.kind == SettingsSchema::SettingKind::Custom ||
             descriptor.binding.kind == SettingsSchema::BindingKind::CustomSection ||
+            descriptor.binding.kind == SettingsSchema::BindingKind::PlaybackPreset ||
             !SettingsSchema::visible(descriptor, context)) {
             continue;
         }

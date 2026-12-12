@@ -6,6 +6,7 @@
 #include "SceneMath.h"
 #include "SceneMotion.h"
 #include "SceneTypes.h"
+#include "render/RenderModePolicy.h"
 #include <QHash>
 #include <QJsonArray>
 #include <QPoint>
@@ -39,6 +40,7 @@ class NativeScene {
     bool viewerOpen() const;
     bool viewerTargetVisible() const;
     bool detailSettled() const;
+    bool archiveOverviewBreathingOnly() const;
     bool themeSettled() const {
         return m_theme.settled(m_clock);
     }
@@ -54,10 +56,15 @@ class NativeScene {
     bool glassCase() const {
         return m_glassCase;
     }
+    /** 竖屏选择专辑页把 3D 文字层限制在该比例（自上而下，舞台高度）以上；0 表示不裁剪。 */
+    void setArchiveTextClip(double fraction) {
+        m_archiveTextClip = fraction;
+    }
     bool showsArchiveSpineTitles() const {
         return !m_glassCase || m_width >= m_height;
     }
     void reduced(bool value);
+    void setDynamicResolution(bool enabled);
     void energyIdle(bool value);
     void musicIdentity(QString key);
     void musicClear();
@@ -68,6 +75,12 @@ class NativeScene {
     void setArchiveOverviewPositions(std::optional<QSet<int>> positions, int anchorIndex = 0);
     void setArchiveGesture(bool overview, double laneOffset = 0, double rowOffset = 0,
                            bool directLane = false);
+    void setArchiveScrolling(bool scrolling) {
+        m_archiveScrolling = scrolling;
+    }
+    void beginArchiveScroll(qint64 nowMs);
+    void requestArchivePlaybackScroll();
+    void recordArchiveScroll(double travel, qint64 nowMs);
     void setArchiveCommitOffset(double laneOffset, double rowOffset);
     double archiveLaneCameraOffset() const;
     bool hasArchiveColumns() const {
@@ -155,6 +168,7 @@ class NativeScene {
     using Pulse = SceneMotion::FieldPulse;
     QString m_root;
     bool m_glassCaseRequested = false;
+    double m_archiveTextClip = 0.;
     bool m_glassCase = false;
     SceneAppearance m_appearance;
     SceneMotion::BootTimeline m_boot;
@@ -230,6 +244,7 @@ class NativeScene {
     double m_archiveOverview = 0;
     double m_archiveOverviewCamera = 0;
     bool m_archiveLaneDirect = false;
+    bool m_archiveScrolling = false;
     bool m_archiveEnabled = false;
     bool m_archiveHasTracks = false;
     bool m_archiveOverviewTarget = false;
@@ -251,7 +266,7 @@ class NativeScene {
     QJsonObject archiveSong(Cell cell, bool sourceLane = false) const;
     void selectCell(Cell cell);
     void emitArchiveMetadata(const QVector<int> &overviewLanes, const QList<const Actor *> &visibleActors,
-                             bool drawRackSpines);
+                             bool drawRackSpines, bool showTitles);
     std::array<QVector<int>, 5> m_columns;
     std::array<int, 5> m_memories{};
     Actor m_actor;
@@ -287,6 +302,9 @@ class NativeScene {
     double m_bootStart = -BootStartOffset;
     double m_reveal = 0;
     double m_targetReveal = 0;
+    bool m_dynamicResolution = true;
+    RhineRender::MotionResolution m_motionResolution;
+    bool m_archivePlaybackScrollRequested = false;
     double m_detail = 0;
     double m_targetDetail = 0;
     double m_rotation = 0;

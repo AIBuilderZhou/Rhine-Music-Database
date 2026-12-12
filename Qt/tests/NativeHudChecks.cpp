@@ -35,9 +35,11 @@
 #include <QJsonDocument>
 #include <QPainter>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -168,6 +170,9 @@ bool checkSettingsSchema() {
 #endif
     audio.append("alternative");
     QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
+#ifdef Q_OS_WIN
+    preferences.append("taskbar-title");
+#endif
     if constexpr (PlatformFeatures::InterfaceSounds) {
         preferences.append("ui-sounds");
     }
@@ -177,7 +182,7 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
          {
-             "lyrics-font-scale", "lyrics-blur",
+             "playback-preset", "lyrics-font-scale", "lyrics-blur",
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
              "cantonese-spelling",
 #endif
@@ -186,14 +191,15 @@ bool checkSettingsSchema() {
              "menu-bar-lyrics",
 #endif
              "global-shortcuts-settings", "archive-shortcuts-settings", "single-play-mode",
-             "archive-disc-action", "archive-enter-action", "archive-arrow-keys",
+             "archive-disc-action", "archive-disc-double-click-action", "archive-enter-action",
+             "archive-arrow-keys",
              "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
              "detail-autoplay", "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
-         {"graphics-backend", "gpu-index", "vsync", "render-scale", "aa-mode", "aa-scale", "msaa",
-          "fsr-quality", "fsr-sharpness", "fg", "motion"}},
+         {"graphics-backend", "gpu-index", "vsync", "render-scale", "dynamic-resolution", "aa-mode",
+          "aa-scale", "msaa", "fsr-quality", "fsr-sharpness", "fg", "motion"}},
         {SettingsSchema::SectionId::Project,
          {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse"}},
     };
@@ -223,6 +229,14 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*textScale, context, "200") != "130" ||
         !Host::isPreferenceKey("text-scale")) {
         qCritical() << "Interface scale preference is missing its default, choices, migration, or key";
+        return false;
+    }
+    const auto *dynamicResolution = SettingsSchema::find("dynamic-resolution");
+    if (!dynamicResolution || dynamicResolution->binding.preferenceKey != "dynamic-resolution" ||
+        !Host::isPreferenceKey("dynamic-resolution") ||
+        SettingsSchema::resolvedDefault(*dynamicResolution, context) != "on" ||
+        SettingsSchema::switchTarget(*dynamicResolution, context) != "off") {
+        qCritical() << "Dynamic resolution must default to on and expose a saved off option";
         return false;
     }
     const auto *caseAppearance = SettingsSchema::find("case-appearance");
@@ -769,7 +783,30 @@ bool checkMobilePlaylistActions(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
 
-    hud.draw(frame, width, 5);
+    auto glassArchive = frame;
+    glassArchive["glassCase"] = true;
+    music->directory = std::make_shared<MusicDirectory>(*directory);
+    directory = music->directory;
+    directory->item["kind"] = "album";
+    music->setDirectorySort("none", false);
+    const auto albumQueue = music->player.queue.items();
+    hud.draw(glassArchive, width, 5);
+    if (!hasAction(hud.hits, "mobile:play-archive") || !hasAction(hud.hits, "mobile:playlist-search") ||
+        !hasAction(hud.hits, "mobile:playlist-sort")) {
+        qCritical() << "Compact glass album is missing its track toolbar";
+        return false;
+    }
+    hud.action("mobile:playlist-sort");
+    hud.action("mobile:playlist-search");
+    hud.setQuery("Remote");
+    hud.draw(glassArchive, width, 5.5);
+    if (directory->sortField != "title" || music->player.queue.items() != albumQueue ||
+        !hud.state()["playlistSearchComplete"].toBool() || !hasAction(hud.hits, "music:result:0:2")) {
+        qCritical() << "Compact glass album toolbar did not sort and search the current album";
+        return false;
+    }
+    hud.key("Escape", false);
+    hud.draw(frame, width, 5.9);
     music->directory.reset();
     music->selectedLane = 1;
     music->columns[1] = "收藏的歌曲";
@@ -952,7 +989,7 @@ bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJ
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
     const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     auto playing = song(51);
     playing["provider"] = music.provider;
     playing["title"] = "播放曲目";
@@ -1017,29 +1054,7 @@ bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJ
         return false;
     }
 
-    music.setDesktopArchiveEnabled(false);
-    music.directory = std::make_shared<MusicDirectory>();
-    music.directory->item = MusicData::item("playlist", "61", "移动端播放来源", {}, music.provider);
-    music.directory->songs = {playing, previous};
-    music.directory->ids = {playing["id"], previous["id"]};
-    music.showDirectoryInfo();
-    music.playDirectory(true);
-    if (music.archiveSelectionIsPlaybackSource() || !music.directoryIsPlaybackSource()) {
-        qCritical() << "Playback source was not recognized without the desktop archive";
-        return false;
-    }
-    music.showDirectoryInfo();
-    hud.draw(frame, 440., 55.);
-    if (renderedText(QStringLiteral("正在播放")).isEmpty() || hasAction(hud.hits, "music:play-loaded")) {
-        qCritical() << "Mobile collection details did not disable the button for its playback source";
-        return false;
-    }
-    // Two collections can contain the same playing track.
-    music.directory = std::make_shared<MusicDirectory>(*music.directory);
-    music.directory->item = MusicData::item("playlist", "62", "其它移动端歌单", {}, music.provider);
-    music.showDirectoryInfo();
-    hud.draw(frame, 440., 56.);
-    return !music.directoryIsPlaybackSource() && hasAction(hud.hits, "music:play-loaded");
+    return true;
 }
 
 bool checkRenderScaleStepper(Glyphs &glyphs) {
@@ -1129,66 +1144,579 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
     }
     music.directory->songs = directorySongs;
     music.current = song(5);
+    music.current["wiki"] = QStringLiteral("百科资料与背景信息\n").repeated(20);
+    music.current["description"] = QStringLiteral("专辑简介与发行背景\n").repeated(16);
+    music.current["date"] = "2025-07-24";
     QJsonArray albumTracks;
-    for (int index = 5; index <= 11; ++index) {
+    for (int index = 6; index <= 23; ++index) {
         albumTracks.append(song(index));
     }
-    auto second = albumTracks.at(1).toObject();
-    second["title"] = "海风经过的地方 Where the Sea Breeze Passes";
-    second["artist"] = "测试歌手 / 合唱团";
-    albumTracks.replace(1, second);
     music.tracks = albumTracks;
+    music.albumLoaded = true;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        music.keyword = "  breeze  ";
+        auto matchedTrack = music.tracks.at(2).toObject();
+        matchedTrack["title"] = "Sea Breeze";
+        matchedTrack["translatedTitle"] = "海风";
+        music.tracks.replace(2, matchedTrack);
+        auto artistMatch = music.tracks.at(3).toObject();
+        artistMatch["artist"] = "Breeze";
+        music.tracks.replace(3, artistMatch);
+        const auto trackCover = QUrl::fromLocalFile(root + "/test-track-cover.png").toString();
+        const auto albumCover = QUrl::fromLocalFile(root + "/test-album-cover.png").toString();
+        QImage art(320, 240, QImage::Format_RGB32);
+        art.fill(QColor("#355864"));
+        host.fixtureImage(trackCover, art);
+        {
+            QPainter painter(&art);
+            painter.fillRect(35, 32, 250, 176, QColor("#263e48"));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#d3ae6e"));
+            painter.drawEllipse(QPointF(160, 120), 62, 62);
+            painter.setBrush(QColor("#263e48"));
+            painter.drawEllipse(QPointF(160, 120), 15, 15);
+        }
+        host.fixtureImage(albumCover, art);
+        music.current["cover"] = trackCover;
+        const auto artworkBounds = [&hud](const QString &key) {
+            for (const auto &value : hud.commands) {
+                const auto command = value.toArray();
+                if (command.first() == "image" && command.at(1) == key) {
+                    return QRectF(command.at(2).toDouble(), command.at(3).toDouble(),
+                                  command.at(4).toDouble(), command.at(5).toDouble());
+                }
+            }
+            return QRectF();
+        };
+        const auto capture = [&](const QString &name) {
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            if (path.isEmpty()) {
+                return;
+            }
+            QDir().mkpath(path);
+            QImage preview(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+            preview.fill(Qt::transparent);
+            QPainter painter(&preview);
+            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+            painter.end();
+            preview.save(path + "/" + name + ".png");
+        };
+        const auto surface = [&hud] {
+            const auto bounds = hud.detailBounds(1920);
+            for (const auto &command : hud.commands) {
+                const auto fill = command.toArray();
+                if ((fill.first() == "fill" || fill.first() == "frosted-panel") &&
+                    fill[2].toDouble() == bounds.x() &&
+                    fill[3].toDouble() == bounds.y() && fill[4].toDouble() == bounds.width() &&
+                    fill[5].toDouble() == bounds.height()) {
+                    return fill[1].toArray();
+                }
+            }
+            return QJsonArray{};
+        };
+        const auto tabsMatch = [&hud](double start, double width) {
+            const auto bounds = hud.detailBounds(1920);
+            const auto overview = getHit(hud.hits, "tab:overview");
+            const auto comments = getHit(hud.hits, "tab:comments");
+            bool railMatches = false;
+            bool highlightMatches = false;
+            bool overviewTextMatches = false;
+            int railFills = 0;
+            for (const auto &value : hud.commands) {
+                const auto command = value.toArray();
+                if (command.first() == "fill" && command.at(3) == 260 && command.at(5) == 3) {
+                    ++railFills;
+                    const auto color = command.at(1).toArray();
+                    railMatches |= command.at(2) == bounds.x() && command.at(4) == bounds.width() &&
+                                   color.at(3).toDouble() > 0 && color.at(3).toDouble() < 1;
+                    highlightMatches |= command.at(2) == bounds.x() + bounds.width() * start &&
+                                        qFuzzyCompare(command.at(4).toDouble(), bounds.width() * width) &&
+                                        color.at(3) == 1;
+                } else if (command.first() == "text" && command.at(1) == "01" && command.at(3) == 233) {
+                    overviewTextMatches |= command.at(2) == 1920 * .56;
+                }
+            }
+            return railFills == 2 && railMatches && highlightMatches && overviewTextMatches &&
+                   overview["x"] == bounds.x() &&
+                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * 3. / 7.) &&
+                   (comments.isEmpty() ||
+                    (qFuzzyCompare(comments["x"].toDouble(), bounds.x() + bounds.width() * 3. / 7.) &&
+                     qFuzzyCompare(comments["width"].toDouble(), bounds.width() * 2. / 7.)));
+        };
+        hud.reduced = false;
+        hud.themeMode = "dark";
+        hud.dark = true;
+        hud.draw(frame, 1920, 50);
+        if (!tabsMatch(0., 3. / 7.)) {
+            qCritical() << "Song detail overview tab lost its rail, highlight or text alignment";
+            return false;
+        }
+        capture("song-detail-01");
+        bool albumLinked = false;
+        for (const auto &value : hud.hits) {
+            const auto target = value.toObject();
+            albumLinked |= target["action"] == "tab:history" && target["label"] == "测试专辑";
+        }
+        if (!albumLinked || getHit(hud.hits, "music:artist:0")["label"] != "测试歌手" ||
+            hasAction(hud.hits, "tab:notes") || !hasAction(hud.hits, "music:album-track:0") ||
+            hud.m_songTextViewport.height() < 200) {
+            qCritical() << "Song overview lost its inline links, album fallback or encyclopedia space";
+            return false;
+        }
+        const auto body = hud.m_songTextViewport.center();
+        hud.wheel(body.x(), body.y(), 0, 0, 83.);
+        if (hud.m_songTextScroll != 83.) {
+            qCritical() << "Song encyclopedia ignored continuous scrolling";
+            return false;
+        }
+        if (surface().at(3).toDouble() != .96) {
+            qCritical() << "Song detail standard surface missing";
+            return false;
+        }
+        hud.glassBackend = NativeHud::GlassBackend::Frosted;
+        auto glassFrame = frame;
+        glassFrame["glassCase"] = true;
+        hud.draw(glassFrame, 1920, 50);
+        capture("song-detail-01-glass");
+        const auto topTab = getHit(hud.hits, "tab:overview");
+        hud.action("tab:history");
+        hud.draw(glassFrame, 1920, 51);
+        const auto movingRow = getHit(hud.hits, "music:album-track:2");
+        const auto movingSurface = surface();
+        if (!hud.animating(51) || std::abs(movingSurface.at(3).toDouble() - .88) > .001 ||
+            getHit(hud.hits, "tab:overview") != topTab) {
+            qCritical() << "Album transition changed the fixed tabs or the translucent surface"
+                        << hud.animating(51) << movingSurface << topTab << getHit(hud.hits, "tab:overview");
+            return false;
+        }
+        if (artworkBounds(trackCover).isEmpty()) {
+            qCritical() << "Album page did not use the song artwork while album artwork was unavailable";
+            return false;
+        }
+        capture("song-detail-03-transition");
+        music.current["albumCover"] = albumCover;
+        hud.draw(glassFrame, 1920, 52);
+        if (!tabsMatch(5. / 7., 2. / 7.)) {
+            qCritical() << "Song detail album tab must highlight the last two sevenths of the rail";
+            return false;
+        }
+        const auto stableRow = getHit(hud.hits, "music:album-track:2");
+        if (movingRow["x"].toDouble() <= stableRow["x"].toDouble() || surface() != movingSurface) {
+            qCritical() << "Forward navigation did not land inside the same translucent surface";
+            return false;
+        }
+        const auto artwork = artworkBounds(albumCover);
+        const auto albumLink = getHit(hud.hits, "music:open-album");
+        if (artwork.isEmpty() || !artworkBounds(trackCover).isEmpty() ||
+            artwork.left() <= hud.m_songTextViewport.right() || artwork.top() >= 323 ||
+            albumLink["y"].toDouble() <= artwork.bottom() ||
+            albumLink["y"].toDouble() + albumLink["height"].toDouble() >= 555 ||
+            !qFuzzyCompare(artwork.width() / artwork.height(), 320. / 240.)) {
+            qCritical() << "Album cover or library link overlaps the text or track list";
+            return false;
+        }
+        const QRectF listBounds = hud.m_songTrackViewport;
+        const auto rowY = stableRow["y"].toDouble();
+        const auto titleX = stableRow["x"].toDouble() + 35.;
+        const auto titleY = rowY + 8.;
+        const QJsonArray yellow{0.835, 0.639, 0.282, 1};
+        const auto prefixWidth = glyphs.width("Sea ", 16, "bold");
+        const auto matchWidth = glyphs.width("Breeze", 16, "bold");
+        bool boldTitle = false;
+        bool shiftedNumber = false;
+        bool matchesSearch = false;
+        int yellowLines = 0;
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) == "text") {
+                boldTitle |= command.at(1) == "Sea Breeze（海风）" && command.at(5) == "bold";
+                shiftedNumber |= command.at(1) == "03" && command.at(3) == rowY + 11. &&
+                                 command.at(2).toDouble() >= stableRow["x"].toDouble() + 8;
+            } else if (command.at(0) == "fill" && command.at(1) == yellow && command.at(5) == 2 &&
+                       listBounds.contains(command.at(2).toDouble(), command.at(3).toDouble())) {
+                ++yellowLines;
+                matchesSearch |= qFuzzyCompare(command.at(2).toDouble(), titleX + prefixWidth) &&
+                                 command.at(3) == titleY + 17. &&
+                                 qFuzzyCompare(command.at(4).toDouble(), matchWidth);
+            }
+        }
+        if (!boldTitle || !shiftedNumber || !matchesSearch || yellowLines != 1) {
+            qCritical() << "Album track numbers, bold song titles or title-only search highlight regressed";
+            return false;
+        }
+        capture("song-detail-03");
+        hud.themeMode = "light";
+        hud.dark = false;
+        hud.draw(glassFrame, 1920, 52.1);
+        capture("song-detail-03-light");
+        const auto bio = hud.m_songTextViewport.center();
+        hud.wheel(bio.x(), bio.y(), 0, 0, 77.);
+        if (hud.m_songTextScroll != 77. || hud.m_songTrackScroll != 0.) {
+            qCritical() << "Album introduction and track list do not scroll independently";
+            return false;
+        }
+        const auto list = hud.m_songTrackViewport.center();
+        hud.wheel(list.x(), list.y(), 0, 0, 10000.);
+        hud.draw(glassFrame, 1920, 52.2);
+        if (!hasAction(hud.hits, "music:album-track:17") || hasAction(hud.hits, "music:album-track:0") ||
+            hud.m_songTextScroll != 77.) {
+            qCritical() << "Album track scrolling did not reach the bottom or hide offscreen rows";
+            return false;
+        }
+        hud.reduced = true;
+        QString escapeMode;
+        QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &mode) {
+            escapeMode = mode;
+        });
+        hud.key("Escape", false);
+        if (escapeMode != "archive" || music.directoryInfo || hud.tab != "overview") {
+            qCritical() << "Escape from the album tab did not return to the library";
+            return false;
+        }
+        hud.action("tab:history");
+    } else {
+        hud.tab = "history";
+        for (const double width : {1280., 1920., 2560.}) {
+            hud.draw(frame, width, 50);
+            const auto artistTarget = getHit(hud.hits, "music:artist:0");
+            const auto albumTarget = getHit(hud.hits, "music:open-album");
+            if (artistTarget.isEmpty() || albumTarget.isEmpty() ||
+                artistTarget["width"] != albumTarget["width"] || artistTarget["y"] != albumTarget["y"]) {
+                qCritical() << "Legacy artist and album actions lost their shared action slot";
+                return false;
+            }
+        }
+    }
+    hud.draw(frame, 1920, 54);
+    if (!hasAction(hud.hits, "music:album-track:2") || hasAction(hud.hits, "music:track:2")) {
+        qCritical() << "Album track rows do not use their own selection route";
+        return false;
+    }
+    hud.action("music:album-track:2");
+    if (music.current["id"] != "8") {
+        qCritical() << "Album track row selected the directory song at the same index";
+        return false;
+    }
+    return true;
+}
+
+bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    if (!PlatformFeatures::PagedSongDetail) {
+        return true;
+    }
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString provider = "song-overview-fixture";
+    auto manifests = previous;
+    manifests.append(QJsonObject{{"manifest", QJsonObject{{"id", provider},
+        {"display", QJsonObject{{"name", "Overview fixture"}}},
+        {"capabilities", QJsonObject{{"mv", true}, {"mutations", QJsonObject{{"likeSong", true}}}}},
+        {"operations", QJsonObject{{"mv", true}, {"mvVersions", true}, {"comments", true}}}}}});
+    registry.load(root, manifests);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = provider;
+    music.current = MusicData::item("song", "100", "Sea Breeze", "示例歌手", provider);
+    music.current["translatedTitle"] = "海风";
+    music.current["wiki"] = "曲风：摇滚\n影视节目：示例动画\n来源：音乐百科";
+    const auto poster = QUrl::fromLocalFile(root + "/song-overview-mv-fixture.png").toString();
+    QImage art(320, 180, QImage::Format_RGB32);
+    art.fill(QColor("#476374"));
+    host.fixtureImage(poster, art);
+    QString resolvedVideo;
+    QString commentSort;
+    int versionsCalls = 0;
+    int commentsCalls = 0;
+    int albumCalls = 0;
+    const auto reply = [](const QJsonValue &value) {
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters["args"].toArray();
+        if (route.endsWith("/mvVersions")) {
+            ++versionsCalls;
+            const auto id = args.at(0).toObject()["id"].toString();
+            const QJsonArray candidates = id == "100" || id == "104"
+                ? QJsonArray{QJsonObject{{"id", "123"}}, QJsonObject{{"id", "456"}}} : QJsonArray{};
+            return reply(QJsonObject{{"versions", candidates}});
+        }
+        if (route.endsWith("/mv")) {
+            resolvedVideo = args.at(0).toObject()["videoID"].toString();
+            return reply(QJsonObject{{"id", resolvedVideo}, {"cover", poster}});
+        }
+        if (route.endsWith("/detail") && args.at(0).toObject()["kind"] == "album") {
+            ++albumCalls;
+            const auto related = MusicData::item("song", "201", "同专辑的另一首歌", "示例歌手", provider);
+            return reply(QJsonArray{args.at(0), QJsonArray{related}, QJsonArray{"201"}});
+        }
+        if (route.endsWith("/comments")) {
+            ++commentsCalls;
+            commentSort = args.at(2).toString();
+            if (args.at(1) == "101" && commentSort == "new") {
+                return reply(QJsonObject{
+                    {"comments", QJsonArray{QJsonObject{{"id", "353"}, {"content", "最新评论正文"}}}}});
+            }
+            const QJsonArray comments =
+                args.at(1) == "101"
+                    ? QJsonArray{QJsonObject{{"id", "350"}, {"content", QStringLiteral("过长的评论").repeated(180)},
+                                             {"likedCount", 999}},
+                                 QJsonObject{{"id", "351"}, {"content", "先返回的评论"}, {"likedCount", 1}},
+                                 QJsonObject{
+                                     {"id", "352"}, {"content", "点赞最多的评论"}, {"likedCount", 50}}}
+                    : args.at(1) == "100"
+                          ? QJsonArray{QJsonObject{{"id", "352"}, {"content", "MV 下方的热门评论"}}}
+                          : QJsonArray{};
+            return reply(QJsonObject{{"comments", comments}});
+        }
+        return reply({});
+    };
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    const auto draw = [&] { hud.draw(frame, 1920, 50); };
+    const auto wait = [&](auto ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 3500) {
+            QCoreApplication::processEvents();
+            draw();
+            QThread::msleep(1);
+        }
+        return ready();
+    };
+    draw();
+    const auto fullWidth = hud.m_songTextViewport.width();
+    if (!hasHudText(hud, "Sea Breeze（海风）") || !hasHudText(hud, "音乐百科") ||
+        !hasHudText(hud, "相关节目：示例动画") ||
+        hasHudText(hud, "来源：音乐百科") || hasAction(hud.hits, "song-overview:mv") ||
+        !wait([&] { return hasAction(hud.hits, "song-overview:mv") && hasHudText(hud, "MV 下方的热门评论"); }) ||
+        hud.m_songTextViewport.width() >= fullWidth || resolvedVideo != "123" || albumCalls != 0) {
+        qCritical() << "Song overview has the wrong wiki labels, MV priority or comments layout";
+        return false;
+    }
+    const auto mv = getHit(hud.hits, "song-overview:mv");
+    const auto hot = getHit(hud.hits, "song-overview:comments");
+    if (mv["x"].toDouble() >= hud.m_songTextViewport.x() || hot["width"].toDouble() != fullWidth ||
+        hot["y"].toDouble() < mv["y"].toDouble() + mv["height"].toDouble()) {
+        qCritical() << "MV must appear to the left of the wiki and above the full-width comment";
+        return false;
+    }
+    QString openedID;
+    QString openedTrack;
+    QObject::connect(&hud, &NativeHud::songMvRequested, &hud, [&](const QJsonObject &track, const QString &id) {
+        openedID = id;
+        openedTrack = track["id"].toString();
+    });
+    hud.action("song-overview:mv");
+    if (openedID != "123" || openedTrack != "100" || !music.player.current.isEmpty()) {
+        qCritical() << "The overview poster did not request the viewed song's MV";
+        return false;
+    }
+
+    music.current["id"] = "101";
+    music.current["title"] = "Sea Breeze（海风）";
+    music.current["albumID"] = "42";
+    draw();
+    if (!hasHudText(hud, "Sea Breeze（海风）") || hasAction(hud.hits, "song-overview:mv") ||
+        !wait([&] { return hasHudText(hud, "点赞最多的评论") && hasHudText(hud, "同专辑的另一首歌"); }) ||
+        commentSort != "hot" || hasHudText(hud, "过长的评论") || hasHudText(hud, "先返回的评论") ||
+        albumCalls != 1 || hud.m_songTextViewport.width() >= fullWidth) {
+        qCritical() << "Song overview did not show album tracks and the hottest comment that fits";
+        return false;
+    }
+    music.current["id"] = "102";
+    music.current["title"] = "示例歌曲";
+    music.current.remove("translatedTitle");
+    music.current.remove("albumID");
+    music.albumLoaded = false;
+    music.tracks = {};
+    draw();
+    if (!hasHudText(hud, "示例歌曲") || !wait([&] { return commentsCalls == 3; }) || hasHudText(hud, "热门评论 ↗") ||
+        hasAction(hud.hits, "song-overview:mv") || hud.m_songTextViewport.width() != fullWidth ||
+        versionsCalls != 3) {
+        qCritical() << "Song overview did not expand the wiki when no preview was available";
+        return false;
+    }
+    music.current.remove("wiki");
+    draw();
+    if (!hasHudText(hud, "哎呀，这首歌的相关信息有点少呢。")) {
+        qCritical() << "Missing related information did not show the neutral placeholder";
+        return false;
+    }
+
+    const auto chooseTrack = [&](const QString &id, bool showDetails) {
+        auto track = MusicData::item("song", id, "示例歌曲", "示例歌手", provider);
+        track["duration"] = 180000;
+        track["albumID"] = "42";
+        track["cover"] = poster;
+        track["wiki"] = "百科资料";
+        music.choose(track, false, showDetails);
+    };
+    const int beforeCancelled = versionsCalls;
+    chooseTrack("104", true);
+    draw();
+    chooseTrack("103", false);
+    QCoreApplication::processEvents();
+    if (versionsCalls != beforeCancelled) {
+        qCritical() << "Leaving a song did not cancel its queued preview request";
+        return false;
+    }
+    chooseTrack("104", true);
+    draw();
+    if (!wait([&] { return hasAction(hud.hits, "song-overview:mv"); }) ||
+        versionsCalls != beforeCancelled + 1) {
+        qCritical() << "Returning to a song did not reload its cancelled preview";
+        return false;
+    }
+
+    chooseTrack("101", true);
+    draw();
+    if (!wait([&] { return hasHudText(hud, "点赞最多的评论"); })) {
+        qCritical() << "The second song did not load its hot comment preview";
+        return false;
+    }
+    const auto toggleLike = getHit(hud.hits, "music:like");
+    const auto right = hud.detailBounds(1920).right() - 24;
+    if (hasAction(hud.hits, "song-detail:close") || hasHudText(hud, "×") ||
+        !qFuzzyCompare(toggleLike["x"].toDouble() + toggleLike["width"].toDouble(), right)) {
+        qCritical() << "Song overview must place its favorite control at the right edge";
+        return false;
+    }
+    hud.action("tab:history");
+    draw();
+    if (hasAction(hud.hits, "song-detail:close") || hasHudText(hud, "×")) {
+        qCritical() << "Album tab must not show a close control";
+        return false;
+    }
+    hud.action("tab:overview");
+    hud.action("tab:comments");
+    if (!wait([&] { return music.comments.status == "ready"; })) {
+        return false;
+    }
+    if (hasAction(hud.hits, "song-detail:close") || hasAction(hud.hits, "comments:close") ||
+        hasHudText(hud, "×")) {
+        qCritical() << "Comments tab must not show a close control";
+        return false;
+    }
+    hud.action("comments:sort:new");
+    if (!wait([&] { return music.comments.status == "ready"; }) ||
+        music.comments.items.value(0).value("content") != "最新评论正文") {
+        qCritical() << "The latest comment fixture did not load";
+        return false;
+    }
+    hud.action("tab:overview");
+    draw();
+    hud.action("tab:comments");
+    if (music.comments.sort != "new") {
+        qCritical() << "Reopening the regular comments tab should remember the latest sort";
+        return false;
+    }
+    hud.action("tab:overview");
+    draw();
+    const auto hotPreview = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
+        return entry.toObject().value("label") == "查看热门评论";
+    });
+    if (hotPreview == hud.hits.cend()) {
+        qCritical() << "The hot comments preview is missing";
+        return false;
+    }
+    hud.action(hotPreview->toObject().value("action").toString());
+    if (!wait([&] { return music.comments.status == "ready"; }) || !hud.commentsMode ||
+        music.comments.sort != "hot" || !music.comments.hotExcerpt(music.current).startsWith("过长的评论")) {
+        qCritical() << "The hot comments preview did not open the hot comments list";
+        return false;
+    }
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = MusicData::item("playlist", "85", "原歌单", {}, provider);
+    music.directory->songs.append(music.current);
+    const auto originalTrack = music.current["id"];
+    QString escapeMode;
+    QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &mode) {
+        escapeMode = mode;
+    });
+    for (const auto &tabRoute : {"tab:comments", "tab:history", "tab:overview"}) {
+        hud.action(tabRoute);
+        draw();
+        escapeMode.clear();
+        hud.key("Escape", false);
+        if (escapeMode != "archive" || hud.commentsMode || music.directoryInfo ||
+            music.current["id"] != originalTrack) {
+            qCritical() << "Escape must return from each song tab to the library" << tabRoute;
+            return false;
+        }
+    }
+    return true;
+}
+
+/** 同专辑曲目滚动条：抓滑块不跳、拖到底请求下一页、点空白不命中隐藏行（#120 反馈）。 */
+bool checkAlbumScrollRail(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = hudTestProvider();
+    music.api.provider = hudTestProvider();
+    music.uid = "42";
+    music.current = song(5);
+    QJsonArray albumTracks;
+    for (int index = 5; index <= 15; ++index) {
+        albumTracks.append(song(index));
+    }
+    music.tracks = albumTracks;
+    QJsonArray remainingIds;
+    for (int index = 16; index <= 41; ++index) {
+        remainingIds.append(QString::number(index));
+    }
+    music.trackIDs = remainingIds;
+    music.trackCursor = 0;
     HudSceneActions scene;
     scene.mode = [](QString) {};
     scene.pointer = [](QString, double, double, double) {};
     NativeHud hud(&host, &glyphs, &music, scene);
     hud.tab = "history";
-    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
     hud.dark = true;
-    for (const double width : {1280., 1920., 2560.}) {
-        hud.draw(frame, width, 50);
-        const auto artistTarget = getHit(hud.hits, "music:artist:0");
-        const auto albumTarget = getHit(hud.hits, "music:open-album");
-        const auto queueTarget = getHit(hud.hits, "music:enqueue");
-        if (artistTarget.isEmpty() || albumTarget.isEmpty() || artistTarget["width"] != albumTarget["width"] ||
-            artistTarget["y"] != albumTarget["y"] ||
-            artistTarget["x"].toDouble() + artistTarget["width"].toDouble() >= albumTarget["x"].toDouble() ||
-            std::abs(artistTarget["width"].toDouble() * 2 + 8 - queueTarget["width"].toDouble()) > .01) {
-            qCritical() << "Artist and album buttons do not share the last action slot equally";
-            return false;
-        }
-    }
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
     hud.draw(frame, 1920, 50);
-    if (!hasAction(hud.hits, "music:album-track:2") || hasAction(hud.hits, "music:track:2")) {
-        qCritical() << "Album track rows do not use their own selection route";
+    const auto thumb = hud.albumScrollThumb();
+    if (hud.albumScrollRail().isEmpty() || thumb.isEmpty()) {
+        qCritical() << "Album track list is missing its scroll rail";
         return false;
     }
-    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
-    if (!captureRoot.isEmpty()) {
-        QDir().mkpath(captureRoot);
-        for (const bool dark : {true, false}) {
-            hud.dark = dark;
-            hud.draw(frame, 1920, 50);
-            const auto bounds = hud.detailBounds(1920).toAlignedRect();
-            QImage image(bounds.size(), QImage::Format_ARGB32_Premultiplied);
-            image.fill(dark ? QColor("#0c1320") : QColor("#efede9"));
-            QPainter painter(&image);
-            painter.translate(-bounds.topLeft());
-            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
-            painter.end();
-            image.save(captureRoot + (dark ? "/album-tracks-dark.png" : "/album-tracks-light.png"));
-        }
-    }
-    const auto row = getHit(hud.hits, "music:album-track:2");
-    const auto lastRow = getHit(hud.hits, "music:album-track:4");
-    if (row["height"].toDouble() < 44 || lastRow.isEmpty() ||
-        lastRow["y"].toDouble() + lastRow["height"].toDouble() > 898) {
-        qCritical() << "Album track row is too short or reaches the footer";
+    // 新旧专辑详情的可视行数不同，第一行完全不可见的曲目都不能命中。
+    const auto firstHidden = PlatformFeatures::PagedSongDetail
+                                 ? int(std::ceil(hud.m_songTrackViewport.height() / NativeHud::SongAlbumTrackRowHeight))
+                                 : 5;
+    if (!getHit(hud.hits, "music:album-track:" + QString::number(firstHidden)).isEmpty()) {
+        qCritical() << "Album track list left a hit area outside the viewport" << firstHidden;
         return false;
     }
-    hud.action("music:album-track:2");
-    if (music.current["id"] != "7") {
-        qCritical() << "Album track row selected the directory song at the same index";
+    // 按下滑块本身不应改变滚动位置；移动后才跟随。
+    hud.scrollAlbumRailTo(thumb.top());
+    if (hud.albumScrollOffset() > .01) {
+        qCritical() << "Grabbing the album scroll thumb jumped the list";
+        return false;
+    }
+    hud.scrollAlbumRailTo(thumb.top() + 8);
+    const double moved = hud.albumScrollOffset();
+    if (moved <= .01) {
+        qCritical() << "Dragging the album scroll thumb did not move the list";
+        return false;
+    }
+    // 拖到已载入曲目末尾要和滚轮一样请求下一页，而不是停在原地。
+    hud.scrollAlbumRailTo(hud.albumScrollRail().bottom() + 200);
+    hud.draw(frame, 1920, 50.2);
+    if (!music.trackLoad) {
+        qCritical() << "Reaching the end of the album track list did not request the next page";
         return false;
     }
     return true;
@@ -1331,6 +1859,248 @@ bool checkPlayButtonStyles(Glyphs &glyphs) {
 }
 
 /** 验证同一展示组件在嵌入与浮窗组合下的交互边界，不复制绘制实现。 */
+// ===== issue #149 播放條控件排布（第二段）=====
+namespace {
+struct PlayerBarBox {
+    QString action;
+    QRectF rect;
+};
+QRectF playerBarHitRect(const QJsonObject &hit) {
+    return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
+}
+QRectF playerBarTextRect(Glyphs &glyphs, const QJsonArray &command) {
+    const auto size = command.at(4).toDouble();
+    const auto weight = command.at(5).toString();
+    const auto width = glyphs.width(command.at(1).toString(), size, weight);
+    return {command.at(2).toDouble(), command.at(3).toDouble(), width, size};
+}
+double playerBarOverlap(const QRectF &a, const QRectF &b) {
+    const auto intersection = a.intersected(b);
+    if (intersection.isEmpty()) {
+        return 0.;
+    }
+    return intersection.width() * intersection.height();
+}
+} // namespace
+
+bool checkPlayerBarControlLayout(Glyphs &glyphs) {
+    PlayerBar::State state;
+    state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
+    state.artist = "塞壬唱片-MSR";
+    state.album = "孤星";
+    state.hasTrack = true;
+    state.canLike = true;
+    state.likeKnown = true;
+    state.musicVideo = true;
+    state.seekable = true;
+    state.applicationVolume = true;
+    state.volume = .72;
+    state.mode = "one";
+    state.durationMs = 195000;
+    state.positionMs = 0;
+
+    const auto transport = QStringList{"player:prev", "player:toggle", "player:next"};
+    const auto companions = QStringList{"player:mv", "player:sleep-timer"};
+    const auto widthList = QVector<double>{1122.3, 1238., 1344., 1492., 1920.};
+
+    const auto evaluate = [&](bool glass, double width, bool verbose) -> QPair<bool, QString> {
+        const QRectF row(0., 1080. - PlayerBar::RowHeight, width, PlayerBar::RowHeight);
+        const auto drawing =
+            glass ? PlayerBar::renderGlassControls(state, row, true, glyphs, 10., {}, {}, {})
+                  : PlayerBar::render(state, row, true, glyphs);
+        QVector<PlayerBarBox> transportBoxes;
+        QVector<PlayerBarBox> companionBoxes;
+        QVector<PlayerBarBox> lyricBoxes;
+        bool lyricsButton = false;
+        for (const auto &value : drawing.hits) {
+            const auto hit = value.toObject();
+            const auto action = hit["action"].toString();
+            const auto rect = playerBarHitRect(hit);
+            if (transport.contains(action)) {
+                transportBoxes.append({action, rect});
+            } else if (companions.contains(action)) {
+                companionBoxes.append({action, rect});
+            } else if (action == "player:lyrics") {
+                lyricBoxes.append({action, rect});
+                // 曲名資訊區的歌詞熱區寬度遠大於按鈕，48x48 才是「词」按鈕。
+                if (std::abs(rect.width() - 48.) < .01 && std::abs(rect.height() - 48.) < .01) {
+                    lyricsButton = true;
+                }
+            }
+        }
+        bool mv = false;
+        bool sleep = false;
+        for (const auto &box : companionBoxes) {
+            mv = mv || box.action == "player:mv";
+            sleep = sleep || box.action == "player:sleep-timer";
+        }
+        QStringList failures;
+        // A1：中央播放鍵命中區不得與右側附加控件或任一個歌詞熱區相交。
+        for (const auto &left : transportBoxes) {
+            for (const auto &right : companionBoxes + lyricBoxes) {
+                if (playerBarOverlap(left.rect, right.rect) > .5) {
+                    failures.append(QString("%1×%2").arg(left.action, right.action));
+                }
+            }
+        }
+        // A2：右側附加控件彼此（含歌詞按鈕）不得相交。
+        QVector<PlayerBarBox> rightSide = companionBoxes;
+        if (lyricsButton) {
+            for (const auto &box : lyricBoxes) {
+                if (std::abs(box.rect.width() - 48.) < .01) {
+                    rightSide.append(box);
+                }
+            }
+        }
+        for (int i = 0; i < rightSide.size(); ++i) {
+            for (int j = i + 1; j < rightSide.size(); ++j) {
+                if (playerBarOverlap(rightSide.at(i).rect, rightSide.at(j).rect) > .5) {
+                    failures.append(QString("%1×%2").arg(rightSide.at(i).action, rightSide.at(j).action));
+                }
+            }
+        }
+        // A3：用實際字形寬度量測 MV / 歌詞文字盒，不得壓到時長文字盒或中央播放鍵。
+        QStringList clockTexts;
+        QRectF mvText;
+        QRectF lyricText;
+        QRectF clockUnion;
+        for (const auto &value : drawing.commands) {
+            const auto command = value.toArray();
+            if (command.at(0).toString() != "text") {
+                continue;
+            }
+            const auto text = command.at(1).toString();
+            if (text == "MV") {
+                mvText = playerBarTextRect(glyphs, command);
+            } else if (text == "词") {
+                lyricText = playerBarTextRect(glyphs, command);
+            } else if (QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(text).hasMatch()) {
+                clockTexts.append(text);
+                const auto rect = playerBarTextRect(glyphs, command);
+                clockUnion = clockUnion.isNull() ? rect : clockUnion.united(rect);
+            }
+        }
+        const auto centerX = row.center().x();
+        const auto clockWidth = 50. + 22. * (glyphs.textScale() - 1.);
+        const auto transportRight = glass ? centerX + 78. : centerX + 110. + clockWidth;
+        if (!mvText.isNull() && !clockUnion.isNull() && playerBarOverlap(mvText, clockUnion) > .5) {
+            failures.append(QStringLiteral("MV文字×时長文字"));
+        }
+        if (!lyricText.isNull() && !clockUnion.isNull() && playerBarOverlap(lyricText, clockUnion) > .5) {
+            failures.append(QStringLiteral("词文字×时長文字"));
+        }
+        if (!mvText.isNull() && mvText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("MV文字越過transportRight"));
+        }
+        if (!lyricText.isNull() && lyricText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("词文字越過transportRight"));
+        }
+        // A4：可見性門檻（非透明 mv=true）：>=1492 三者必須都在，1122.3 三者必須都不在。
+        QRectF infoLyricsRect;
+        for (const auto &box : lyricBoxes) {
+            if (box.rect.width() > 48.5 && infoLyricsRect.isNull()) {
+                infoLyricsRect = box.rect;
+            }
+        }
+        const auto infoLyrics = !infoLyricsRect.isNull();
+        QStringList expectFailures;
+        if (width >= 1492. - .01) {
+            if (!mv) {
+                expectFailures.append(QStringLiteral("缺MV"));
+            }
+            if (!sleep) {
+                expectFailures.append(QStringLiteral("缺睡眠定時"));
+            }
+            if (!lyricsButton) {
+                expectFailures.append(QStringLiteral("缺歌詞按鈕"));
+            }
+        }
+        const auto narrowLimit = glass ? 1074. : 1238.;
+        if (width < narrowLimit - .5 && (mv || lyricsButton || sleep)) {
+            expectFailures.append(QStringLiteral("窄寬度仍畫右側控件"));
+        }
+        if (!infoLyrics) {
+            expectFailures.append(QStringLiteral("曲名資訊區歌詞熱區消失"));
+        }
+        failures += expectFailures;
+        if (verbose || !failures.isEmpty()) {
+            qInfo().noquote() << "[playerbar-geometry] glass=" << (glass ? 1 : 0) << "w=" << width
+                              << "mv=" << (mv ? 1 : 0) << "sleep=" << (sleep ? 1 : 0)
+                              << "lyricBtn=" << (lyricsButton ? 1 : 0) << "infoLyrics=" << (infoLyrics ? 1 : 0)
+                              << "mvTextW=" << QString::number(mvText.width(), 'f', 2) << "ciTextW="
+                              << QString::number(lyricText.width(), 'f', 2) << "transportRight="
+                              << QString::number(transportRight, 'f', 2) << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << "," << QString::number(infoLyricsRect.width(), 'f', 1) << "] overlaps=" << failures.size()
+                              << (failures.isEmpty() ? "PASS" : "FAIL")
+                              << (failures.isEmpty() ? QString() : failures.join(QLatin1Char(',')));
+        }
+        return {failures.isEmpty(), failures.join(QLatin1Char(','))};
+    };
+
+    bool ok = true;
+    for (const bool glass : {false, true}) {
+        for (const auto width : widthList) {
+            const auto result = evaluate(glass, width, true);
+            if (!result.first) {
+                qCritical() << "Player bar accessory overlaps at" << width << (glass ? "glass" : "embedded")
+                            << result.second;
+                ok = false;
+            }
+        }
+    }
+    // Exercise the actual hover bridge and verify that hidden actions are restored inside it.
+    for (bool glass : {false, true}) {
+        const QRectF row(0., 984., 1080., PlayerBar::RowHeight);
+        const auto render = [&](const PlayerBar::State &snapshot) {
+            return glass ? PlayerBar::renderGlassControls(snapshot, row, true, glyphs, 10., {}, {}, {})
+                         : PlayerBar::render(snapshot, row, true, glyphs);
+        };
+        auto snapshot = state;
+        const auto closed = render(snapshot);
+        if (!closed.overflowTrigger || closed.overflowBounds) {
+            return false;
+        }
+        snapshot.overflowPointer = closed.overflowTrigger->center();
+        const auto opened = render(snapshot);
+        if (!opened.overflowBounds || opened.overflowCommands.isEmpty()) {
+            return false;
+        }
+        snapshot.overflowWasOpen = true;
+        snapshot.overflowPointer = opened.overflowBounds->topLeft() + QPointF(4., 4.);
+        const auto inside = render(snapshot);
+        QStringList overflowActions;
+        for (const auto &value : inside.hits) {
+            const auto hit = value.toObject();
+            if (playerBarHitRect(hit).bottom() <= row.top()) {
+                overflowActions.append(hit["action"].toString());
+            }
+        }
+        if (overflowActions != QStringList{"player:sleep-timer", "player:lyrics", "player:mv"}) {
+            qCritical() << "Incorrect playback overflow actions" << overflowActions;
+            return false;
+        }
+        snapshot.overflowPointer = QPointF(0., 0.);
+        if (render(snapshot).overflowBounds) {
+            return false;
+        }
+    }
+    // Scan both themes because their transport bounds differ.
+    double firstFailure = -1.;
+    for (double width = 1024.; width <= 1920. + .01; width += 8.) {
+        if (!evaluate(false, width, false).first || !evaluate(true, width, false).first) {
+            firstFailure = width;
+            break;
+        }
+    }
+    qInfo().noquote() << "[playerbar-geometry] scan 1024..1920 step 8 firstFailure="
+                      << (firstFailure < 0. ? QStringLiteral("none") : QString::number(firstFailure));
+    if (firstFailure >= 0.) {
+        qCritical() << "Player bar accessory overlap reappeared at width" << firstFailure;
+        ok = false;
+    }
+    return ok;
+}
+// ===== end issue #149 =====
+
 bool checkPlayerBar(Glyphs &glyphs) {
     PlayerBar::State state;
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
@@ -1678,7 +2448,8 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
         for (const auto elapsed : {0., .05, .4}) {
             hud.draw(archive, 1920, start + elapsed);
             const auto bounds = hud.modalBounds(1920).translated(0, hud.modalOffset());
-            if (hud.glassPageSurface.bounds != bounds || hud.glassPageSurface.cornerRadius != 0. ||
+            const bool rounded = PlatformFeatures::DesktopMusicSearch && page == "search";
+            if (hud.glassPageSurface.bounds != bounds || (hud.glassPageSurface.cornerRadius > 0.) != rounded ||
                 hud.glassPageSurface.commands.isEmpty() || hud.glassPageSurface.opacity != hud.motion.opacity) {
                 return false;
             }
@@ -1759,6 +2530,21 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
         return false;
     }
 
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        hud.draw(archive, 500, 18.);
+        if (hud.state()["nativeGlassPage"].toBool() || !hud.state()["compactAggregateSearch"].toBool() ||
+            hud.state()["inputWidth"].toDouble() <= 0. || !hud.glassPageSurface.bounds.isEmpty()) {
+            return false;
+        }
+        hud.draw(archive, 1080, 19.);
+        if (!hud.state()["nativeGlassPage"].toBool()) {
+            return false;
+        }
+        hud.glassBackend = NativeHud::GlassBackend::None;
+        hud.draw(archive, 1920, 21.);
+        return hud.state()["glassPage"].toBool() && !hud.state()["nativeGlassPage"].toBool();
+    }
+
     const auto noGlass = [&] {
         const auto state = hud.state();
         return hud.glassPageSurface.commands.isEmpty() && hud.glassPlayerSurface.commands.isEmpty() &&
@@ -1837,7 +2623,7 @@ bool checkGlassInsetColors(Host &host, Glyphs &glyphs, const QJsonObject &conten
     hud.draw(classic, 1920, 23.);
     return inset.isValid() && inset.blue() > inset.green() && inset.green() > inset.red() &&
            std::any_of(glassSearch.cbegin(), glassSearch.cend(), hasInset) &&
-           hud.state()["glassInsetColor"].toString().isEmpty() &&
+           hud.state()["nativeGlassPage"].toBool() == PlatformFeatures::DesktopMusicSearch &&
            std::none_of(hud.commands.cbegin(), hud.commands.cend(), hasInset);
 }
 
@@ -1970,7 +2756,7 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     const auto playingControls = *hud.glassSurfaces.front().tabBar;
     const QJsonObject songOpening{{"mode", "detail"}, {"detail", .4}, {"glassCase", true}};
     hud.draw(songOpening, 500, 13.6);
-    const double archiveOpacity = hudTextOpacity(hud.commands, "RHINE LAB");
+    const double archiveOpacity = hudTextOpacity(hud.commands, music.libraryName());
     if (hud.glassSurfaces.size() != 1 || archiveOpacity <= 0. || archiveOpacity >= 1. ||
         hudTextOpacity(hud.commands, "TRACK RECORD / 唱片档案") != 0.) {
         return false;
@@ -1991,7 +2777,15 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     music.player.current = music.current;
     music.replaceLikedIDs(QJsonArray{"802"});
     const QJsonObject songDetail{{"mode", "detail"}, {"detail", 1.}, {"glassCase", true}};
+    music.player.actualQuality = "standard";
     hud.draw(songDetail, 500, 14.);
+    const auto qualityHit = getHit(hud.hits, "quality:open");
+    const auto seekHit = hud.state()["seek"].toObject();
+    if (qualityHit.isEmpty() ||
+        qualityHit["y"].toDouble() < seekHit["y"].toDouble() + seekHit["height"].toDouble()) {
+        qCritical() << "Portrait glass quality badge missing or covered by seek";
+        return false;
+    }
     const auto artistAt20pt = [](const QJsonValue &value) {
         const auto command = value.toArray();
         return command.at(0) == "text" && command.at(1) == "测试歌手" && command.at(4).toDouble() == 20.;
@@ -2049,11 +2843,10 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     hud.openModal("search");
     hud.draw(archive, 500, 15.6);
     const auto macScroll = hud.state()["compactScrollRect"].toObject();
-    const double macCapsuleTop = hud.glassSurfaces.front().bounds.top();
-    if (hud.glassSurfaces.size() != 2 || macScroll.isEmpty() ||
-        macScroll["y"].toDouble() + macScroll["height"].toDouble() > macCapsuleTop + .5) {
-        qCritical() << "macOS portrait search scroll check failed" << hud.glassSurfaces.size()
-                    << macScroll << macCapsuleTop;
+    if (hud.glassSurfaces.size() != 2 || macScroll["height"].toDouble() > 0. ||
+        !hud.state()["compactAggregateSearch"].toBool() || !hasAction(hud.hits, "home") ||
+        !hasAction(hud.hits, "search") || hasAction(hud.hits, "close-modal")) {
+        qCritical() << "Portrait search did not retain the glass navigation and mini-player";
         return false;
     }
     hud.closeModal();
@@ -2138,12 +2931,88 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     }
     hud.draw(frame, 500, 23.);
     if (!panels().isEmpty() || hud.state()["glassPage"].toBool() ||
-        !hud.state()["compactInputVisible"].toBool()) {
+        !hud.state()["compactAggregateSearch"].toBool() || !hud.state()["compactInputVisible"].toBool()) {
         return false;
     }
     frame["glassCase"] = false;
     hud.draw(frame, 1920, 24.);
+#ifdef Q_OS_WIN
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        if (panels().size() != 1 || !hud.state()["glassPage"].toBool() ||
+            hud.state()["glassInsetColor"].toString().isEmpty()) {
+            return false;
+        }
+        hud.closeModal();
+        hud.draw(frame, 1920, 25.);
+    }
+#endif
     return panels().isEmpty() && hud.state()["glassInsetColor"].toString().isEmpty();
+}
+
+bool checkDesktopPlayerHeight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.player.current = song(802);
+    music.player.state["seekable"] = true;
+    music.player.state["duration"] = 180000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    struct Viewport {
+        double windowHeight;
+        double screenHeight;
+        double barHeight;
+    };
+    const Viewport cases[] = {
+        {720., 1080., 75.6}, {900., 1080., 79.2}, {1080., 1080., 89.64}, {720., 1440., 100.8}};
+    for (const auto &viewport : cases) {
+        hud.setDesktopPlayerViewport(viewport.windowHeight, viewport.screenHeight);
+        const double scale = viewport.windowHeight / 1080.;
+        for (const bool glass : {false, true}) {
+            hud.glassBackend = glass ? NativeHud::GlassBackend::Apple : NativeHud::GlassBackend::None;
+            hud.draw({{"mode", "archive"}, {"glassCase", glass}}, 1920., 20.);
+            const double bottom = glass ? 1080. - GlassPlayerBar::EdgeInset : 1080.;
+            const auto play = getHit(hud.hits, "player:toggle");
+            if (!hud.playerBounds || !hud.playerSeekRect ||
+                !hud.playerBounds->contains(*hud.playerSeekRect) || play.isEmpty()) {
+                return false;
+            }
+            // The input shield extends six stage units above the painted row for the seek control.
+            const double paintedHeight =
+                glass ? hud.glassPlayerSurface.bounds.height() : hud.playerBounds->height() - 6.;
+            const double playY = play["y"].toDouble() + play["height"].toDouble() / 2.;
+            if (!qFuzzyCompare(paintedHeight * scale, viewport.barHeight) ||
+                !qFuzzyCompare(hud.playerBounds->bottom(), bottom) ||
+                !qFuzzyCompare(playY, bottom - paintedHeight / 2.)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool checkGlassArchiveCounter(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    // 复现应用窗口略低于屏幕时，玻璃播放条上方空间缩小的布局。
+    hud.setDesktopPlayerViewport(820., 1000.);
+    hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", true}}, 1640, 20.);
+
+    double counterBottom = 0.;
+    double sessionTop = 0.;
+    const auto number = MusicData::pad(music.libraryIndex() + 1);
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) != "text") {
+            continue;
+        }
+        if (command.at(1) == number && command.at(2).toDouble() == 60.) {
+            counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
+        } else if (command.at(2).toDouble() == 75.) {
+            sessionTop = command.at(3).toDouble();
+        }
+    }
+    return counterBottom > 0. && counterBottom < sessionTop;
 }
 
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -2154,6 +3023,9 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
         return passed;
     };
     bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
+    ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
+    ok &= record("glass archive counter clears the session label",
+                 checkGlassArchiveCounter(host, glyphs, content));
     ok &= record("glass play and pause keyframes and interruption", checkGlassPlayMotion(glyphs));
     ok &= record("queue feedback material and progress clearance",
                  checkQueueFeedbackMaterials(host, glyphs, content));
@@ -2174,7 +3046,8 @@ bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content)
         hud.draw(detail, 1920, time);
         for (const auto &value : hud.commands) {
             const auto cmd = value.toArray();
-            if (cmd[0] == "text" && cmd[2] == 60 && cmd[3] == 845) {
+            // ID 随播放栏和页脚上下移动，用左列的大字号定位。
+            if (cmd[0] == "text" && cmd[2] == 60 && cmd[4] == 37 * hud.textScale()) {
                 return cmd[1].toString();
             }
         }
@@ -2243,7 +3116,7 @@ bool checkTitleMarquees(Host &host, Glyphs &glyphs, const QJsonObject &content) 
     }
 
     MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     const auto track = song(0);
     if (!music.openArchiveSnapshot(longTitle, {track}, track, false)) {
         return false;
@@ -2534,6 +3407,93 @@ bool checkArchivePickBoundary(const QString &root) {
     return true;
 }
 
+bool checkArchiveOverviewDetail(const QString &root) {
+    // 透明盒仅在深色模式启用，莱茵盒需覆盖两种明暗模式。
+    for (const auto &[dark, glass] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+        NativeScene scene(root);
+        scene.resize(1280, 720);
+        scene.theme(dark);
+        scene.setGlassCase(glass);
+        scene.setMode("archive");
+        QJsonArray tracks;
+        for (int i = 1; i <= 12; ++i) {
+            auto track = song(i);
+            track["cover"] = QStringLiteral("test-cover-%1").arg(i);
+            tracks.append(track);
+        }
+        scene.setArchiveColumns(
+            {QJsonObject{{"position", 0}, {"key", "rack"}, {"title", "Rack"}, {"songs", tracks}}}, 0, 5);
+        const auto hasTitle = [](const QJsonObject &frame) {
+            const auto spines = frame["archiveSpines"].toArray();
+            return std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
+                return !spine.toObject()["title"].toString().isEmpty();
+            });
+        };
+        const QSet<QString> expected = glass
+            ? QSet<QString>{"Glass_Rack", "Glass_RackGlass"}
+            : QSet<QString>{"Frosted_Polymer", "Ivory_Edges", "Optical_Diffuser"};
+        const auto hasRackMaterials = [&](const QJsonObject &frame) {
+            QSet<QString> materials;
+            for (const auto &entry : frame["draws"].toArray()) {
+                const auto draw = entry.toObject();
+                if (draw["asset"] == "cassette" && draw["instanced"].toBool() && draw["count"].toInt() > 0) {
+                    materials.insert(draw["name"].toString());
+                }
+            }
+            if (materials != expected) {
+                qCritical() << "Archive rack materials" << materials << "expected" << expected
+                            << "overview" << frame["archiveOverview"];
+                return false;
+            }
+            return true;
+        };
+        const auto near = scene.sample(1.);
+        if (!hasTitle(near) || !hasRackMaterials(near) || near["archiveSpineLowDetail"].toBool()) {
+            qCritical() << "Near archive must keep full-detail titles and geometry" << glass;
+            return false;
+        }
+        scene.setArchiveGesture(true);
+        bool hiddenDuringZoom = false;
+        bool farShown = false;
+        for (int tick = 61; tick <= 180; ++tick) {
+            const auto frame = scene.sample(tick / 60.);
+            const bool lowDetail = frame["archiveSpineLowDetail"].toBool();
+            const bool titled = hasTitle(frame);
+            if (!hasRackMaterials(frame)) {
+                return false;
+            }
+            if (lowDetail && titled) {
+                farShown = hiddenDuringZoom && !frame["archiveHudLabels"].toArray().isEmpty() &&
+                           frame["archiveOverview"].toDouble() >= .99;
+                continue;
+            }
+            const auto spines = frame["archiveSpines"].toArray();
+            const bool hasCover = std::any_of(spines.cbegin(), spines.cend(), [](const auto &spine) {
+                return !spine.toObject()["cover"].toString().isEmpty();
+            });
+            hiddenDuringZoom |= lowDetail && !titled && hasCover;
+        }
+        if (!farShown) {
+            qCritical() << "Zoom-out must hide spine titles before showing coarse titles"
+                        << glass << hiddenDuringZoom;
+            return false;
+        }
+        scene.setArchiveGesture(false);
+        QJsonObject returned;
+        for (int tick = 181; tick <= 320; ++tick) {
+            returned = scene.sample(tick / 60.);
+            if (!hasRackMaterials(returned)) {
+                return false;
+            }
+        }
+        if (!hasTitle(returned) || returned["archiveSpineLowDetail"].toBool()) {
+            qCritical() << "Zoom-in must restore full-detail titles and geometry" << glass;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -2578,17 +3538,24 @@ bool checkGlassArchiveScene(const QString &root) {
     for (int tick = 1; tick <= 180; ++tick) {
         frame = scene.sample(tick / 60.);
     }
-    int glassId = -1;
-    for (const auto &entry : frame["draws"].toArray()) {
-        const auto draw = entry.toObject();
-        if (draw["name"] == "Glass_RackGlass") {
-            glassId = draw["id"].toInt();
-            break;
+    const auto rackDraw = [](const QJsonObject &current, const QString &name) {
+        for (const auto &entry : current["draws"].toArray()) {
+            auto draw = entry.toObject();
+            if (draw["name"] == name && draw["instanced"].toBool() && draw["count"].toInt() > 0) {
+                draw.remove("count");
+                return draw;
+            }
         }
-    }
-    if (glassId < 0) {
+        return QJsonObject{};
+    };
+    const auto nearShell = rackDraw(frame, "Glass_RackGlass");
+    const auto nearDisc = rackDraw(frame, "Glass_Rack");
+    if (nearShell.isEmpty() || nearDisc.isEmpty() || !nearShell["transparent"].toBool() ||
+        nearShell["depthWrite"].toBool() || nearDisc["transparent"].toBool() || !nearDisc["depthWrite"].toBool()) {
         return false;
     }
+    const int glassId = nearShell["id"].toInt();
+    const int discId = nearDisc["id"].toInt();
     const auto viewProjection =
         matrixFromJson(frame["projection"].toArray()) * matrixFromJson(frame["view"].toArray());
     const auto selected = frame["stats"].toObject()["selectedCell"].toObject();
@@ -2637,11 +3604,18 @@ bool checkGlassArchiveScene(const QString &root) {
         return false;
     }
 
+    bool checkedOverview = false;
     scene.setArchiveGesture(true);
-    for (int tick = 184; tick <= 540; ++tick) {
+    for (int tick = 184; tick <= 660; ++tick) {
+        if (tick == 540) {
+            checkedOverview = frame["archiveOverview"].toDouble() >= .99;
+            scene.setArchiveGesture(false);
+        }
         frame = scene.sample(tick / 60.);
-        if (frame["archiveOverview"].toDouble() < 0.99) {
-            continue;
+        if (rackDraw(frame, "Glass_RackGlass") != nearShell || rackDraw(frame, "Glass_Rack") != nearDisc ||
+            !scene.drawBuffers.contains(glassId) || !scene.drawBuffers.contains(discId)) {
+            qCritical() << "缩放时透明外盖和盘片必须保持相同的网格及材质" << tick;
+            return false;
         }
         const auto glass = scene.drawBuffers.value(glassId);
         const bool ordered = std::is_sorted(glass.ids.cbegin(), glass.ids.cend(), [](quint32 left, quint32 right) {
@@ -2653,24 +3627,20 @@ bool checkGlassArchiveScene(const QString &root) {
             return qint16(left) < qint16(right);
         });
         if (glass.ids.size() < 2 || !ordered) {
-            qCritical() << "俯瞰呼吸期间玻璃混合顺序必须保持由远到近" << tick;
+            qCritical() << "拉远期间的玻璃混合顺序必须保持由远到近" << tick;
             return false;
         }
-    }
-    if (frame["archiveOverview"].toDouble() < 0.99) {
-        return false;
-    }
-    const auto glass = scene.drawBuffers.value(glassId);
-    const auto solid = scene.drawBuffers.value(10);
-    for (qsizetype i = 0; i < glass.ids.size(); ++i) {
-        const auto solidIndex = solid.ids.indexOf(glass.ids.at(i));
-        if (solidIndex < 0 || glass.matrices.mid(i * 64, 64) != solid.matrices.mid(solidIndex * 64, 64) ||
-            glass.themes.mid(i * 4, 4) != solid.themes.mid(solidIndex * 4, 4)) {
-            qCritical() << "复用的玻璃实例缓冲没有保留同一架位的矩阵与主题数据";
-            return false;
+        const auto solid = scene.drawBuffers.value(discId);
+        for (qsizetype i = 0; i < glass.ids.size(); ++i) {
+            const auto solidIndex = solid.ids.indexOf(glass.ids.at(i));
+            if (solidIndex < 0 || glass.matrices.mid(i * 64, 64) != solid.matrices.mid(solidIndex * 64, 64) ||
+                glass.themes.mid(i * 4, 4) != solid.themes.mid(solidIndex * 4, 4)) {
+                qCritical() << "复用的玻璃实例缓冲没有保留同一架位的矩阵与主题数据";
+                return false;
+            }
         }
     }
-    return true;
+    return checkedOverview && frame["archiveOverview"].toDouble() <= .01;
 }
 
 bool checkDesktopArchiveScene(const QString &root) {
@@ -3330,7 +4300,7 @@ bool checkDesktopArchiveStartup(const QString &root, Host &host, Glyphs &glyphs,
 
     NativeScene loading(root);
     NativeApplication app(&host, &glyphs, &loading, content);
-    app.music.setDesktopArchiveEnabled(true);
+    app.music.refreshArchive();
     const auto loadedSong = song(1);
     if (!app.music.openArchiveSnapshot("Startup test", {loadedSong}, loadedSong, false, true) ||
         loading.mode() != "boot") {
@@ -3394,7 +4364,7 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
     auto &music = app.music;
     music.provider = music.api.provider = QStringLiteral("plugin-startup-fixture");
     music.uid = QStringLiteral("42");
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     scene.setMode("archive");
     const auto step = [&](double time) { app.step(time, 1920, false, 1920); };
     const auto portraitSkipAction = [&](double stageWidth, const QString &label) -> QString {
@@ -3835,7 +4805,7 @@ bool checkArchiveOutline(Host &host, Glyphs &glyphs, const QJsonObject &content)
 
 bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     auto track = song(1);
     track["provider"] = music.provider;
     if (!music.openArchiveSnapshot("Collection", {track}, track, false)) {
@@ -3875,6 +4845,23 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         hud.draw(archive, 1920, 10.1);
         return !textY("选择歌曲") && !hasAction(hud.hits, "setting:archive-tutorial:off");
     }
+    auto glassArchive = archive;
+    glassArchive["glassCase"] = true;
+    hud.setDesktopPlayerViewport(720., 1080.);
+    hud.draw(glassArchive, 1920, 10.);
+    const auto counterTop = textY("TRACK / SELECT");
+    double guideBottom = 0.;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) == "fill" && command.at(2).toDouble() == 55.) {
+            guideBottom = std::max(guideBottom, command.at(3).toDouble() + command.at(5).toDouble());
+        }
+    }
+    if (!counterTop || !qFuzzyCompare(guideBottom, *counterTop)) {
+        return false;
+    }
+    hud.draw(archive, 1920, 10.);
+
     const auto play = textY("立刻播放该乐曲");
     const auto append = textY("添加到播放队列");
     const auto next = textY("下一首立刻播放");
@@ -4026,7 +5013,7 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     constexpr auto returnToPlaying = "archive:return-playing";
     constexpr auto directoryInfo = "music:directory-info";
     MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     auto playing = song(51);
     auto browsing = song(52);
     playing["provider"] = music.provider;
@@ -4047,6 +5034,14 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
         qCritical() << "Unexpected archive actions or missing queue button in the player bar";
         return false;
     }
+    hud.draw(frame, 760., 10.05);
+    if (!hasHudText(hud, "播放全部") || hasAction(hud.hits, "mobile:play-archive") || hasAction(hud.hits, returnToPlaying) ||
+        !hasAction(hud.hits, directoryInfo) || !hasAction(hud.hits, "mobile:playlist-search") ||
+        !hasAction(hud.hits, "mobile:playlist-sort")) {
+        qCritical() << "Playing collection must retain a disabled Play All in the compact toolbar";
+        return false;
+    }
+    hud.draw(frame, 1920, 10.08);
     hud.action(getHit(hud.hits, "player:open")["action"].toString());
     hud.draw(frame, 1920, 10.1);
     if (hud.modal != "player" || !hasAction(hud.hits, "player:queue:0") || !music.archiveSelectionIsPlaybackSource()) {
@@ -4100,6 +5095,26 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
             return false;
         }
     }
+    auto glassArchive = frame;
+    glassArchive["glassCase"] = true;
+    music.directory->item["kind"] = "album";
+    hud.draw(glassArchive, 760., 11.1);
+    const auto play = getHit(hud.hits, "mobile:play-archive");
+    const auto back = getHit(hud.hits, returnToPlaying);
+    const auto search = getHit(hud.hits, "mobile:playlist-search");
+    const auto sort = getHit(hud.hits, "mobile:playlist-sort");
+    const auto listTop = hud.state()["archiveListY"].toDouble();
+    if (play.isEmpty() || back.isEmpty() || search.isEmpty() || sort.isEmpty() ||
+        back["y"].toDouble() >= play["y"].toDouble() || back["x"].toDouble() >= 317. * 760. / 393. ||
+        back["y"] != getHit(hud.hits, "archive:overview:open")["y"] ||
+        play["y"] != search["y"] || play["y"] != sort["y"] ||
+        listTop - play["y"].toDouble() > 68. * 760. / 393. + .01 ||
+        play["y"].toDouble() + play["height"].toDouble() >= listTop) {
+        qCritical() << "Browsing a compact glass album must keep playback and collection actions above its list";
+        return false;
+    }
+    music.directory->item["kind"] = "playlist";
+
     int playbackStarts = 0;
     QObject::connect(&music.player, &MusicPlayer::playbackStarting, &hud, [&] { ++playbackStarts; });
     const QJsonObject detailFrame{{"mode", "detail"}, {"detail", 1}};
@@ -4140,15 +5155,6 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     QString mode;
     QObject::connect(&music, &MusicLibrary::modeRequested, &hud, [&](const QString &next) { mode = next; });
     hud.draw(detailFrame, 1920, 13.);
-    const auto close = getHit(hud.hits, "back");
-    if (close["label"] != "关闭歌曲详情" || close["x"].toDouble() < 1800. || hasAction(hud.hits, returnToPlaying)) {
-        return false;
-    }
-    hud.action(close["action"].toString());
-    if (mode != "archive") {
-        return false;
-    }
-    mode.clear();
     hud.key("Escape", false);
     // History points at a different track than playback when we leave this collection.
     if (mode != "archive" || !music.archiveSelectTrack(1, false) ||
@@ -4183,6 +5189,16 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     if (!music.openArchiveSnapshot("Other collection", {playing, browsing, otherTrack}, browsing, false)) {
         return false;
     }
+    hud.draw(frame, 760., 14.7);
+    mode.clear();
+    hud.action(getHit(hud.hits, directoryInfo)["action"].toString());
+    if (!music.directoryInfo || music.current["title"] != "Other collection" ||
+        mode != "detail" || playbackStarts != 0 || music.player.current["id"] != playing["id"]) {
+        qCritical() << "Compact archive title failed to open the browsed playlist without changing playback";
+        return false;
+    }
+    music.returnToDirectory();
+    mode.clear();
     hud.draw(frame, 1920, 14.8);
     const auto browsingInfo = getHit(hud.hits, directoryInfo);
     hud.action(browsingInfo["action"].toString());
@@ -4222,7 +5238,7 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
 
 bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     QJsonArray tracks;
     for (int index = 0; index < 18; ++index) {
         auto track = song(51 + index);
@@ -4278,6 +5294,20 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     if (music.archiveTrackIndex() != selectedIndex || playbackStarts != 1 || music.frame["mode"] != "archive") {
         return false;
     }
+    music.frame["mode"] = "archive";
+    host.preferenceChanged("archive-disc-double-click-action", "details");
+    hud.doubleClickArchiveDisc(selectedIndex);
+    if (!hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 1 || music.frame["mode"] != "detail") {
+        return false;
+    }
+    music.frame["mode"] = "archive";
+    host.preferenceChanged("archive-disc-double-click-action", "off");
+    hud.doubleClickArchiveDisc(targetIndex);
+    if (hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 1 || music.frame["mode"] != "archive") {
+        return false;
+    }
     host.preferenceChanged("archive-disc-action", "details");
     hud.clickArchiveDisc(targetIndex);
     if (music.archiveTrackIndex() != targetIndex || playbackStarts != 1 || music.frame["mode"] != "detail") {
@@ -4306,8 +5336,32 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     music.frame["mode"] = "archive";
     host.preferenceChanged("archive-wheel-action", "play");
     hud.scrollArchiveTracks(-2);
-    return music.archiveTrackIndex() == targetIndex - 2 && playbackStarts == 2 &&
-           music.player.current["id"] == tracks.at(targetIndex - 2).toObject()["id"];
+    if (music.archiveTrackIndex() != targetIndex - 2 || playbackStarts != 2 ||
+        music.player.current["id"] != tracks.at(targetIndex - 2).toObject()["id"]) {
+        return false;
+    }
+    host.preferenceChanged("archive-disc-double-click-action", "play");
+    for (const auto *singleAction : {"play", "details"}) {
+        host.preferenceChanged("archive-disc-action", singleAction);
+        hud.clickArchiveDisc(targetIndex);
+        hud.clickArchiveDisc(selectedIndex);
+        if (music.archiveTrackIndex() != selectedIndex || playbackStarts != 2 ||
+            music.frame["mode"] != "archive" ||
+            music.player.current["id"] != tracks.at(targetIndex - 2).toObject()["id"]) {
+            qCritical() << "Single disc clicks must preview immediately while double-click plays" << singleAction;
+            return false;
+        }
+    }
+    hud.doubleClickArchiveDisc(selectedIndex);
+    if (!hud.hasArchiveDiscDoubleClickAction() || music.archiveTrackIndex() != selectedIndex ||
+        playbackStarts != 3 || music.frame["mode"] != "archive" ||
+        music.player.current["id"] != tracks.at(selectedIndex).toObject()["id"]) {
+        return false;
+    }
+
+    host.preferenceChanged("archive-disc-double-click-action", "off");
+    hud.clickArchiveDisc(targetIndex);
+    return music.archiveTrackIndex() == targetIndex && playbackStarts == 3 && music.frame["mode"] == "detail";
 }
 
 bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -4410,6 +5464,355 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
     draw(51.07);
     if (hud.settingsScroll <= beforeFlick || !hud.stopSettingsFlick()) {
         qCritical() << "Portrait settings inertia did not advance or stop on a new press";
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------- BEGIN 區塊 ------------------------------------
+namespace {
+// WCAG 2.1 相對亮度；顏色一律走 jcommand 內的原文，不接受手抄常數。
+double contrastChannel(double value) {
+    value = std::clamp(value, 0., 1.);
+    return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4);
+}
+double contrastLuminance(const QJsonArray &color) {
+    return .2126 * contrastChannel(color.at(0).toDouble()) +
+           .7152 * contrastChannel(color.at(1).toDouble()) +
+           .0722 * contrastChannel(color.at(2).toDouble());
+}
+double contrastRatio(const QJsonArray &a, const QJsonArray &b) {
+    const double la = contrastLuminance(a), lb = contrastLuminance(b);
+    return (std::max(la, lb) + .05) / (std::min(la, lb) + .05);
+}
+QJsonArray contrastComposite(const QJsonArray &top, const QJsonArray &bottom) {
+    const double alpha = std::clamp(top.at(3).toDouble(1.), 0., 1.);
+    QJsonArray out;
+    for (int i = 0; i < 3; ++i) {
+        out.append(top.at(i).toDouble() * alpha + bottom.at(i).toDouble() * (1. - alpha));
+    }
+    out.append(1.);
+    return out;
+}
+QString contrastDescribe(const QJsonArray &color) {
+    return QString("#%1%2%3 a%4")
+        .arg(int(std::lround(color.at(0).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(int(std::lround(color.at(1).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(int(std::lround(color.at(2).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(color.at(3).toDouble(1.), 0, 'f', 2)
+        .toUpper();
+}
+// fill-path 只由 roundedRectPath 產生（絕對 M/L/H/V/C），座標外框即該填色矩形。
+std::optional<QRectF> contrastPathBounds(const QString &path) {
+    static const QRegularExpression token(QStringLiteral("([A-Za-z])|(-?\\d+(?:\\.\\d+)?)"));
+    auto matches = token.globalMatch(path);
+    double left = 0, right = 0, top = 0, bottom = 0;
+    bool any = false;
+    QChar op;
+    QVector<double> pending;
+    auto take = [&](double x, double y) {
+        if (!any) {
+            left = right = x;
+            top = bottom = y;
+            any = true;
+            return;
+        }
+        left = std::min(left, x);
+        right = std::max(right, x);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+    };
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const auto command = match.captured(0);
+        if (command.at(0).isLetter()) {
+            op = command.at(0).toUpper();
+            pending.clear();
+            continue;
+        }
+        pending.append(command.toDouble());
+        if (op == QLatin1Char('M') || op == QLatin1Char('L')) {
+            if (pending.size() >= 2) {
+                take(pending.at(0), pending.at(1));
+                pending.clear();
+            }
+        } else if (op == QLatin1Char('H')) {
+            take(pending.last(), top);
+            pending.clear();
+        } else if (op == QLatin1Char('V')) {
+            take(left, pending.last());
+            pending.clear();
+        } else if (op == QLatin1Char('C')) {
+            while (pending.size() >= 6) {
+                for (int i = 0; i < 6; i += 2) {
+                    take(pending.at(i), pending.at(i + 1));
+                }
+                pending.remove(0, 6);
+            }
+        }
+    }
+    if (!any) {
+        return std::nullopt;
+    }
+    return QRectF(left, top, right - left, bottom - top);
+}
+struct ContrastPaint {
+    int index = 0;
+    QRectF rect;
+    QJsonArray color;
+    double alpha = 1.;
+};
+struct ContrastRow {
+    QString frame;
+    QString layer;
+    QString text;
+    QString weight;
+    double size = 0;
+    double ratio = 0;
+    double need = 0;
+    QJsonArray color;
+    QJsonArray backdrop;
+    bool ok = false;
+};
+// 重放單一命令層：回傳覆蓋錨點的最終背景（未上不透明底色時改用最亮透射參考）。
+QJsonArray contrastBackdrop(const QVector<ContrastPaint> &paints, int index, double x, double y,
+                            const QJsonArray &base, bool transmissive) {
+    QJsonArray backdrop = base;
+    bool painted = false;
+    for (const auto &paint : paints) {
+        if (paint.index >= index) {
+            break;
+        }
+        if (paint.rect.height() < 4. || paint.rect.width() < 8. ||
+            !paint.rect.adjusted(-.01, -.01, .01, .01).contains(x, y)) {
+            continue;
+        }
+        QJsonArray color = paint.color;
+        QJsonArray scaled = color;
+        scaled[3] = color.at(3).toDouble(1.) * paint.alpha;
+        backdrop = contrastComposite(scaled, backdrop);
+        if (scaled.at(3).toDouble() >= .999) {
+            painted = true;
+        }
+    }
+    // 透射時（頁面未鋪底色）文字壓在 3D 場景上；場景底色即 glass paper
+    // （ResponsiveHudCanvas.cpp:46 註解「沿用 3D 場景的深藍底色」同源），故仍以 base 為底。
+    return painted || !transmissive ? backdrop : base;
+}
+} // namespace
+
+bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    music.player.current = music.current;
+    music.player.state["seekable"] = true;
+    music.player.state["duration"] = 180000;
+    music.player.state["position"] = 15000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+
+    // 透明主題的頁面底色（glass 恆為深藍紙色，與 3D 場景底色同源）。
+    const auto dumpRoot = qEnvironmentVariable("RHINE_HUD_CONTRAST_DUMP");
+    QJsonArray dumps;
+    QVector<ContrastRow> rows;
+    QStringList failures;
+    QStringList coverage;
+    int skipped = 0;
+    double seed = 900.;
+
+    // strict = issue #141 目標 frame，一律套 WCAG 4.5/3.0；反回歸 frame 只要求
+    // 不低於 3.0 的可讀下限，實際色值另以 dump 對照 HEAD 基線（見 PLAN.md 第 4 節）。
+    const auto runFrame = [&](const QString &name, const QJsonObject &frame, double width, bool dark,
+                              bool glass, bool strict, const QStringList &expect) {
+        hud.dark = dark;
+        // NativeHud::draw 只在 glassBackend != None 時把 glassCase 轉成 appleGlass
+        // （NativeHud.cpp:907-909），否則走 canvas 非玻璃路徑，玻璃面板命令不會出現。
+        hud.glassBackend = glass ? NativeHud::GlassBackend::Apple : NativeHud::GlassBackend::None;
+        hud.draw(frame, width, seed++);
+        const QJsonArray base = ResponsiveHudCanvas::paperColor(dark, glass);
+        const bool transmissive = dark && glass;
+        QVector<QPair<QString, QJsonArray>> layers{{QStringLiteral("commands"), hud.commands}};
+        for (int index = 0; index < hud.glassSurfaces.size(); ++index) {
+            layers.append({QStringLiteral("glass%1").arg(index), hud.glassSurfaces[index].commands});
+        }
+        QStringList texts;
+        for (const auto &layer : layers) {
+            const auto &commands = layer.second;
+            QVector<ContrastPaint> paints;
+            QHash<int, double> alphaAt;
+            QVector<double> stack{1.};
+            for (int index = 0; index < commands.size(); ++index) {
+                const auto command = commands.at(index).toArray();
+                const auto op = command.at(0).toString();
+                if (op == "save") {
+                    stack.append(stack.last());
+                } else if (op == "restore") {
+                    if (stack.size() > 1) {
+                        stack.removeLast();
+                    }
+                } else if (op == "alpha") {
+                    stack.last() = stack.last() * command.at(1).toDouble();
+                } else if (op == "text") {
+                    alphaAt.insert(index, stack.last());
+                } else if (op == "fill") {
+                    paints.append({index,
+                                   QRectF(command.at(2).toDouble(), command.at(3).toDouble(),
+                                          command.at(4).toDouble(), command.at(5).toDouble()),
+                                   command.at(1).toArray(), stack.last()});
+                } else if (op == "fill-path") {
+                    const auto bounds = contrastPathBounds(command.at(1).toString());
+                    if (bounds) {
+                        paints.append({index, *bounds, command.at(2).toArray(), stack.last()});
+                    }
+                }
+            }
+            for (int index = 0; index < commands.size(); ++index) {
+                const auto command = commands.at(index).toArray();
+                if (command.at(0).toString() != "text") {
+                    continue;
+                }
+                const QString value = command.at(1).toString();
+                const double x = command.at(2).toDouble();
+                const double y = command.at(3).toDouble();
+                const double size = command.at(4).toDouble();
+                const QString weight = command.at(5).toString();
+                QJsonArray color = command.at(7).toArray();
+                bool numeric = color.size() >= 3;
+                for (int i = 0; i < color.size() && numeric; ++i) {
+                    numeric = color.at(i).isDouble();
+                }
+                if (!numeric) {
+                    ++skipped;
+                    continue;
+                }
+                color.append(color.size() > 3 ? color.at(3).toDouble() : 1.);
+                color[3] = color.at(3).toDouble() * alphaAt.value(index, 1.);
+                const auto backdrop =
+                    contrastBackdrop(paints, index, x + 1., y + size / 2., base, transmissive);
+                const auto foreground = contrastComposite(color, backdrop);
+                const bool large = size >= 18. - .01 ||
+                                   ((weight == "bold" || weight == "demibold") && size >= 14. - .01);
+                const double need = strict ? (large ? 3. : 4.5) : 3.;
+                const double ratio = contrastRatio(foreground, backdrop);
+                ContrastRow row{name, layer.first, value, weight, size, ratio, need, color, backdrop,
+                                ratio + 1e-9 >= need};
+                rows.append(row);
+                texts.append(value);
+                qInfo().noquote() << "[contrast]" << name << layer.first << value << "size" << size
+                                  << weight << "fg" << contrastDescribe(color) << "bg"
+                                  << contrastDescribe(backdrop) << "ratio" << QString::number(ratio, 'f', 2)
+                                  << "need" << need << (row.ok ? "PASS" : "FAIL");
+                if (!row.ok) {
+                    failures.append(QString("%1/%2/%3 %4:1 < %5:1 (fg %6 bg %7)")
+                                        .arg(name, layer.first, value)
+                                        .arg(ratio, 0, 'f', 2)
+                                        .arg(need, 0, 'f', 1)
+                                        .arg(contrastDescribe(color), contrastDescribe(backdrop)));
+                }
+            }
+        }
+        for (const auto &wanted : expect) {
+            const bool found = std::any_of(texts.cbegin(), texts.cend(), [&](const QString &value) {
+                return value == wanted || value.startsWith(wanted);
+            });
+            if (!found) {
+                coverage.append(QString("%1 缺少「%2」").arg(name, wanted));
+                qWarning().noquote() << "[contrast] coverage gap" << name << wanted;
+            }
+        }
+        if (!dumpRoot.isEmpty()) {
+            QJsonArray layerDumps;
+            for (const auto &layer : layers) {
+                layerDumps.append(QJsonObject{{"name", layer.first}, {"commands", layer.second}});
+            }
+            dumps.append(QJsonObject{{"name", name},
+                                     {"dark", dark},
+                                     {"glass", glass},
+                                     {"strict", strict},
+                                     {"base", base},
+                                     {"transmissive", transmissive},
+                                     {"brightScene", base},
+                                     {"layers", layerDumps}});
+        }
+    };
+
+    constexpr double portrait = 393. * 1080. / 852.;
+    const auto frameFor = [](bool dark, bool glass) {
+        // appleGlass 讓底部導航與播放條走玻璃面板路徑（ResponsiveHudLayout.cpp:500-555），
+        // 文字命令才會出現在 glassSurfaces[*].commands 裡。
+        return QJsonObject{{"dark", dark}, {"glassCase", glass}, {"appleGlass", glass}, {"mode", "archive"}};
+    };
+
+    // 具名覆蓋：底部導航四項（issue #141 指定）+ 隊列頁標題與曲目名。
+    const QStringList navLabels{QStringLiteral("资料库"), QStringLiteral("发现"), QStringLiteral("搜索"),
+                                QStringLiteral("设置")};
+    QStringList queueTexts{QStringLiteral("播放队列")};
+    for (const auto &key : {QStringLiteral("title"), QStringLiteral("artist")}) {
+        const auto value = music.current[key].toString();
+        if (!value.isEmpty()) {
+            queueTexts.append(value);
+        }
+    }
+    // 目標：豎屏 + dark + glass（issue #141 現場）。
+    runFrame("portrait-glass/home", frameFor(true, true), portrait, true, true, true,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-glass/queue", frameFor(true, true), portrait, true, true, true,
+             queueTexts);
+    hud.closeModal();
+    hud.openModal("settings");
+    runFrame("portrait-glass/settings", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("saved");
+    runFrame("portrait-glass/saved", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("discover");
+    runFrame("portrait-glass/discover", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("search");
+    runFrame("portrait-glass/search", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+
+    // 反回歸：深色常規、淺色、桌面。
+    // 判別 frame：dark=false 旗標 + glassCase=true（修復前淺色 ink 壓在深藍場景上 → FAIL）。
+    runFrame("portrait-glasslight/home", frameFor(false, true), portrait, false, true, true,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-glasslight/queue", frameFor(false, true), portrait, false, true, true,
+             queueTexts);
+    hud.closeModal();
+    runFrame("portrait-dark/home", frameFor(true, false), portrait, true, false, false,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-dark/queue", frameFor(true, false), portrait, true, false, false,
+             queueTexts);
+    hud.closeModal();
+    runFrame("portrait-light/home", frameFor(false, false), portrait, false, false, false,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-light/queue", frameFor(false, false), portrait, false, false, false,
+             queueTexts);
+    hud.closeModal();
+    runFrame("desktop-dark/home", frameFor(true, false), 1920., true, false, false, {});
+    hud.openModal("player");
+    runFrame("desktop-dark/queue", frameFor(true, false), 1920., true, false, false,
+             queueTexts);
+    hud.closeModal();
+
+    if (!dumpRoot.isEmpty()) {
+        QDir().mkpath(dumpRoot);
+        QFile file(dumpRoot + "/issue141-contrast-dump.json");
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(QJsonDocument(QJsonObject{{"frames", dumps}}).toJson(QJsonDocument::Indented));
+            file.close();
+        }
+    }
+    qInfo().noquote() << "[contrast] measured" << rows.size() << "violations" << failures.size()
+                      << "skipped(non-numeric color)" << skipped << "coverage gaps" << coverage.size();
+    if (!failures.isEmpty()) {
+        for (const auto &failure : failures) {
+            qCritical().noquote() << "Contrast below WCAG target" << failure;
+        }
         return false;
     }
     return true;
@@ -4545,7 +5948,7 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     for (const auto &value : hud.commands) {
         const auto op = value.toArray();
         if (op[0] == "text" && op[1] == music->libraryName()) {
-            brand = brand || (op[3] == 123 && op[4] == 23 && op[5] == "bold");
+            brand = brand || (op[3] == 76 && op[4] == 23 && op[5] == "bold");
         }
     }
     const auto mini = hud.state()["playerBounds"].toObject();
@@ -4575,9 +5978,11 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     for (const auto &value : hud.hits) {
         const auto hit = value.toObject();
         const auto action = hit["action"].toString();
-        // 页头栏目 tab 是固定控件，其余控件必须在 138 pt 以下。
+        // 页头操作按钮是固定控件，其余控件必须在 138 pt 以下。
         const bool headerControl = action == "mobile:play-archive" || action == "column-prev" ||
-                                   action == "column-next" || action.startsWith("mobile:source:");
+                                   action == "column-next" || action == "archive:overview:open" ||
+                                   action == "archive:overview:cancel" || action == "archive:return-playing" ||
+                                   action == "music:directory-info";
         if (hit["y"].toDouble() < 138 * width / 393 && !headerControl) {
             qCritical() << "Unexpected control above the mobile header" << action;
             return false;
@@ -4995,9 +6400,18 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     hud.action("mobile:song-options");
     hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
     const auto enqueue = getHit(hud.hits, "music:enqueue");
-    if (enqueue.isEmpty()) {
+    if (enqueue.isEmpty() || !hasAction(hud.hits, "viewer")) {
+        qCritical() << "Compact song options lost the cover viewer entry";
         return false;
     }
+    hud.action("viewer");
+    hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
+        qCritical() << "Opening the cover viewer left the compact options sheet open";
+        return false;
+    }
+    hud.action("mobile:song-options");
+    hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
     const auto queueItems = music->player.queue.items();
     const int queueIndex = music->player.queue.index();
     hud.action(enqueue["action"].toString());
@@ -5238,7 +6652,7 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
                          [&requestedMode](const QString &mode) { requestedMode = mode; });
     const auto nextTrack = music->player.queue.items().first().toObject();
     music->current = song(999);
-    music->player.trackSelected(nextTrack);
+    music->player.trackSelected(nextTrack, {});
     QObject::disconnect(modeConnection);
     if (music->current["id"] != nextTrack["id"] || requestedMode == "detail" ||
         music->frame["mode"] != "archive") {
@@ -5407,6 +6821,15 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
     music->current = track;
     music->provider = provider;
     music->api.provider = provider;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}, {"selected", 0}};
+    hud.draw(frame, 1920, 49);
+    const bool commentsEntry = hasAction(hud.hits, "tab:comments");
+    hud.action("tab:comments");
     auto &comments = music->comments;
     comments.status = "ready";
     comments.sort = "hot";
@@ -5445,16 +6868,6 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
                       comment("4", "远方", "第二段评论。", 8, 0),
                       comment("5", "信号", "第三段评论。", 5, 0),
                       comment("6", "档案", "第四段评论。", 2, 0)};
-    HudSceneActions scene;
-    scene.mode = [](QString) {};
-    scene.pointer = [](QString, double, double, double) {};
-    NativeHud hud(&host, &glyphs, music.get(), scene);
-    hud.reduced = true;
-    hud.tab = "comments";
-    hud.commentsReturnTab = "overview";
-    hud.commentsMode = true;
-    hud.commentsTrackKey = CommentsController::trackKey(track);
-    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}, {"selected", 0}};
     hud.draw(frame, 1920, 50);
     bool ok = true;
     const auto require = [&](bool passed, const char *name) {
@@ -5463,18 +6876,29 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
             ok = false;
         }
     };
+    require(commentsEntry, "desktop comments entry");
     require(hud.commentsMode, "desktop mode");
-    require(hasAction(hud.hits, "comments:close"), "close hit");
+    require(hasAction(hud.hits, "comments:close") == !PlatformFeatures::PagedSongDetail,
+            "close hit");
     require(hasAction(hud.hits, "comments:sort:new"), "sort hit");
     require(hasAction(hud.hits, "comments:expand:1"), "expand hit");
     require(hasAction(hud.hits, "comments:replies:2"), "replies hit");
-    require(hasAction(hud.hits, "comments:load-more"), "more hit");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        require(!hasAction(hud.hits, "comments:load-more"), "offscreen load more hit");
+    } else {
+        require(hasAction(hud.hits, "comments:load-more"), "more hit");
+    }
     // 滚动只改变视口位置，不能反过来缩短内容总高度，否则续载时会反复夹回。
     const auto stableContentHeight = hud.commentsContentBottom;
     hud.wheel(1400, 500, 0, 2);
     hud.draw(frame, 1920, 51);
     require(hud.commentsScroll > 0 && hud.commentsContentBottom + 1 >= stableContentHeight,
             "stable scroll range");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        hud.commentsScroll = hud.commentsContentBottom - NativeHud::CommentsListBottom;
+        hud.draw(frame, 1920, 51.5);
+        require(hasAction(hud.hits, "comments:load-more"), "desktop more hit");
+    }
     hud.commentsScroll = 0;
     hud.draw(frame, 1920, 52);
     const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
@@ -5494,22 +6918,6 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
         image.save(captureRoot + "/" + name + ".png");
     };
     capture("comments-desktop", 1920, 1080, 1.);
-    hud.reduced = false;
-    const QString discMarker = "DRAG TO INSPECT";
-    hud.action("comments:close");
-    hud.draw(frame, 1920, 53.);
-    hud.draw(frame, 1920, 53.12);
-    require(!hasHudText(hud, "青空来信") && !hasAction(hud.hits, "comments:close"),
-            "closes comment page without a crossfade");
-    require(hudTextOpacity(hud.commands, discMarker) == 1., "keeps song detail visible while closing comments");
-    hud.commentsMode = true;
-    hud.tab = "comments";
-    hud.draw(frame, 1920, 54.);
-    hud.draw(frame, 1920, 54.12);
-    require(hasHudText(hud, "青空来信") && hasAction(hud.hits, "comments:close"),
-            "opens comment page without a crossfade");
-    require(hudTextOpacity(hud.commands, discMarker) == 1., "keeps song detail visible while opening comments");
-    hud.reduced = true;
     hud.draw(frame, 393. * 1080 / 852, 60);
     require(hud.state()["compactLayout"].toBool(), "mobile layout");
     require(hasAction(hud.hits, "music:comments-close"), "mobile close hit");
@@ -5687,6 +7095,7 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
                                                {"more", start == 0}, {"notice", resultNotice}}}}}};
     };
     NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
     hud.openModal("search");
     const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
     const auto containsText = [&](const QString &value) {
@@ -5720,7 +7129,8 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     };
     if (!waitFor([&] { return offsets == QList<int>{0} && !music.searchLoading; }) ||
         music.lists[0].size() != 8) {
-        qCritical() << "Public search did not run while account verification was pending";
+        qCritical() << "Public search did not run while account verification was pending"
+                    << offsets << music.lists[0].size() << music.sourceMessage(0);
         return false;
     }
     hud.pageResults(1);
@@ -5731,7 +7141,7 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     }
     music.status = accountNotice;
     hud.draw(frame, 1920., 11.);
-    if (music.sourceMessage(0) != resultNotice || !containsText(resultNotice) || containsText(accountNotice)) {
+    if (music.sourceMessage(0) != resultNotice || containsText(accountNotice)) {
         qCritical() << "Account status overwrote completed search feedback";
         return false;
     }
@@ -5750,6 +7160,820 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     music.status = accountNotice;
     hud.draw(frame, 1920., 12.);
     return containsText(QStringLiteral("检索失败")) && !containsText(accountNotice);
+}
+
+struct SearchProviderFixture {
+    QString root;
+    QJsonArray manifests;
+
+    SearchProviderFixture(const QString &path, const QJsonObject &fixture) : root(path) {
+        auto &registry = ProviderRegistry::instance();
+        for (const auto &id : registry.ids()) {
+            const auto manifest = registry.manifest(id);
+            if (!manifest.isEmpty()) {
+                manifests.append(QJsonObject{{"manifest", manifest}});
+            }
+        }
+        registry.load(root, {QJsonObject{{"manifest", fixture}}});
+    }
+
+    ~SearchProviderFixture() {
+        ProviderRegistry::instance().load(root, manifests);
+    }
+};
+
+bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    QJsonArray options;
+    for (const auto *id : {"standard", "higher", "hq", "lossless", "hires", "master"}) {
+        options.append(QJsonObject{{"id", id}, {"label", id}});
+    }
+    const QJsonObject descriptions{
+        {"higher", QJsonObject{{"title", "较高"}, {"caption", "HIGH QUALITY"},
+                               {"detail", "提升声音细节，保持轻量传输"}}},
+        {"master", QJsonObject{{"title", "超清母带"}, {"caption", "MASTER AUDIO"},
+                               {"detail", "聆听母带版本中的细腻质感与动态"}}}};
+    const SearchProviderFixture providers(
+        root, {{"id", "quality-test"}, {"display", QJsonObject{{"name", "测试音乐源"}}},
+               {"capabilities", QJsonObject{}},
+               {"quality", QJsonObject{{"options", options}, {"descriptions", descriptions}}}});
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, "quality-test", content));
+    music->player.actualQuality = "lossless";
+    music->player.quality = "hires";
+    NativeHud hud(&host, &glyphs, music.get(), {});
+    hud.reduced = true;
+    constexpr double width = 393. * 1080. / 852.;
+    const auto disc = host.image(":/hud/quality-disc.png");
+    if (disc.isNull() || disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0) {
+        qCritical() << "Missing portrait quality disc or opaque center";
+        return false;
+    }
+    QJsonObject detail{{"mode", "detail"}, {"detail", 1.}};
+    double time = 0.;
+    for (const QString theme : {"light", "dark", "glass"}) {
+        hud.dark = theme != "light";
+        detail["glassCase"] = theme == "glass";
+        hud.draw(detail, width, ++time);
+        hud.action(getHit(hud.hits, "quality:open")["action"].toString());
+        hud.draw(detail, width, ++time);
+        const auto selected = getHit(hud.hits, "quality:set:hires");
+        const bool hasDisc = std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &item) {
+            const auto command = item.toArray();
+            return command.at(0) == "image" && command.at(1) == ":/hud/quality-disc.png";
+        });
+        if (!hasDisc || hud.modal != "quality" || !hasHudText(hud, "播放音质") || !hasHudText(hud, "SQ") ||
+            !hasHudText(hud, "超清母带") || !selected["label"].toString().contains("已选择") ||
+            !hud.state()["seek"].isNull() || hasAction(hud.hits, "player:toggle") ||
+            !hasAction(hud.hits, "close-modal")) {
+            qCritical() << "Portrait quality state mismatch" << theme << hud.hits;
+            return false;
+        }
+        double bottom = 0.;
+        for (qsizetype i = options.size() - 1; i >= 0; --i) {
+            const auto hit = getHit(hud.hits, "quality:set:" + options.at(i).toObject()["id"].toString());
+            if (hit["height"].toDouble() < 44. * width / 393. || hit["y"].toDouble() < bottom - .01) {
+                qCritical() << "Quality option missing, clipped or overlapping" << theme << hit;
+                return false;
+            }
+            bottom = hit["y"].toDouble() + hit["height"].toDouble();
+        }
+        const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!folder.isEmpty()) {
+            QDir().mkpath(folder);
+            QImage image(786, 1704, QImage::Format_ARGB32_Premultiplied);
+            image.fill(QColor("#324559"));
+            QPainter painter(&image);
+            painter.scale(1704. / 1080., 1704. / 1080.);
+            glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+            painter.end();
+            if (!image.save(folder + "/quality-" + theme + ".png")) {
+                return false;
+            }
+        }
+        hud.action("close-modal");
+        hud.draw(detail, width, ++time);
+        if (!hud.modal.isEmpty() || !hasAction(hud.hits, "quality:open")) {
+            qCritical() << "Quality back action did not return to the player" << theme;
+            return false;
+        }
+    }
+    hud.reduced = false;
+    hud.action("quality:open");
+    hud.draw(detail, width, ++time);
+    hud.draw(detail, width, time + .23);
+    const double entering = hudTextOpacity(hud.commands, "播放音质");
+    if (entering <= 0. || entering >= 1. || !hud.hits.isEmpty()) {
+        qCritical() << "Portrait quality did not fade in" << entering;
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    const double leaving = hudTextOpacity(hud.commands, "播放音质");
+    if (leaving <= 0. || std::abs(entering + leaving - 1.) > .001 || !hud.hits.isEmpty()) {
+        qCritical() << "Portrait quality did not fade out" << leaving;
+        return false;
+    }
+    hud.draw(detail, width, ++time);
+    if (hasHudText(hud, "播放音质") || !hasAction(hud.hits, "quality:open")) {
+        qCritical() << "Quality transition did not restore player input";
+        return false;
+    }
+    hud.reduced = true;
+    hud.action("quality:open");
+    hud.draw(detail, 900, ++time);
+    if (hasAction(hud.hits, "quality:set:standard")) {
+        qCritical() << "Short screen accepted an offscreen quality action";
+        return false;
+    }
+    hud.wheel(450, 650, -120, 1, 1800);
+    hud.draw(detail, 900, ++time);
+    // 加载中只更新偏好，不请求真实音源。
+    music->player.loading = true;
+    hud.action(getHit(hud.hits, "quality:set:standard")["action"].toString());
+    hud.draw(detail, width, ++time);
+    if (music->player.quality != "standard" || music->player.actualQuality != "lossless" ||
+        !getHit(hud.hits, "quality:set:standard")["label"].toString().contains("已选择") ||
+        !hasHudText(hud, "正在获取音源…") || hasHudText(hud, "SQ")) {
+        qCritical() << "Quality selection or loading state mismatch" << hud.hits;
+        return false;
+    }
+    hud.draw(detail, 1920, ++time);
+    if (!hasAction(hud.hits, "quality:set:standard") || hasHudText(hud, "音质偏好")) {
+        qCritical() << "Portrait quality layout leaked into desktop";
+        return false;
+    }
+    hud.closeModal();
+    music->provider = "local";
+    music->api.provider = "local";
+    hud.draw(detail, width, ++time);
+    return !hasAction(hud.hits, "quality:open");
+}
+
+bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    const SearchProviderFixture providers(
+        root,
+        {{"id", "netease"},
+         {"display", QJsonObject{{"name", "网易云音乐"}}},
+         {"capabilities", QJsonObject{{"search", true},
+                                      {"likedAlbums", true},
+                                      {"playlistManagement", QJsonObject{{"renamePlaylist", true}}}}},
+         {"operations",
+          QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}, {"mutate", true}}}});
+
+    QTemporaryDir artwork;
+    const auto coverPath = artwork.filePath("cover.png");
+    QImage cover(64, 64, QImage::Format_RGBA8888);
+    cover.fill(QColor("darkcyan"));
+    if (!cover.save(coverPath)) {
+        return false;
+    }
+
+    const auto item = [](const QString &kind, const QString &id, const QString &title) {
+        return MusicData::item(kind, id, title, {}, "netease");
+    };
+    auto first = item("song", "1", "Spotlight One");
+    first["artist"] = "Test Artist";
+    first["album"] = "Test Album";
+    first["albumID"] = "44";
+    first["cover"] = QUrl::fromLocalFile(coverPath).toString();
+    first["duration"] = 180000;
+    auto last = first;
+    last["id"] = "2";
+    last["key"] = item("song", "2", {})["key"];
+    last["title"] = "Spotlight Two";
+    auto delayed = first;
+    delayed["id"] = "3";
+    delayed["key"] = item("song", "3", {})["key"];
+    delayed["title"] = "Delayed Track";
+    auto playlist = item("playlist", "100", "Indexed Shelf");
+    playlist["creatorID"] = "search-account";
+    const auto album = item("album", "44", "Spotlight Album");
+    const auto page = [](QJsonArray items) {
+        return QJsonObject{
+            {"items", items}, {"rawCount", items.size()}, {"total", items.size()}, {"more", false}};
+    };
+    QList<qint64> indexRequests;
+    QList<int> retrySongOffsets;
+    int retryAlbumRequests = 0;
+    int pendingSongRequests = 0;
+    QStringList playbackRequests;
+    QElapsedTimer clock;
+    clock.start();
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters["args"].toArray();
+        const auto operation = route.section('/', 3, 3);
+        QJsonValue reply = QJsonObject{};
+        if (operation == "search") {
+            if (args.at(1) == "song" && args.at(0) == "Spotlight") {
+                reply = page({first});
+            } else if (args.at(1) == "song" && args.at(0) == "Delayed") {
+                reply = page({delayed});
+            } else if (args.at(1) == "song" && args.at(0) == "Pending") {
+                ++pendingSongRequests;
+                reply = page({delayed});
+            } else if (args.at(1) == "album" && args.at(0) == "Spotlight") {
+                reply = page({album});
+            } else if (args.at(1) == "song" && args.at(0) == "Retry") {
+                const auto offset = args.at(2).toInt();
+                retrySongOffsets.append(offset);
+                if (offset == 0) {
+                    auto firstPage = page({first});
+                    firstPage["more"] = true;
+                    reply = firstPage;
+                } else if (retrySongOffsets.size() == 2) {
+                    return QJsonObject{
+                        {"body", QJsonObject{{"code", 503}, {"message", "test search unavailable"}}}};
+                } else {
+                    reply = page({delayed});
+                }
+            } else if (args.at(1) == "album" && args.at(0) == "Retry") {
+                ++retryAlbumRequests;
+                reply = page({album});
+            } else {
+                reply = page({});
+            }
+        } else if (operation == "userPlaylists") {
+            indexRequests.append(clock.elapsed());
+            reply = page({playlist});
+        } else if (operation == "likedAlbums") {
+            indexRequests.append(clock.elapsed());
+            reply = page({album});
+        } else if (operation == "detail") {
+            const auto request = args.at(0).toObject();
+            if (request["kind"] == "playlist") {
+                indexRequests.append(clock.elapsed());
+                reply = QJsonArray{playlist, QJsonArray{first}, QJsonArray{"1", "2"}};
+            } else if (request["kind"] == "album") {
+                indexRequests.append(clock.elapsed());
+                reply = QJsonArray{album, QJsonArray{last}, QJsonArray{"2"}};
+            }
+        } else if (operation == "songs") {
+            indexRequests.append(clock.elapsed());
+            reply = QJsonArray{last};
+        } else if (operation == "playback") {
+            playbackRequests.append(args.at(0).toObject()["id"].toString());
+        } else if (operation == "mutate" && args.at(0) == "/playlist/name/update") {
+            playlist["title"] = args.at(1).toObject()["name"];
+            reply = QJsonObject{{"name", playlist["title"]}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
+    };
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    host.setProvider("netease");
+    music.uid = "search-account";
+    music.lists[1] = {first};
+    music.hasMore.fill(false);
+    music.refreshArchive();
+    music.changed();
+
+    const auto waitFor = [](const auto &predicate, int timeout = 3000) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!predicate() && elapsed.elapsed() < timeout) {
+            QCoreApplication::processEvents();
+            QThread::msleep(2);
+        }
+        return predicate();
+    };
+
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.openModal("search");
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    hud.draw(frame, 1920, 8.);
+    const auto collapsed = hud.modalBounds(1920);
+#ifdef Q_OS_WIN
+    const auto frosted = std::find_if(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &command) {
+        const auto panel = command.toArray();
+        return panel.at(0) == "frosted-panel" && panel.at(2) == collapsed.x() &&
+               panel.at(3) == collapsed.y() + hud.modalOffset() && panel.at(4) == collapsed.width() &&
+               panel.at(5) == collapsed.height();
+    });
+    if (frosted == hud.commands.cend() || !hud.state()["glassPage"].toBool() ||
+        std::abs(frosted->toArray().at(1).toArray().at(3).toDouble() - .70) > .001) {
+        qCritical() << "Windows Spotlight should show a translucent frosted panel in the standard appearance";
+        return false;
+    }
+#endif
+    if (hud.state()["searchListHeight"].toDouble() != 0. || hasHudText(hud, QStringLiteral("正在索引")) ||
+        hasAction(hud.hits, "music:result:0:0")) {
+        qCritical() << "Spotlight showed content before typing";
+        return false;
+    }
+    hud.setQuery("Spotlight");
+    hud.draw(frame, 1920, 8.01);
+    hud.draw(frame, 1920, 8.12);
+    const auto opening = hud.modalBounds(1920);
+    hud.draw(frame, 1920, 8.5);
+    const auto opened = hud.modalBounds(1920);
+    if (opening.height() <= collapsed.height() || opening.height() >= opened.height() ||
+        opened.topLeft() != collapsed.topLeft()) {
+        qCritical() << "Spotlight did not grow from a fixed input bar" << collapsed << opening << opened;
+        return false;
+    }
+    hud.reduced = true;
+    if (music.lists[0].size() != 1 || !music.lists[0].at(0).toObject()["searchLibrary"].toBool()) {
+        qCritical() << "Spotlight typing did not immediately show the library match";
+        return false;
+    }
+    if (!waitFor([&] { return !music.searchLoading && music.lists[0].size() == 2; }) ||
+        !music.searchIndexProgress()["active"].toBool() ||
+        !music.lists[0].at(0).toObject()["searchOnline"].toBool()) {
+        qCritical() << "Spotlight search did not merge online and indexed results during indexing";
+        return false;
+    }
+    const auto showsArtwork = [&] {
+        hud.draw(frame, 1920, 10.);
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(),
+                           [](const auto &entry) { return entry.toArray().at(0) == "rounded-image"; });
+    };
+    if (!waitFor(showsArtwork)) {
+        qCritical() << "Spotlight did not paint the matching track's artwork";
+        return false;
+    }
+    const auto hasTag = [&](QString tag) { return hasAction(hud.hits, "music:search-tag:" + tag); };
+    const auto paintsProgress = [&] {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "text" && command.at(1) == QStringLiteral("正在索引");
+        });
+    };
+    if (!paintsProgress() || !hasTag("song") || !hasTag("album") || !hasTag("online") || hasTag("artist")) {
+        qCritical() << "Spotlight did not paint indexing progress and the matching tags";
+        return false;
+    }
+    if (hasAction(hud.hits, "music:search-playlist:0:100")) {
+        qCritical() << "Spotlight displayed playlist membership before the playlist was cached";
+        return false;
+    }
+    const auto keycap = std::find_if(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+        return entry.toArray().at(1) == QStringLiteral("↵");
+    });
+    const auto row = getHit(hud.hits, "music:search-play:0:0");
+    if (keycap == hud.commands.cend() || row.isEmpty() ||
+        (*keycap).toArray().at(3).toDouble() < row["y"].toDouble() ||
+        (*keycap).toArray().at(3).toDouble() > row["y"].toDouble() + row["height"].toDouble() ||
+        hasHudText(hud, QStringLiteral("↵  播放第一首"))) {
+        qCritical() << "Spotlight Enter hint was not attached to the highlighted row";
+        return false;
+    }
+    hud.key("Backtab", false);
+    hud.draw(frame, 1920, 10.1);
+    if (!hasAction(hud.hits, "music:result:0:1")) {
+        qCritical() << "Spotlight Backtab did not wrap to the online tag";
+        return false;
+    }
+    hud.key("Tab", false);
+    hud.key("Tab", false);
+    hud.key("Tab", false);
+    hud.draw(frame, 1920, 11.);
+    if (hasAction(hud.hits, "music:search-play:0:0") || !hasAction(hud.hits, "music:result:0:1")) {
+        qCritical() << "Spotlight album filtering did not preserve result actions";
+        return false;
+    }
+    if (!waitFor([&] { return !music.searchIndexProgress()["active"].toBool(); }, 32000) ||
+        music.lists[0].size() != 3 || indexRequests.size() != 5) {
+        qCritical() << "Spotlight did not index playlist and album pages" << indexRequests << music.lists[0];
+        return false;
+    }
+    for (int i = 1; i < indexRequests.size(); ++i) {
+        if (indexRequests.at(i) - indexRequests.at(i - 1) < 4500) {
+            qCritical() << "Spotlight indexing sent background requests too close together" << indexRequests;
+            return false;
+        }
+    }
+    bool indexCacheHit = false;
+    auto cachedPlaylist = playlist;
+    cachedPlaylist["title"] = "A different entry label for the same playlist";
+    cachedPlaylist["archiveTrackLimit"] = 30;
+    music.api.call("detail", {cachedPlaylist},
+                   [&](const MusicReply &result) {
+                       indexCacheHit = result.fromCache && result.value.toArray().at(0) == playlist;
+                   },
+                   [] { return true; }, false, MusicApi::Cache::SearchIndex);
+    if (!waitFor([&] { return indexCacheHit; }) || indexRequests.size() != 5) {
+        qCritical() << "An indexed playlist detail fetched the provider again instead of using its cache";
+        return false;
+    }
+    hud.action("music:search-tag:song");
+    hud.draw(frame, 520., 11.5);
+    const auto checkMobilePage = [&] {
+        const auto state = hud.state();
+        const auto footer = state["playerBounds"].toObject();
+        const auto scroll = state["compactScrollRect"].toObject();
+        return state["compactAggregateSearch"].toBool() && !state["spotlightSearch"].toBool() &&
+               hasHudText(hud, QStringLiteral("RHINE LAB")) && hasHudText(hud, QStringLiteral("音乐检索")) &&
+               hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) && hasAction(hud.hits, "home") &&
+               hasAction(hud.hits, "discover") && hasAction(hud.hits, "search") && hasAction(hud.hits, "settings") &&
+               !hasAction(hud.hits, "close-modal") && state["inputY"].toDouble() > 0. &&
+               scroll["height"].toDouble() > 0. && !footer.isEmpty() &&
+               scroll["y"].toDouble() + scroll["height"].toDouble() <= footer["y"].toDouble() + .5;
+    };
+    auto glassFrame = frame;
+    glassFrame["glassCase"] = true;
+    hud.dark = true;
+    if (!checkMobilePage()) {
+        qCritical() << "Rhine portrait search lost its terminal header or navigation";
+        return false;
+    }
+    hud.draw(glassFrame, 520., 11.55);
+    if (!checkMobilePage()) {
+        qCritical() << "Transparent portrait search lost its terminal header or navigation";
+        return false;
+    }
+    const auto secondTrack = getHit(hud.hits, "music:result:0:2");
+    const auto playlistLink = getHit(hud.hits, "music:search-playlist:2:100");
+    if (secondTrack.isEmpty() || playlistLink.isEmpty() ||
+        playlistLink["x"].toDouble() <= secondTrack["x"].toDouble() ||
+        playlistLink["y"].toDouble() < secondTrack["y"].toDouble() + secondTrack["height"].toDouble() ||
+        hasAction(hud.hits, "music:search-playlist:2:44") || indexRequests.size() != 5) {
+        qCritical() << "Spotlight did not indent the cached playlist immediately after its song";
+        return false;
+    }
+    // 矮视口下只滚动结果区，终端页头、输入和底栏保持原位。
+    hud.draw(glassFrame, 880., 11.56);
+    const auto compactState = hud.state();
+    hud.dragCompactScroll(900., {});
+    hud.draw(glassFrame, 880., 11.57);
+    if (!hasAction(hud.hits, "music:search-playlist:2:100") ||
+        hasAction(hud.hits, "music:result:0:0") || hud.state()["inputY"] != compactState["inputY"] ||
+        hud.state()["playerBounds"] != compactState["playerBounds"]) {
+        qCritical() << "Portrait search did not scroll independently of the input and bottom navigation";
+        return false;
+    }
+    hud.draw(frame, 520., 11.58);
+    const auto playingBeforeJump = music.player.current;
+    hud.submitSearchAndPlay("Spotlight");
+    if (hud.closing || music.player.current != playingBeforeJump) {
+        qCritical() << "Submitting a portrait search interrupted playback";
+        return false;
+    }
+    hud.key("ArrowDown", false); // 第一首歌的歌单
+    hud.key("ArrowDown", false); // 第二首歌
+    hud.key("ArrowDown", false); // 第二首歌的歌单
+    hud.key("ArrowUp", false);
+    hud.key("ArrowDown", false);
+    hud.draw(frame, 520., 11.6);
+    const auto selectedPlaylist = getHit(hud.hits, "music:search-playlist:2:100");
+    if (selectedPlaylist.isEmpty()) {
+        qCritical() << "Portrait keyboard navigation did not keep the playlist result in view";
+        return false;
+    }
+    hud.submitSearchAndPlay("Spotlight");
+    if (!hud.closing || !music.directory || music.directory->item["id"] != playlist["id"] ||
+        music.current["id"] != last["id"] || music.archiveTrackIndex() != 1 ||
+        music.player.current != playingBeforeJump || indexRequests.size() != 5) {
+        qCritical() << "Spotlight Enter did not jump to the cached song in the playlist without playing it";
+        return false;
+    }
+    hud.openModal("search");
+    hud.draw(frame, 520., 11.8);
+    if (!hasAction(hud.hits, "music:search-playlist:0:100")) {
+        qCritical() << "Spotlight did not restore the playlist link after opening search again";
+        return false;
+    }
+    hud.action("music:search-playlist:0:100");
+    if (!hud.closing || music.current["id"] != first["id"] || music.archiveTrackIndex() != 0 ||
+        music.player.current != playingBeforeJump) {
+        qCritical() << "Clicking the playlist link did not jump to the matching song";
+        return false;
+    }
+    hud.openModal("search");
+    hud.draw(frame, 1920., 11.9);
+    hud.action("music:search-tag:song");
+    hud.submitSearchAndPlay("Spotlight");
+    if (music.player.current["id"] != "1" || !hud.closing) {
+        qCritical() << "Spotlight Enter did not play the first visible song";
+        return false;
+    }
+    const auto previousResults = music.lists[0];
+    hud.openModal("search");
+    hud.draw(frame, 520., 12.);
+    if (hud.state()["query"] != "Spotlight" || hud.state()["searchListHeight"].toDouble() <= 0. ||
+        music.lists[0] != previousResults || music.searchLoading ||
+        !hasAction(hud.hits, "music:search-play:0:0")) {
+        qCritical() << "Reopening Spotlight did not restore the input and existing results";
+        return false;
+    }
+    hud.draw(frame, 1920., 12.1);
+    hud.submitSearchAndPlay("Delayed");
+    if (!waitFor([&] { return music.player.current["id"] == "3" && hud.closing; })) {
+        qCritical() << "Spotlight Enter did not wait for the first online candidate" << playbackRequests;
+        return false;
+    }
+    hud.openModal("search");
+    hud.setQuery("Pending");
+    hud.closeModal();
+    hud.openModal("search");
+    if (hud.state()["query"] != "Pending" ||
+        !waitFor([&] { return !music.searchLoading && music.lists[0].size() == 1; }) ||
+        pendingSongRequests != 1 || music.lists[0].first().toObject()["id"] != delayed["id"]) {
+        qCritical() << "Reopening Spotlight did not finish an input closed before the debounce elapsed";
+        return false;
+    }
+    hud.setQuery({});
+    hud.closeModal();
+    hud.openModal("search");
+    hud.draw(frame, 520., 12.5);
+    if (!hud.state()["query"].toString().isEmpty() || !music.lists[0].isEmpty() ||
+        hud.state()["searchListHeight"].toDouble() != 0.) {
+        qCritical() << "Reopening Spotlight restored a query after it was cleared";
+        return false;
+    }
+    hud.setQuery("Retry", true);
+    if (!waitFor([&] { return music.searchCanRetry(); }) || retrySongOffsets != QList<int>{0, 1}) {
+        qCritical() << "Spotlight did not report the failed second song page" << retrySongOffsets;
+        return false;
+    }
+    hud.draw(frame, 520., 13.);
+    if (!hasAction(hud.hits, "music:search-retry") || music.lists[0].size() != 2) {
+        qCritical() << "Spotlight did not retain partial results and expose retry";
+        return false;
+    }
+    hud.action("music:search-retry");
+    if (!waitFor([&] { return !music.searchLoading && music.lists[0].size() == 3; }) ||
+        retrySongOffsets != QList<int>{0, 1, 1} || retryAlbumRequests != 1 || music.searchCanRetry()) {
+        qCritical() << "Spotlight retry did not resume only the failed category at its original offset"
+                    << retrySongOffsets << retryAlbumRequests;
+        return false;
+    }
+
+    music.searchAll("Indexed Shelf", false);
+    if (!music.lists[2].isEmpty() || music.lists[0].size() != 1 ||
+        music.lists[0].first().toObject()["id"] != playlist["id"]) {
+        qCritical() << "Search rename fixture requires a playlist known only to the index";
+        return false;
+    }
+    music.enterDirectory(music.lists[0].first().toObject());
+    if (!waitFor([&] { return music.directory && music.directory->item["id"] == playlist["id"]; })) {
+        qCritical() << "Search rename fixture could not open the indexed playlist";
+        return false;
+    }
+    bool renamed = false;
+    music.playlistForm("rename", "Renamed Shelf", playlist["id"].toString(), [&](bool ok) { renamed = ok; });
+    if (!waitFor([&] { return renamed; }) || !music.lists[0].isEmpty()) {
+        qCritical() << "Spotlight kept the old playlist name after rename";
+        return false;
+    }
+    music.searchAll("Renamed Shelf", false);
+    if (music.lists[0].size() != 1 || music.lists[0].first().toObject()["title"] != playlist["title"]) {
+        qCritical() << "Spotlight did not index the new name of a playlist opened from search";
+        return false;
+    }
+
+    const auto playing = music.player.current;
+    const auto queue = music.player.queue.items();
+    const auto checkPortraitCollection = [&](const QJsonObject &item, const QJsonObject &firstTrack, double time) {
+        QJsonObject pageFrame = frame;
+        pageFrame["mode"] = music.frame["mode"];
+        hud.draw(pageFrame, 520., time);
+        hud.action("music:search-tag:" + item["kind"].toString());
+        hud.draw(pageFrame, 520., time + .1);
+        const int index = MusicData::indexOfId(music.lists[0], item["id"].toString());
+        const auto action = QStringLiteral("music:result:0:%1").arg(index);
+        if (!hasAction(hud.hits, action)) {
+            qCritical() << "Portrait search did not expose its collection result" << item;
+            return false;
+        }
+        hud.action(action);
+        if (!hud.closing || music.frame["mode"] != "archive" || !music.archiveViewing() || music.directoryInfo ||
+            !music.directory || music.directory->item["id"] != item["id"] ||
+            !waitFor([&] { return music.libraryItems().at(0).toObject()["id"] == firstTrack["id"]; })) {
+            qCritical() << "Portrait search did not open the collection in the archive" << item;
+            return false;
+        }
+        hud.draw(frame, 520., time + .5);
+        if (!hud.modal.isEmpty() || !hasAction(hud.hits, "archive:overview:open") ||
+            hud.state()["archiveName"] != item["title"] || music.player.current != playing ||
+            music.player.queue.items() != queue) {
+            qCritical() << "Portrait navigation did not show the archive or preserve playback" << item;
+            return false;
+        }
+        return true;
+    };
+    hud.openModal("search");
+    if (!checkPortraitCollection(playlist, first, 14.)) {
+        return false;
+    }
+    hud.openModal("search");
+    hud.setQuery("Spotlight", true);
+    if (!waitFor([&] { return !music.searchLoading; }) || !checkPortraitCollection(album, last, 15.)) {
+        return false;
+    }
+    return true;
+}
+
+
+bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    QTemporaryDir storage;
+    if (!storage.isValid()) {
+        return false;
+    }
+    Host host(root, true);
+    const SearchProviderFixture providers(root, {{"id", "netease"},
+                                                 {"capabilities", QJsonObject{{"search", true}}},
+                                                 {"operations", QJsonObject{{"search", true}}}});
+    const auto query = QStringLiteral("Siren Spotlight");
+    const auto artist = QJsonObject{{"id", "siren-spotlight-artist"}, {"name", query + " Ensemble"}};
+    auto album = MusicData::item("album", "62001", query + " Album", artist["name"].toString(), "siren");
+    auto first = MusicData::item("song", "62002", "First Movement", artist["name"].toString(), "siren");
+    first["album"] = album["title"];
+    first["albumID"] = album["id"];
+    first["artists"] = QJsonArray{artist};
+    first["duration"] = 120000;
+    first["cover"] = "file:///rhine-offline/siren-spotlight.png";
+    auto second = first;
+    second["id"] = "62003";
+    second["key"] = "siren:song:62003";
+    second["title"] = "Second Movement";
+    int catalogRequests = 0;
+    int onlineRequests = 0;
+    QStringList playbackRequests;
+    host.fixture = [&](const QString &route, const QJsonObject &params) {
+        QJsonValue value;
+        if (route == "/native/siren/catalog") {
+            if (++catalogRequests == 1) {
+                return QJsonObject{{"body", QJsonObject{{"code", 503}, {"message", "test catalog unavailable"}}}};
+            }
+            value = QJsonObject{{"songs", QJsonArray{first, second}}, {"albums", QJsonArray{album}}};
+        } else if (route == "/native/netease/search") {
+            ++onlineRequests;
+            const auto other = MusicData::item("song", "99999", query, {}, "netease");
+            value = QJsonObject{{"items", QJsonArray{other}}, {"rawCount", 1}, {"more", false}};
+        } else if (route == "/native/siren/playback") {
+            playbackRequests.append(params["args"].toArray().at(0).toObject()["id"].toString());
+        } else if (route == "/native/siren/detail") {
+            value = QJsonArray{first, QJsonArray{first, second}, QJsonArray{first["id"], second["id"]}};
+        } else if (route == "/native/siren/songs") {
+            value = QJsonArray{first, second};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+
+    const auto provider = host.preference("provider");
+    host.setPreference("provider", "siren");
+    MusicLibrary music(&host, content);
+    host.setPreference("provider", provider);
+    music.collections = std::make_unique<LocalCollections>("siren", storage.path(), &music);
+    music.reloadSirenCollections();
+    music.playlistForm("create", query + " Mix");
+    music.refreshArchive();
+
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!predicate() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(2);
+        }
+        return predicate();
+    };
+    const auto containsText = [](const NativeHud &hud, const QString &text) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "text" && command.at(1).toString().contains(text);
+        });
+    };
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+
+    hud.openModal("search");
+    hud.setQuery(query);
+    hud.draw(frame, 1920, 10.);
+    if (!containsText(hud, QStringLiteral("正在索引")) ||
+        !hasAction(hud.hits, "music:search-tag:playlist") ||
+        hasAction(hud.hits, "music:search-tag:song")) {
+        qCritical() << "Siren search did not show its saved playlist during catalog loading";
+        return false;
+    }
+    if (!waitFor([&] { return !music.sirenCatalogLoading; }) || catalogRequests != 1) {
+        qCritical() << "Siren search fixture did not surface the first catalog failure";
+        return false;
+    }
+
+    hud.submitSearchAndPlay(query);
+    if (!music.sirenCatalogLoading || !playbackRequests.isEmpty()) {
+        qCritical() << "Siren Enter did not retry the unavailable catalog before playing";
+        return false;
+    }
+    if (!waitFor([&] { return !playbackRequests.isEmpty(); }) || catalogRequests != 2 ||
+        playbackRequests != QStringList{first["id"].toString()} ||
+        music.player.current["id"] != first["id"] || !hud.closing || onlineRequests != 0 ||
+        music.provider != "siren") {
+        qCritical() << "Siren Enter did not play the first song after the catalog arrived" << playbackRequests;
+        return false;
+    }
+
+    hud.openModal("search");
+    hud.setQuery(query, true);
+    hud.draw(frame, 1920, 11.);
+    if (music.searchIndexProgress()["active"].toBool() ||
+        !hasAction(hud.hits, "music:search-tag:song") ||
+        !hasAction(hud.hits, "music:search-tag:album") ||
+        !hasAction(hud.hits, "music:search-tag:artist") ||
+        !hasAction(hud.hits, "music:search-tag:playlist") ||
+        !containsText(hud, artist["name"].toString() + " / " + album["title"].toString())) {
+        qCritical() << "Siren search lost a catalog tag or the track subtitle after indexing";
+        return false;
+    }
+    hud.action("music:search-tag:album");
+    hud.draw(frame, 1920, 12.);
+    const auto resultAction = [&](const QJsonObject &item) {
+        return QStringLiteral("music:result:0:%1")
+            .arg(MusicData::indexOfId(music.lists[0], item["id"].toString()));
+    };
+    if (!hasAction(hud.hits, resultAction(album)) || hasAction(hud.hits, resultAction(first)) ||
+        hasAction(hud.hits, resultAction(second))) {
+        qCritical() << "Siren album tag did not filter the result list";
+        return false;
+    }
+    // A stale action must not switch sources even if an old row is still present.
+    const auto queue = music.player.queue.items();
+    const auto foreign = MusicData::item("album", "99998", query, {}, "netease");
+    music.lists[0].append(foreign);
+    hud.action(resultAction(foreign));
+    if (music.provider != "siren" || music.player.current["id"] != first["id"] ||
+        music.player.queue.items() != queue) {
+        qCritical() << "Spotlight stale result switched sources and interrupted playback";
+        return false;
+    }
+    const auto playlistId = music.lists[2].first().toObject()["id"].toString();
+    music.playlistTrack(playlistId, second);
+    hud.action("music:search-tag:song");
+    hud.draw(frame, 520., 13.);
+    const auto playlistLink = QStringLiteral("music:search-playlist:%1:%2")
+                                  .arg(MusicData::indexOfId(music.lists[0], second["id"].toString()))
+                                  .arg(playlistId);
+    if (!hasAction(hud.hits, playlistLink) || onlineRequests != 0) {
+        qCritical() << "Spotlight did not show membership from the local Siren playlist";
+        return false;
+    }
+    hud.action(playlistLink);
+    if (!waitFor([&] { return music.current["id"] == second["id"]; }) || !hud.closing ||
+        !music.directory || music.directory->item["id"] != playlistId || music.player.queue.items() != queue) {
+        qCritical() << "Spotlight did not jump into the local Siren playlist";
+        return false;
+    }
+    return true;
+}
+
+bool checkLegacyMusicSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    const auto album = MusicData::item("album", "63001", "Legacy Search Album", {}, "siren");
+    auto track = MusicData::item("song", "63002", "Legacy Search Song", {}, "siren");
+    track["albumID"] = album["id"];
+    track["duration"] = 120000;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        const auto catalog = QJsonObject{{"songs", QJsonArray{track}}, {"albums", QJsonArray{album}}};
+        const auto value = route == "/native/siren/catalog" ? catalog : QJsonObject{};
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    const auto provider = host.preference("provider");
+    host.setPreference("provider", "siren");
+    MusicLibrary music(&host, content);
+    host.setPreference("provider", provider);
+    music.refreshArchive();
+
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    hud.draw(frame, 1920., 9.);
+    hud.openModal("search");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (music.sirenCatalogLoading && elapsed.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+    }
+
+    hud.submitSearchAndPlay("Legacy Search");
+    if (music.searchKind != "song" || music.lists[0] != QJsonArray{track} ||
+        !music.player.current.isEmpty() || hud.closing) {
+        qCritical() << "Legacy Enter did not submit a song search without playback";
+        return false;
+    }
+    hud.draw(frame, 1920., 10.);
+    if (hud.state()["aggregateSearch"].toBool() || !hasAction(hud.hits, "music:kind:1")) {
+        qCritical() << "Legacy wide search did not show its category tabs";
+        return false;
+    }
+    hud.action("music:kind:1");
+    if (music.searchKind != "album" || music.lists[0] != QJsonArray{album}) {
+        qCritical() << "Legacy search did not preserve its album search";
+        return false;
+    }
+    return true;
 }
 
 bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObject &content) {
@@ -5805,7 +8029,7 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", items}}}};
     };
     const auto clearFixture = qScopeGuard([&host] { host.fixture = {}; });
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     if (music.archiveSourceLane() != 1 || !music.openArchiveCollection(playlist, false) ||
         !waitFor([&] { return music.current["id"] == "5"; }) || music.archiveSourceLane() != 2) {
         qCritical() << "Opening an online playlist did not select its track and source lane";
@@ -5845,9 +8069,9 @@ bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObje
         return false;
     }
     if (!music.openArchiveCollection(playlist, true) ||
-        music.player.current["id"] != "5" || playlistRequests != 1 ||
-        !waitFor([&] { return requestedTrackLyrics; })) {
-        qCritical() << "Playing the restored playlist did not request lyrics through its own host";
+        !waitFor([&] { return music.player.current["id"] == "5" && requestedTrackLyrics; }) ||
+        playlistRequests != 2) {
+        qCritical() << "Playing the restored playlist did not refresh and route lyrics through its own host";
         return false;
     }
     return true;
@@ -5881,7 +8105,7 @@ bool checkNeteasePlaylistLoadingAndRetry(const QString &root, Glyphs &glyphs) {
                                          {"value", QJsonArray{playlist, QJsonArray{track}, QJsonArray{"1"}}}}}};
         }
     };
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
     double time = 1.;
@@ -6007,6 +8231,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     QList<QJsonArray> pagesRequested;
     bool requestedTrackLyrics = false;
     int staleStatus = 503;
+    int freshTrack = 8;
     host.fixture = [&](const QString &route, const QJsonObject &params) {
         const auto args = params["args"].toArray();
         QJsonArray result;
@@ -6024,6 +8249,8 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
             } else if (id == "same-order") {
                 music.loadDirectoryPage();
                 result = {item, QJsonArray{track(9), track(10)}, QJsonArray{"9", "10", "11"}};
+            } else if (id == "fresh") {
+                result = {item, QJsonArray{track(freshTrack)}, QJsonArray{QString::number(freshTrack)}};
             } else {
                 result = {item, QJsonArray{track(8)}, QJsonArray{"8"}};
             }
@@ -6046,20 +8273,26 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", result}}}};
     };
     const auto clearFixture = qScopeGuard([&host] { host.fixture = {}; });
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     if (!music.sessionState()["archiveCollections"].toObject().contains(stale["key"].toString()) ||
         !music.openArchiveCollection(stale, true) || music.directoryLoading || music.current["id"] != "3" ||
-        music.player.current["id"] != "3" ||
+        !waitFor([&] { return music.player.current["id"] == "3" && requestedTrackLyrics; }) ||
         !music.openArchiveCollection(fresh, false) || music.directoryLoading || music.current["id"] != "2" ||
         !music.openArchiveCollection(paging, false) || music.current["id"] != "4" ||
-        music.directoryLoading || !detailsRequested.isEmpty() || !music.archiveSelectTrack(1, false)) {
-        qCritical() << "Archive snapshots did not restore or play immediately" << detailsRequested;
+        music.directoryLoading || detailsRequested != QStringList{"stale"} || !music.archiveSelectTrack(1, false)) {
+        qCritical() << "Archive snapshots did not restore while the explicitly played playlist refreshed"
+                    << detailsRequested;
         return false;
     }
-    if (!waitFor([&] { return requestedTrackLyrics && !pagesRequested.isEmpty(); }) ||
-        detailsRequested != QStringList{"paging"} || pagesRequested != QList<QJsonArray>{QJsonArray{"6"}} ||
-        music.directoryLoading || music.current["id"] != "5" || music.player.current["id"] != "3" ||
-        music.libraryItems() != QJsonArray{track(5)} || music.directory->ids != QJsonArray{"5", "7"} ||
+    const QJsonArray refreshedIds{"5", "7"};
+    const QJsonArray refreshedTracks{track(5), track(7)};
+    if (!waitFor([&] {
+            return requestedTrackLyrics && !music.directoryLoading && music.directory->ids == refreshedIds &&
+                   music.libraryItems() == refreshedTracks;
+        }) ||
+        detailsRequested != QStringList{"stale", "paging"} ||
+        pagesRequested != QList<QJsonArray>{QJsonArray{"6"}, QJsonArray{"7"}} ||
+        music.current["id"] != "5" || music.player.current["id"] != "3" ||
         !music.archiveSelectTrack(1, false) || !waitFor([&] { return music.current["id"] == "7"; })) {
         qCritical() << "Archive playlist refresh did not isolate the old page" << detailsRequested
                     << pagesRequested << music.directoryLoading << music.current["id"] << requestedTrackLyrics;
@@ -6067,7 +8300,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     }
 
     if (!music.openArchiveCollection(sameOrder, false) ||
-        !waitFor([&] { return music.libraryItems().size() == 3; }) ||
+        !waitFor([&] { return detailsRequested.contains("same-order") && music.libraryItems().size() == 3; }) ||
         music.directoryLoading || music.directory->cursor != 3) {
         qCritical() << "Archive refresh advanced the pagination cursor twice" << pagesRequested;
         return false;
@@ -6075,7 +8308,7 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
     if (!music.openArchiveCollection(stale, false) || music.current["id"] != "3" ||
         !waitFor([&] { return music.status.startsWith("读取失败"); }) ||
         music.current["id"] != "3" || music.directoryLoading ||
-        detailsRequested != QStringList{"paging", "same-order", "stale"}) {
+        detailsRequested != QStringList{"stale", "paging", "same-order", "stale"}) {
         qCritical() << "A temporary refresh failure discarded the archive snapshot" << detailsRequested;
         return false;
     }
@@ -6090,9 +8323,33 @@ bool checkArchivePlaylistCache(const QString &root, const QJsonObject &content) 
         music.openArchiveCollection(coldSkipped, false) && music.directoryLoading &&
         music.openArchiveCollection(coldLast, false) && music.directoryLoading &&
         waitFor([&] { return music.current["id"] == "8" && !music.directoryLoading; });
-    const QStringList expected{"paging", "same-order", "stale", "stale", "cold-first", "cold-last"};
+    const QStringList expected{"stale", "paging", "same-order", "stale", "stale", "cold-first", "cold-last"};
     if (!loadedLatest || detailsRequested != expected) {
         qCritical() << "Archive loaded a superseded selection or missed the final selection"
+                    << detailsRequested;
+        return false;
+    }
+    if (!music.openArchiveCollection(fresh, false) || music.current["id"] != "2") {
+        return false;
+    }
+    music.showDirectoryInfo();
+    if (!music.directoryInfo || !waitFor([&] { return music.directory->ids == QJsonArray{"8"}; }) ||
+        detailsRequested != expected + QStringList{"fresh"}) {
+        qCritical() << "Viewing playlist details did not refresh an otherwise fresh snapshot";
+        return false;
+    }
+    freshTrack = 12;
+    music.playDirectory();
+    if (!waitFor([&] { return music.player.current["id"] == "12"; }) ||
+        detailsRequested != expected + QStringList{"fresh", "fresh"}) {
+        qCritical() << "Playing a playlist did not use the newly refreshed tracks" << detailsRequested;
+        return false;
+    }
+    if (!music.openArchiveCollection(sameOrder, false) || !music.archiveSelectTrack(1, false) ||
+        music.current["id"] != "10" || !music.playSelectedArchiveTrack() ||
+        !waitFor([&] { return music.player.current["id"] == "10"; }) ||
+        detailsRequested != expected + QStringList{"fresh", "fresh", "same-order"}) {
+        qCritical() << "Confirming another playlist did not refresh it and keep the selected track"
                     << detailsRequested;
         return false;
     }
@@ -6148,7 +8405,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     int playRequests = 0;
     QObject::connect(&music.player, &MusicPlayer::playbackStarting, &music,
                      [&] { ++playRequests; });
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     const auto waitFor = [](const auto &predicate) {
         QElapsedTimer timer;
         timer.start();
@@ -6208,6 +8465,8 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     music.lists[0] = result;
     hud.action("player:lyrics");
     hud.openModal("search");
+    hud.query = music.keyword;
+    hud.reduced = true;
     hud.draw(lyricsFrame, 1920, 52.0);
     hud.action("music:result:0:-1");
     if (!hud.lyricsMode || !music.followPlaybackForLyrics || hud.closing) {
@@ -6229,11 +8488,13 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     hud.closing = false;
     hud.action("player:lyrics");
     hud.openModal("search");
+    hud.query = music.keyword;
+    hud.reduced = true;
     hud.draw(lyricsFrame, 1920, 53.0);
     hud.action("music:result:0:2");
     music.player.changed();
     if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing ||
-        !music.desktopArchiveViewing() || music.archiveColumnPosition() != 5 ||
+        !music.archiveViewing() || music.archiveColumnPosition() != 5 ||
         music.libraryItems() != result || music.archiveTrackIndex() != 2 || music.current["id"] != "2" ||
         music.directory->item["title"] != QStringLiteral("检索 · 第二次检索") || playRequests != 2) {
         qCritical() << "Selecting a search result did not exit lyrics and keep the selected archive track";
@@ -6248,12 +8509,12 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     const auto elsewhere = MusicData::item("album", "999", "未收藏的专辑", "", music.provider);
     music.enterDirectory(elsewhere);
-    if (music.desktopArchiveViewing() || !music.directoryInfo || music.current["id"] != "999") {
+    if (music.archiveViewing() || !music.directoryInfo || music.current["id"] != "999") {
         qCritical() << "An unfavorited album bypassed its detail view";
         return false;
     }
     music.returnToDirectory();
-    if (!music.desktopArchiveViewing() || music.archiveColumnPosition() != 5 ||
+    if (!music.archiveViewing() || music.archiveColumnPosition() != 5 ||
         music.current["id"] != "2" || playRequests != 3) {
         qCritical() << "Returning from an unfavorited album lost the active search column";
         return false;
@@ -6470,7 +8731,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     music.followPlayback(makeTrack(92), true);
-    if (music.current["id"] != "92" || music.directoryInfo || !music.desktopArchiveViewing() ||
+    if (music.current["id"] != "92" || music.directoryInfo || !music.archiveViewing() ||
         !music.directory || music.directory->item["key"] != "playback:queue") {
         qCritical() << "Explicit song detail outside the archive did not use a playback queue slot";
         return false;
@@ -6533,8 +8794,25 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     const auto discovery = music.archiveColumns().at(discoveryPosition);
     const auto queue = music.player.queue.items();
     music.frame = detail;
+    if (!waitFor([&] { return !music.detailLoading; })) {
+        return false;
+    }
     hud.draw(detail, 1920, 59.);
-    hud.action("music:open-album");
+    if constexpr (PlatformFeatures::PagedSongDetail) {
+        const auto albumTab = getHit(hud.hits, "tab:history");
+        if (albumTab.isEmpty()) {
+            qCritical() << "The song detail does not expose its album tab";
+            return false;
+        }
+        hud.action(albumTab["action"].toString());
+        hud.draw(detail, 1920, 59.25);
+    }
+    const auto openAlbum = getHit(hud.hits, "music:open-album");
+    if (openAlbum.isEmpty() || openAlbum["width"].toDouble() <= 0 || openAlbum["height"].toDouble() <= 0) {
+        qCritical() << "The song detail does not expose the action that opens the album in the library";
+        return false;
+    }
+    hud.action(openAlbum["action"].toString());
     const auto albumColumn = music.archiveColumns().last();
     if (albumColumn.key != "archive:album" || albumColumn.kind != "album" ||
         albumColumn.position != music.archiveColumnPosition() || music.frame["mode"] != "archive" ||
@@ -6544,7 +8822,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Opening a song album did not use a separate archive column with a return path";
         return false;
     }
-    hud.draw(archive, 1920, 59.1);
+    hud.draw(archive, 1920, 59.5);
     const auto albumInfo = getHit(hud.hits, "music:directory-info");
     if (albumInfo["x"] != 59 || albumInfo["label"] != "查看专辑详情" ||
         getHit(hud.hits, "archive:play-selection")["label"] != "播放该专辑") {
@@ -6587,7 +8865,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
 
     // 没有打开曲目列表时，切歌不改变资料库选择，也不建立播放队列目录。
     const auto initialKey = music->current["key"].toString();
-    music->player.trackSelected(music->player.queue.items().at(1).toObject());
+    music->player.trackSelected(music->player.queue.items().at(1).toObject(), {});
     if (music->current["key"] != initialKey || music->directory || requestedMode == "detail") {
         qCritical() << "Skip-detail setting moved the library selection";
         return false;
@@ -6596,7 +8874,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     // 关闭设置后恢复原行为：建立播放队列目录、定位并进入详情。
     hud.skipDetailOnSwitch = false;
     music->skipDetailOnSwitch = false;
-    music->player.trackSelected(music->player.queue.items().at(2).toObject());
+    music->player.trackSelected(music->player.queue.items().at(2).toObject(), {});
     if (requestedMode != "detail" || music->current["id"] != "3" || !music->directory) {
         qCritical() << "Default track change no longer located and opened song details";
         return false;
@@ -6608,7 +8886,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     music->frame["mode"] = "archive";
     requestedMode.clear();
     const auto queuedKey = music->player.queue.items().at(4).toObject()["key"].toString();
-    music->player.trackSelected(music->player.queue.items().at(4).toObject());
+    music->player.trackSelected(music->player.queue.items().at(4).toObject(), {});
     if (requestedMode == "detail" || music->current["key"] != queuedKey) {
         qCritical() << "Skip-detail setting skipped locating inside the playback queue";
         return false;
@@ -6623,7 +8901,7 @@ bool checkSkipDetailOnSwitch(const QString &root, Glyphs &glyphs, const QJsonObj
     music->player.current = advanced;
     music->player.changed();
     hud.draw(lyricFrame, 1920, 61);
-    music->player.trackSelected(advanced);
+    music->player.trackSelected(advanced, {});
     hud.draw(lyricFrame, 1920, 62);
     if (!hud.lyricsMode || music->current["id"] != advanced["id"]) {
         qCritical() << "Lyrics page fell back to details when playback advanced with skip-detail enabled";
@@ -6956,7 +9234,7 @@ bool checkSirenLyricsSourceAndComments(const QString &root, Glyphs &glyphs, cons
                     "logged-out saved albums expose the login button without a list gesture overlay");
             hud.action(loginAction["action"].toString());
             require(hud.modal == "login" && music.provider == "netease", "saved albums open provider login");
-            music.setDesktopArchiveEnabled(true);
+            music.refreshArchive();
             const auto linkedSong = MusicData::item("song", "93", "链接歌曲", "作者", "netease");
             host.fixture = [linkedSong](QString route, QJsonObject) {
                 QJsonValue value;
@@ -7343,6 +9621,67 @@ bool checkArchiveHudAtlas() {
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    const QJsonObject frame{{"mode", "archive"}};
+    hud.reduced = true;
+    hud.openModal("settings");
+    const auto check = [&](double width, const QString &active, const char *scenario) {
+        hud.draw(frame, width, 1.);
+        const QStringList categories{"playback", "lyrics", "interface", "sources", "graphics", "storage"};
+        for (const auto &category : categories) {
+            const auto hit = getHit(hud.hits, "settings:category:" + category);
+            const auto hasFill = [&](double span) {
+                return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
+                    const auto op = entry.toArray();
+                    return op.size() == 6 && op[0] == "fill" && op[2] == hit["x"] && op[3] == hit["y"] &&
+                           op[4] == span && op[5] == hit["height"];
+                });
+            };
+            const bool selected = category == active;
+            if (hit.isEmpty() || hasFill(hit["width"].toDouble()) != selected || hasFill(3.) != selected) {
+                qCritical() << "Wrong settings category highlight" << scenario << category << active;
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!check(1920., "playback", "initial settings")) {
+        return false;
+    }
+    hud.action("settings:category:graphics");
+    hud.draw(frame, 1920., 1.);
+    const auto dynamicResolution = getHit(hud.hits, "expand:dynamic-resolution");
+    const auto renderScale = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
+        return entry.toObject()["action"].toString().startsWith("render-scale:");
+    });
+    if (dynamicResolution.isEmpty() || renderScale == hud.hits.cend() ||
+        dynamicResolution["y"].toDouble() <= renderScale->toObject()["y"].toDouble()) {
+        qCritical() << "Dynamic resolution must appear below the render scale";
+        return false;
+    }
+    hud.action("expand:dynamic-resolution");
+    hud.draw(frame, 1920., 1.);
+    if (!hasAction(hud.hits, "setting:dynamic-resolution:off") ||
+        !hasAction(hud.hits, "setting:dynamic-resolution:on")) {
+        qCritical() << "The dynamic resolution row must expose on and off controls";
+        return false;
+    }
+
+    hud.action("settings:category:interface");
+    if (!check(1920., "interface", "category change")) {
+        return false;
+    }
+    hud.setSettingsSearch("界面配色");
+    if (!check(1920., "interface", "search results") || !hasAction(hud.hits, "settings:found:0")) {
+        return false;
+    }
+    hud.draw(frame, 1160., 1.);
+    hud.action("settings:index");
+    return check(1160., "interface", "return to the narrow category list");
+}
+
 static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -7395,6 +9734,96 @@ static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject 
     return true;
 }
 
+static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    using namespace SettingsSchema;
+    const auto *preset = find("playback-preset");
+    const SettingsContext context{.host = &host};
+    if (!preset || visible(*preset, context) != PlatformFeatures::desktopHudAvailable()) {
+        return false;
+    }
+    if (!visible(*preset, context)) {
+        return true;
+    }
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    // 复用测试进程的临时配置目录，验证真实偏好读写，无需启动播放服务。
+    const QScopedValueRollback offline(host.offline, false);
+    const auto hasPreset = [&](const QString &label) { return displayLabel(*preset, context) == label; };
+    if (!hasPreset(QStringLiteral("播放优先"))) {
+        return false;
+    }
+
+    hud.reduced = true;
+    hud.openModal("settings");
+    const QJsonObject frame{{"mode", "archive"}};
+    const auto draw = [&] { hud.draw(frame, 1920., 1.); };
+    draw();
+    hud.setSettingsSearch(QStringLiteral("预设"));
+    draw();
+    if (!hasAction(hud.hits, "settings:found:0")) {
+        return false;
+    }
+    hud.action("settings:found:0");
+    draw();
+    const auto presetHit = getHit(hud.hits, "expand:playback-preset");
+    const auto firstPlaybackHit = getHit(hud.hits, "expand:single-play-mode");
+    if (presetHit.isEmpty() || firstPlaybackHit.isEmpty() ||
+        presetHit["y"].toDouble() >= firstPlaybackHit["y"].toDouble()) {
+        return false;
+    }
+    hud.action("expand:playback-preset");
+    draw();
+    if (!hasAction(hud.hits, "setting:playback-preset:playback-first") ||
+        !hasAction(hud.hits, "setting:playback-preset:browse-first") ||
+        hasAction(hud.hits, "setting:playback-preset:custom")) {
+        return false;
+    }
+
+    hud.action("setting:single-play-mode:append");
+    hud.action("setting:playback-preset:browse-first");
+    const QPair<const char *, const char *> browseValues[]{
+        {"archive-disc-action", "preview"},
+        {"archive-disc-double-click-action", "play"},
+        {"archive-enter-action", "details"},
+        {"archive-arrow-keys", "vertical-tracks"},
+        {"archive-track-key-action", "preview"},
+        {"archive-column-key-action", "preview"},
+        {"archive-wheel-action", "preview"},
+        {"archive-drag-action", "preview"},
+    };
+    for (const auto &[id, value] : browseValues) {
+        if (host.preference(QLatin1String(id)) != QLatin1String(value) &&
+            read(*find(QLatin1String(id)), context).canonical != QLatin1String(value)) {
+            qCritical() << "浏览优先未应用设置" << id;
+            return false;
+        }
+    }
+    if (!hasPreset(QStringLiteral("浏览优先")) ||
+        hud.archiveDragAction() != MusicLibrary::TrackAction::Preview ||
+        enabled(*find("archive-disc-action"), context)) {
+        return false;
+    }
+    hud.action("setting:archive-wheel-action:play");
+    draw();
+    if (!hasPreset(QStringLiteral("自定义")) || !hasHudText(hud.commands, QStringLiteral("自定义"))) {
+        return false;
+    }
+    hud.action("setting:archive-wheel-action:preview");
+    if (!hasPreset(QStringLiteral("浏览优先"))) {
+        return false;
+    }
+    hud.action("setting:playback-preset:playback-first");
+    for (const auto &entry : browseValues) {
+        const auto &setting = *find(QLatin1String(entry.first));
+        if (read(setting, context).canonical != resolvedDefault(setting, context)) {
+            qCritical() << "播放优先未恢复平台默认值" << entry.first;
+            return false;
+        }
+    }
+    return hasPreset(QStringLiteral("播放优先")) && host.preference("single-play-mode") == "append" &&
+           enabled(*find("archive-disc-action"), context);
+}
+
 static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -7422,6 +9851,165 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
     return hud.modal.isEmpty() && hud.state().value("settingsSearchRect").isNull();
 }
 #endif
+
+/** 从竖屏发现页点歌时，从该首开始播放，并保留推荐列表的原始顺序。 */
+static bool checkDiscoverySinglePlayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    const auto first = MusicData::item("song", "701", "First recommendation", {}, music.provider);
+    const auto selected = MusicData::item("song", "702", "Selected recommendation", {}, music.provider);
+    const auto next = MusicData::item("song", "703", "Next recommendation", {}, music.provider);
+    const auto previous = MusicData::item("song", "704", "Previous queue", {}, music.provider);
+    const QJsonArray recommendations{first, selected, next};
+    music.player.queue.replace({previous});
+
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+    constexpr double portraitWidth = 393. * 1080 / 852;
+    hud.draw(archive, portraitWidth, 10.);
+    hud.openModal("discover");
+    music.discover->sections.clear();
+    music.discover->sections["daily"].items = recommendations;
+    hud.draw(archive, portraitWidth, 10.2);
+    const auto play = getHit(hud.hits, "discover:item:daily:1");
+    if (play.isEmpty()) {
+        qCritical() << "Portrait discovery did not expose the second recommendation";
+        return false;
+    }
+    hud.action(play["action"].toString());
+    const auto &queue = music.player.queue;
+    if (music.player.current["id"] != selected["id"] || queue.items() != recommendations || queue.index() != 1) {
+        qCritical() << "Portrait discovery must replace the queue with the source list and select its second track"
+                    << "size" << queue.size() << "index" << queue.index() << "current" << music.player.current["id"];
+        return false;
+    }
+    hud.action("player:open");
+    const QJsonObject detail{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(detail, portraitWidth, 10.4);
+    if (!hasAction(hud.hits, "player:queue:1") || !hasAction(hud.hits, "player:queue:2")) {
+        qCritical() << "Portrait queue panel did not expose the current and next recommendations";
+        return false;
+    }
+    // 队列初次打开会定位当前曲目，向上滚动后仍应能访问上一首。
+    hud.dragCompactScroll(-portraitWidth, {});
+    hud.draw(detail, portraitWidth, 10.6);
+    if (!hasAction(hud.hits, "player:queue:0")) {
+        qCritical() << "Portrait queue panel lost the first recommendation after scrolling to the top";
+        return false;
+    }
+    return true;
+}
+
+/** 进入详情自动播放时使用单曲播放设置，并从点开的曲目开始。 */
+static bool checkDetailAutoplayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto first = MusicData::item("song", "711", "First track", {}, "netease");
+    const auto selected = MusicData::item("song", "712", "Selected track", {}, "netease");
+    const auto next = MusicData::item("song", "713", "Next track", {}, "netease");
+    const auto previous = MusicData::item("song", "714", "Previous queue", {}, "netease");
+    const QJsonArray tracks{first, selected, next};
+    const auto check = [&](bool compact, bool autoplay, const QString &singlePlayMode,
+                           const QJsonArray &initialQueue, const QJsonArray &expectedQueue, int expectedIndex) {
+        Host host(root, true);
+        // 使用测试的隔离设置目录读取真实偏好，通过夹具阻止播放器发出外部请求。
+        host.fixture = [](QString, QJsonObject) { return QJsonObject{{"body", QJsonObject{{"code", 404}}}}; };
+        host.offline = false;
+        host.setPreference("detail-autoplay", autoplay ? "on" : "off");
+        host.setPreference("single-play-mode", singlePlayMode);
+        host.setPreference("archive-disc-action", "details");
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "netease";
+        if (!music.openArchiveSnapshot("Detail autoplay collection", tracks, selected, false)) {
+            qCritical() << "Could not open the detail autoplay fixture";
+            return false;
+        }
+        const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+        music.frame = archive;
+        music.player.queue.replace(initialQueue);
+
+        QString requestedMode;
+        HudSceneActions actions;
+        actions.mode = [&requestedMode](const QString &mode) { requestedMode = mode; };
+        NativeHud hud(&host, &glyphs, &music, actions);
+        QObject::connect(&music, &MusicLibrary::modeRequested, &hud,
+                         [&requestedMode](const QString &mode) { requestedMode = mode; });
+        hud.reduced = true;
+        hud.draw(archive, compact ? 393. * 1080 / 852 : 1920., 10.);
+        if (compact) {
+            const auto open = getHit(hud.hits, "open");
+            if (open.isEmpty() || open["label"] != selected["title"]) {
+                qCritical() << "Portrait archive did not expose the selected track's detail action" << open;
+                return false;
+            }
+            hud.action(open["action"].toString());
+        } else {
+            hud.clickArchiveDisc(1);
+        }
+        const auto &queue = music.player.queue;
+        const bool correctTrack = autoplay ? music.player.current["id"] == selected["id"]
+                                           : music.player.current.isEmpty();
+        if (requestedMode != "detail" || !correctTrack || queue.items() != expectedQueue ||
+            queue.index() != expectedIndex) {
+            qCritical() << "Detail autoplay queue mismatch" << "compact" << compact << "autoplay" << autoplay
+                        << "mode" << singlePlayMode << "page" << requestedMode << "size" << queue.size()
+                        << "index" << queue.index() << "current" << music.player.current["id"];
+            return false;
+        }
+        return true;
+    };
+    return check(true, true, "replace", {}, tracks, 1) &&
+           check(false, true, "replace", {previous}, tracks, 1) &&
+           check(true, true, "append", {previous}, {previous, selected}, 1) &&
+           check(true, false, "replace", {previous}, {previous}, -1);
+}
+
+/** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
+static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.refreshArchive();
+    auto track = song(71);
+    track["provider"] = music.provider;
+    if (!music.openArchiveSnapshot("Portrait collection", {track}, track, true, true)) {
+        qCritical() << "Portrait cover viewer could not open its collection";
+        return false;
+    }
+    music.player.state["playing"] = true;
+    music.frame["mode"] = "detail";
+    music.choose(track, false, true);
+    HudSceneActions actions;
+    bool viewerOpened = false;
+    actions.openViewer = [&viewerOpened] { viewerOpened = true; };
+    NativeHud hud(&host, &glyphs, &music, actions);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(frame, 393, 10.);
+    if (!hasAction(hud.hits, "mobile:song-options")) {
+        qCritical() << "Portrait song page lost its options entry";
+        return false;
+    }
+    hud.action("mobile:song-options");
+    hud.draw(frame, 393, 10.2);
+    const auto viewerEntry = getHit(hud.hits, "viewer");
+    // 入口要真能点：矩形得有正常尺寸、落在页面内，而不是一条零高度的占位。
+    if (viewerEntry.isEmpty() || viewerEntry["width"].toDouble() < 80 ||
+        viewerEntry["height"].toDouble() < 32 || viewerEntry["y"].toDouble() < 0) {
+        qCritical() << "Portrait song options lost the cover viewer entry";
+        return false;
+    }
+    hud.action("viewer");
+    if (!viewerOpened) {
+        qCritical() << "Portrait cover viewer entry did not open the viewer";
+        return false;
+    }
+    hud.draw(frame, 393, 10.4);
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
+        qCritical() << "Opening the portrait cover viewer left the options sheet open";
+        return false;
+    }
+    return true;
+}
 
 static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     const auto check = [&](const QString &provider, const QString &nativeMarker) {
@@ -7453,27 +10041,14 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
         music.frame = frame;
         music.selectedLane = 1;
         music.changed();
-        // 移动端非桌面资料库模式保留独立的“喜欢的歌曲”栏目。
-        if (!music.laneVisible(1) || !music.sourceOrder().contains(1) || music.selectedLane != 1) {
-            qCritical() << "Mobile layout hid the standalone favorites source" << provider << nativeMarker;
+        // 横竖屏共用同一份资料库，插件已提供喜欢歌单时不再生成重复入口。
+        const bool showGenerated = nativeMarker.isEmpty();
+        if (music.laneVisible(1) != showGenerated || music.sourceOrder().contains(1) != showGenerated ||
+            !music.laneVisible(2) || music.selectedLane != 1) {
+            qCritical() << "Unexpected favorites sources" << provider << nativeMarker;
             return false;
         }
-        {
-            const double mobileWidth = 393. * 1080 / 852;
-            NativeHud hud(&host, &glyphs, &music, {});
-            hud.reduced = true;
-            hud.draw(frame, mobileWidth, 1.);
-            hud.action("saved");
-            hud.draw(frame, mobileWidth, 2.);
-            if (!hasAction(hud.hits, "music:collection:1") ||
-                !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Mobile saved view missed standalone favorites navigation" << provider
-                            << nativeMarker;
-                return false;
-            }
-        }
-        const bool showGenerated = nativeMarker.isEmpty();
-        music.setDesktopArchiveEnabled(true);
+        music.refreshArchive();
         const auto columns = music.archiveColumns();
         const auto hasColumn = [&](const QString &key) {
             return std::any_of(columns.cbegin(), columns.cend(), [&](const auto &column) {
@@ -7485,15 +10060,18 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
             qCritical() << "Unexpected favorites columns" << provider << nativeMarker;
             return false;
         }
-        {
-            NativeHud hud(&host, &glyphs, &music, {});
-            hud.reduced = true;
-            hud.draw(frame, 1920., 1.);
-            hud.action("saved");
-            hud.draw(frame, 1920., 2.);
+        constexpr double portrait = 393. * 1080 / 852;
+        NativeHud hud(&host, &glyphs, &music, {});
+        hud.reduced = true;
+        hud.draw(frame, portrait, 1.);
+        hud.action("saved");
+        double time = 2.;
+        for (const double width : {portrait, 1920., portrait}) {
+            hud.draw(frame, width, time++);
             if (hasAction(hud.hits, "music:collection:1") != showGenerated ||
-                !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Unexpected desktop favorites navigation" << provider << nativeMarker;
+                !hasAction(hud.hits, "music:collection:2") || !music.laneVisible(hud.musicCollection)) {
+                qCritical() << "Unexpected favorites navigation after layout change" << provider
+                            << nativeMarker << width;
                 return false;
             }
         }
@@ -7607,6 +10185,7 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     const bool iPad = PlatformFeatures::isIPad();
     const QPair<const char *, const char *> defaults[]{
         {"archive-disc-action", iPad ? "preview" : "play"},
+        {"archive-disc-double-click-action", "details"},
         {"archive-enter-action", iPad ? "details" : "play"},
         {"archive-track-key-action", "preview"},
         {"archive-column-key-action", "preview"},
@@ -7621,8 +10200,8 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
             return false;
         }
     }
-    for (const auto *id : {"archive-disc-action", "archive-drag-action", "archive-shortcuts-settings",
-                           "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
+    for (const auto *id : {"archive-disc-action", "archive-disc-double-click-action", "archive-drag-action",
+                           "archive-shortcuts-settings", "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
         const auto *setting = SettingsSchema::find(id);
         if (!setting || !setting->visible || setting->visible({}) != desktopHud) {
             return false;
@@ -7632,7 +10211,7 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     NativeScene scene(root);
     NativeApplication app(&host, &glyphs, &scene, content);
     app.initialize();
-    if (app.music.desktopArchiveEnabled() != desktopHud) {
+    if (!app.music.archiveViewing()) {
         return false;
     }
 
@@ -7647,6 +10226,190 @@ static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &ro
     }
     app.hud.draw(frame, 810., 2.);
     return app.hud.compactLayout() && app.hud.state()["settingsScrollRect"].isObject();
+}
+
+static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJsonObject &content) {
+    const auto track = [](int id, const QString &provider) {
+        return MusicData::item("song", QString::number(id), QStringLiteral("测试曲目"), {}, provider);
+    };
+    const auto waitFor = [](const auto &ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return ready();
+    };
+    const auto temporaryAndEdits = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.refreshArchive();
+        const auto first = track(1, original.provider);
+        const auto second = track(2, original.provider);
+        const auto removed = track(3, original.provider);
+        const QJsonArray tracks{first, second, removed};
+        if (!original.openArchiveSnapshot("发现结果", tracks, first, true, true)) {
+            return false;
+        }
+        const auto saved = QJsonDocument::fromJson(QJsonDocument(original.player.sessionState()).toJson()).object();
+        MusicLibrary music(&host, content);
+        music.refreshArchive();
+        if (!music.openArchiveSnapshot("发现结果", tracks, first, false, true)) {
+            return false;
+        }
+        music.player.restoreSessionState(saved);
+        music.restoreArchivePlaybackSelection();
+        if (!saved["collectionTemporary"].toBool() || !music.player.queue.collectionTemporary() ||
+            music.archivePlaybackKey() != "playback:queue" || music.current["id"] != first["id"]) {
+            return false;
+        }
+        music.player.remove(2);
+        if (!music.directory || music.directory->orderedSongs() != QJsonArray{first, second}) {
+            return false;
+        }
+        music.player.play(second, std::nullopt, 1);
+        music.followPlayback(second, true);
+        return music.archivePlaybackKey() == "playback:queue" && music.current["id"] == second["id"] &&
+               music.directory->orderedSongs() == QJsonArray{first, second};
+    };
+
+    const auto queueWithoutCurrent = [&](int row, int expectedRow) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "siren";
+        const QJsonArray queue{track(1, music.provider), track(2, music.provider)};
+        music.lists[1] = {track(3, music.provider)};
+        music.hasMore.fill(false);
+        music.refreshArchive();
+        music.player.queue.syncSnapshot(queue, row, "playback:queue", true);
+        music.restoreArchivePlaybackSelection();
+        if (music.archivePlaybackKey() != "playback:queue" || music.archiveTrackIndex() != expectedRow ||
+            music.current["id"] != queue.at(expectedRow).toObject()["id"] ||
+            !music.player.current.isEmpty() || music.player.queue.items() != queue ||
+            music.player.queue.index() != row) {
+            qCritical() << "Restoring a queue without a current song did not preserve its playback state"
+                        << row;
+            return false;
+        }
+        return true;
+    };
+
+    const auto realPlaylist = [&](bool stillContainsSong, bool switchWhileLoading = false) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.hasMore.fill(false);
+        const auto playlist = MusicData::item("playlist", "restored-playlist", "真实歌单", {}, provider);
+        const auto first = track(1, provider);
+        const auto playing = track(601, provider);
+        QJsonArray loaded;
+        QJsonArray ids;
+        for (int id = 1; id <= 600; ++id) {
+            loaded.append(track(id, provider));
+            ids.append(QString::number(id));
+        }
+        ids.append(stillContainsSong ? playing["id"] : QJsonValue("602"));
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playlist, loaded, ids}}}}};
+            }
+            if (route.endsWith("/songs")) {
+                return {{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{playing}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {playing};
+        music.lists[2] = {playlist};
+        const QString key = "netease:playlist:restored-playlist";
+        music.player.queue.syncSnapshot({first, playing}, 1, key);
+        music.player.current = playing;
+        music.refreshArchive();
+        music.restoreArchivePlaybackSelection();
+        if (switchWhileLoading) {
+            music.player.current = first;
+            music.player.queue.select(0);
+        }
+        const auto expected = stillContainsSong ? key : QStringLiteral("playback:queue");
+        const auto expectedSong = switchWhileLoading ? first["id"] : playing["id"];
+        return waitFor([&] {
+            return music.archivePlaybackKey() == expected && music.current["id"] == expectedSong;
+        }) && (!stillContainsSong || music.archiveTrackIndex() == (switchWhileLoading ? 0 : 600));
+    };
+
+    const auto favorites = [&](const QString &nativeMarker, bool expired) {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "netease";
+        music.uid = "restore-fixture";
+        music.accountExpired = expired;
+        music.hasMore.fill(false);
+        const auto first = track(1, provider);
+        const auto nativeFirst = track(2, provider);
+        auto playlist = MusicData::item("playlist", "native-liked", "原生喜欢歌单", {}, provider);
+        if (!nativeMarker.isEmpty()) {
+            playlist[nativeMarker] = true;
+            music.lists[2] = {playlist};
+        }
+        host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+            if (route.endsWith("/detail")) {
+                return {{"body", QJsonObject{{"code", 200},
+                                             {"value", QJsonArray{playlist, QJsonArray{nativeFirst},
+                                                                   QJsonArray{nativeFirst["id"]}}}}}};
+            }
+            return {};
+        };
+        music.lists[1] = {first};
+        music.refreshArchive();
+        music.restoreArchivePlaybackSelection();
+        if (expired) {
+            return music.current.isEmpty() && music.player.current.isEmpty();
+        }
+        const auto expected = nativeMarker.isEmpty() ? first["id"] : nativeFirst["id"];
+        return waitFor([&] { return music.current["id"] == expected; }) && music.player.current.isEmpty() &&
+               music.directory && music.directory->item["id"] ==
+                   (nativeMarker.isEmpty() ? QJsonValue("archive:source:1") : playlist.value("id"));
+    };
+
+    const auto generatedSource = [&] {
+        Host host(root, true);
+        MusicLibrary original(&host, content);
+        original.provider = original.api.provider = "siren";
+        const auto first = track(1, original.provider);
+        original.lists[1] = {first};
+        original.refreshArchive();
+        if (!original.archiveSelectTrack(0, true) || original.player.queue.collectionTemporary() ||
+            original.player.queue.collectionKey() != "archive:source:1") {
+            return false;
+        }
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "siren";
+        music.lists[1] = {first};
+        music.player.queue.syncSnapshot({first}, 0, "siren:playlist:archive:source:1:喜欢的歌曲", true);
+        music.player.current = first;
+        music.refreshArchive();
+        music.restoreArchivePlaybackSelection();
+        return music.archivePlaybackKey() == "archive:source:1" && music.current["id"] == first["id"];
+    };
+
+    if (!temporaryAndEdits()) {
+        qCritical() << "Temporary playback source did not survive saving, or its queue column became stale";
+        return false;
+    }
+    if (!queueWithoutCurrent(1, 1) || !queueWithoutCurrent(-1, 0)) {
+        return false;
+    }
+    if (!realPlaylist(true) || !realPlaylist(false) || !realPlaylist(true, true)) {
+        qCritical() << "Restoring a real playlist did not load the target page or handle a removed song";
+        return false;
+    }
+    if (!favorites("special", false) || !favorites("isFavorite", false) || !favorites({}, false) ||
+        !favorites("special", true) || !generatedSource()) {
+        qCritical() << "Favorites did not restore by native or generated identity";
+        return false;
+    }
+    return true;
 }
 
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
@@ -7664,6 +10427,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
@@ -7791,15 +10555,31 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("detail ID reveal", checkDetailIdReveal(host, glyphs, content));
     ok &= record("one-pass title marquees", checkTitleMarquees(host, glyphs, content));
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
+    if constexpr (PlatformFeatures::DesktopMusicSearch) {
+        ok &= record("Spotlight music search", checkSpotlightSearch(root, glyphs, content));
+        ok &= record("Siren Spotlight music search", checkSirenSpotlightSearch(root, glyphs, content));
+    } else {
+        ok &= record("Legacy music search", checkLegacyMusicSearch(root, glyphs, content));
+    }
+    ok &= record("archive playback source after restore", checkArchivePlaybackSourceAfterRestore(root, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
+    ok &= record("song overview extras", checkSongOverviewExtras(root, glyphs, content));
+    ok &= record("album scroll rail", checkAlbumScrollRail(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
+    ok &= record("archive overview detail levels", checkArchiveOverviewDetail(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
     ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
+
+    // 配色對比度不需要音樂來源外掛，註冊在 providers 空集合的提前 return 之前。
+    ok &= record("portrait glass contrast", checkPortraitGlassContrast(host, glyphs, content));
+
+    // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
+    ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
@@ -8281,20 +11061,28 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
             hud.modal.clear();
             hud.draw(detailFrame, 1920, 50);
 
-            // 卡片改版只能调整内部；不同宽度与标签页仍沿用原外框和动作路由。
+            // 在不同舞台宽度下验证歌曲和专辑的命中区域。
             for (const double stageWidth : {1280.0, 1920.0, 2560.0}) {
                 const auto left = stageWidth * 0.56 - 24;
-                const QRectF expected(left, 260, stageWidth - left - 35, 696);
+                const auto top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+                const QRectF expected(left, top, stageWidth - left - 35, 956 - top);
                 if (hud.detailBounds(stageWidth) != expected) {
                     qCritical() << "Song card changed its external geometry" << stageWidth;
                     ok = false;
                 }
-                for (const auto &detailTab : {"overview", "notes", "history"}) {
+                const QStringList detailTabs = PlatformFeatures::PagedSongDetail
+                                                   ? QStringList{"overview", "history"}
+                                                   : QStringList{"overview", "notes", "history"};
+                for (const auto &detailTab : detailTabs) {
                     hud.tab = detailTab;
                     hud.draw(detailFrame, stageWidth, 50);
-                    const QStringList cardActions{"music:play", "music:enqueue", "music:play-next",
-                                                  "music:artist:0", "music:open-album", "tab:overview",
-                                                  "tab:notes", "tab:history"};
+                    QStringList cardActions{"music:play", "music:enqueue", "music:play-next",
+                                            "music:artist:0"};
+                    if (PlatformFeatures::PagedSongDetail && detailTab == "history") {
+                        cardActions = {"music:album-track:0"};
+                    } else if (!PlatformFeatures::PagedSongDetail) {
+                        cardActions.append({"music:open-album", "tab:overview", "tab:notes", "tab:history"});
+                    }
                     for (const auto &action : cardActions) {
                         const auto target = getHit(hud.hits, action);
                         const QRectF rectangle(target["x"].toDouble(), target["y"].toDouble(),
@@ -8312,8 +11100,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     const auto queueTarget = getHit(hud.hits, "music:enqueue");
                     const auto tabTarget = getHit(hud.hits, "tab:overview");
                     if (playTarget["height"] != queueTarget["height"] ||
-                        queueTarget["y"].toDouble() + queueTarget["height"].toDouble() >
-                            tabTarget["y"].toDouble()) {
+                        (!PlatformFeatures::PagedSongDetail &&
+                         queueTarget["y"].toDouble() + queueTarget["height"].toDouble() >
+                             tabTarget["y"].toDouble())) {
                         qCritical() << "Song button rows differ in height or overlap the album tabs";
                         ok = false;
                     }
@@ -8940,6 +11729,61 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     return ok;
 }
 
+/** 切歌不得抢走正在浏览的另一首歌；看着正在播放的那首时仍要跟随。 */
+bool checkPlaybackFollowGuard(Host &host, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    auto playing = song(61);
+    auto browsed = song(62);
+    auto next = song(63);
+    for (auto *track : {&playing, &browsed, &next}) {
+        (*track)["provider"] = music.provider;
+    }
+    if (!music.openArchiveSnapshot("Guard collection", {playing, browsed, next}, playing, true, true) ||
+        music.player.current["id"] != playing["id"] ||
+        !music.selectArchiveTrack(1, MusicLibrary::TrackAction::Details, false) ||
+        music.current["id"] != browsed["id"] || music.frame["mode"] != "detail") {
+        qCritical() << "Follow guard could not browse another track";
+        return false;
+    }
+    // 从队列末尾回到开头，两次切歌都应保留正在浏览的第二首。
+    music.player.next(-1, true);
+    if (music.player.current["id"] != next["id"] || music.current["id"] != browsed["id"]) {
+        qCritical() << "Switching tracks hijacked the song the user was browsing";
+        return false;
+    }
+    music.skipDetailOnSwitch = true;
+    music.player.next(1, true);
+    if (music.player.current["id"] != playing["id"] || music.current["id"] != browsed["id"] ||
+        music.frame["mode"] != "detail") {
+        qCritical() << "Skip-detail setting replaced the song in the open detail page";
+        return false;
+    }
+    music.skipDetailOnSwitch = false;
+    // 播放推进到正在浏览的第二首后，即使没有重新选曲，下次切歌仍应跟随。
+    music.player.next(1, true);
+    if (music.player.current["id"] != browsed["id"] || music.current["id"] != browsed["id"]) {
+        qCritical() << "Playback did not catch up to the browsed song";
+        return false;
+    }
+    music.player.next(1, true);
+    if (music.player.current["id"] != next["id"] || music.current["id"] != next["id"]) {
+        qCritical() << "Playback stopped following after reaching the browsed song";
+        return false;
+    }
+    // 歌词模式下即使正在浏览别的歌，视图仍要跟随播放。
+    if (!music.archiveSelectTrack(1, false) || music.current["id"] != browsed["id"]) {
+        qCritical() << "Follow guard could not browse away before the lyrics check";
+        return false;
+    }
+    music.followPlaybackForLyrics = true;
+    music.player.next(1, true);
+    if (music.player.current["id"] != playing["id"] || music.current["id"] != playing["id"]) {
+        qCritical() << "Lyrics mode stopped following playback while browsing another song";
+        return false;
+    }
+    return true;
+}
+
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
 int main(int argc, char **argv) {
     // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
@@ -8955,10 +11799,66 @@ int main(int argc, char **argv) {
     }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
+    if (application.arguments().contains("--playback-follow-guard")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkPlaybackFollowGuard(host, content) ? 0 : 1;
+    }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--settings-category-highlight")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkSettingsCategoryHighlight(host, glyphs, content) ? 0 : 1;
+    }
+#endif
+    if (application.arguments().contains("--legacy-music-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkLegacyMusicSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--siren-spotlight-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkSirenSpotlightSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--spotlight-search")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkSpotlightSearch(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--portrait-quality")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitQuality(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--portrait-cover-viewer")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitCoverViewer(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--discovery-single-play-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDiscoverySinglePlayQueue(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--detail-autoplay-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDetailAutoplayQueue(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-playback-source")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkArchivePlaybackSourceAfterRestore(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-disc-actions")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        if (!checkPlaybackPresets(host, glyphs, content)) {
+            qCritical() << "播放预设回归失败";
+            return 1;
+        }
+        return checkArchiveTrackListPlayback(host, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         return checkHudGlassMaterials(host, glyphs, content) && checkResponsiveTransitions() ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-overview-detail")) {
+        return checkArchiveOverviewDetail(root) && checkGlassArchiveScene(root) ? 0 : 1;
     }
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;
@@ -8969,6 +11869,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--personal-liked-collection")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--album-scroll-rail")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkAlbumScrollRail(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }

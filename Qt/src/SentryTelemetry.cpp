@@ -124,6 +124,8 @@ constexpr Action hudActions[] = {
     {u"search", "open_search"},
     {u"music:play", "play_selection"},
     {u"player:toggle", "play_pause"},
+    {u"player:pause", "pause"},
+    {u"player:resume", "resume"},
     {u"player:prev", "previous"},
     {u"player:next", "next"},
     {u"player:lyrics", "open_lyrics"},

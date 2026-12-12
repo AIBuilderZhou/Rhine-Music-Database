@@ -1,0 +1,22 @@
+{
+    "screens": [
+        {
+            "name": "landscape",
+            "x": 0,
+            "y": 0,
+            "width": 2560,
+            "height": 1440,
+            "logicalDpi": 144,
+            "logicalBaseDpi": 96
+        },
+        {
+            "name": "portrait",
+            "x": 2560,
+            "y": -240,
+            "width": 1080,
+            "height": 1920,
+            "logicalDpi": 120,
+            "logicalBaseDpi": 96
+        }
+    ]
+}

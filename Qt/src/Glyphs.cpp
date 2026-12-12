@@ -568,6 +568,29 @@ double Glyphs::artWidth(QString key, double size, double tracking, int count) {
     }
     return visible.isEmpty() ? 0 : result - tracking;
 }
+QPainterPath Glyphs::textPath(const QString &value, double x, double y, double size, const QString &weight) {
+    QMutexLocker lock(&mutex);
+    QTransform transform;
+    transform.translate(x, y + size * 1.044);
+    transform.scale(size / 1000, -size / 1000);
+    if (needsLayout(value, weight)) {
+        return transform.map(layoutText(value, weight, 0, fonts).path);
+    }
+
+    QPainterPath run;
+    run.setFillRule(Qt::WindingFill);
+    double penX = 0;
+    for (const auto ch : value) {
+        auto outline = glyph(QString(ch), weight, fonts);
+        if (!outline.path.isEmpty()) {
+            outline.path.translate(penX, 0);
+            run.addPath(outline.path);
+        }
+        penX += outline.advance * 1000;
+    }
+    return transform.map(run);
+}
+
 void Glyphs::text(QPainter &c, QString value, double x, double y, double size, QString weight,
                   double tracking, QColor ink) {
     QMutexLocker lock(&mutex);
@@ -949,7 +972,10 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             const auto baseColor = color(a[1]);
             auto transparentColor = baseColor;
             transparentColor.setAlpha(0);
-            QLinearGradient gradient(rect.topLeft(), rect.topLeft() + QPointF(0, n(6)));
+            // 渐变长度为负时改为自底边向上由透明过渡到实色，用于顶部遮罩。
+            const double fade = n(6);
+            const QPointF origin = fade < 0 ? rect.bottomLeft() : rect.topLeft();
+            QLinearGradient gradient(origin, origin + QPointF(0, fade));
             gradient.setColorAt(0., transparentColor);
             gradient.setColorAt(1., baseColor);
             c.fillRect(rect, gradient);
@@ -1017,7 +1043,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.fillPath(shadowPath, QColor(0, 0, 0, 28));
             c.restore();
             c.save();
-            c.setClipPath(shape);
+            c.setClipPath(shape, Qt::IntersectClip);
             c.drawImage(rect, drawImg);
             c.restore();
         }

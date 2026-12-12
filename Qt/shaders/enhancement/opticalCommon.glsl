@@ -49,6 +49,14 @@ layout(std140, binding = 0) uniform GlobalBlock {
 vec2 rtUV(vec2 uv) {
     return backend.x > 0.5 ? vec2(uv.x, 1 - uv.y) : uv;
 }
+vec2 sceneColorUV(vec2 uv, vec2 halfTexel) {
+    vec2 extent = normalParams.zw;
+    if (all(equal(extent, vec2(1.0)))) {
+        return rtUV(uv);
+    }
+    // 过滤和柔化采样只读有效光栅区，避免边缘混入清屏色或上帧内容。
+    return clamp(rtUV(uv) * extent, halfTexel, extent - halfTexel);
+}
 #define saturate(x) clamp(x, 0.0, 1.0)
 float srgb(float v) {
     return v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4);
@@ -154,12 +162,9 @@ vec4 archiveIndexColor(sampler2D digits, float code, float fade, float themeOrSp
     float alpha = max(majorTick * 0.92, digitAlpha);
     return vec4(linearColor(mix(ink, accent, sel)), alpha * opacity * clamp(fade, 0.0, 1.0));
 }
+#ifdef RHINE_SURFACE_FRAGMENT
 vec3 archiveSpineInk(sampler2D atlas, float index, vec2 uv) {
-    // 保持半像素边界，防止相邻图块串色。
-    float slot = floor(index + 0.5);
-    vec2 tile = vec2(mod(slot, 64.0) * 24.0, floor(slot / 64.0) * 256.0);
-    vec2 texel = vec2(uv.x, 1.0 - uv.y) * vec2(23.0, 255.0) + 0.5;
-    return linearColor(texture(atlas, (tile + texel) / vec2(1536.0, 2048.0)).rgb);
+    return linearColor(texture(atlas, archiveSpineAtlasUv(atlas, index, uv)).rgb);
 }
 vec4 archiveSpineColor(sampler2D atlas, float index, float previous, float progress, vec2 uv,
                        vec3 normal, vec3 world, float viewDepth, vec3 bakedLight) {
@@ -178,6 +183,7 @@ vec4 archiveSpineColor(sampler2D atlas, float index, float previous, float progr
     vec3 color = mix(reflected, g.fogColor.xyz, smoothstep(g.fog.x, g.fog.y, viewDepth));
     return vec4(color, mix(1.0, 0.36, caseEdge));
 }
+#endif
 vec3 outputColor(vec3 x) {
     return mix(1.055 * pow(max(x, 0.0), vec3(1.0 / 2.4)) - .055, 12.92 * x, lessThanEqual(x, vec3(.0031308)));
 }

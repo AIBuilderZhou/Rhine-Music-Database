@@ -1,6 +1,7 @@
 #pragma once
 #include "MusicApi.h"
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -14,9 +15,9 @@
 class CommentsController : public QObject {
   Q_OBJECT
   public:
-    explicit CommentsController(Host *host, QObject *parent = nullptr);
+    explicit CommentsController(Host *host, QObject *parent = nullptr, bool preloadAvatars = true);
     void clear();
-    void load(const QJsonObject &track, bool retry = false);
+    void load(const QJsonObject &track, bool retry = false, const QString &sortOverride = {});
     void refresh();
     void loadMore();
     void setSort(const QString &value);
@@ -25,6 +26,7 @@ class CommentsController : public QObject {
     void loadMoreReplies(const QString &commentId);
     void ensureAvatar(const QString &url);
     QString avatar(const QString &url) const;
+    QString hotExcerpt(const QJsonObject &track, const std::function<bool(const QString &)> &fits = {}) const;
     QJsonObject state() const;
 
     static QString trackKey(const QJsonObject &track);
@@ -49,6 +51,7 @@ class CommentsController : public QObject {
   private:
     Host *m_host;
     MusicApi m_api;
+    bool m_preloadAvatars;
     QString m_trackKey;
     QString m_trackProvider;
     QString m_commentProvider;
@@ -60,6 +63,10 @@ class CommentsController : public QObject {
     QHash<QString, QString> m_matches;
     QSet<QString> m_avatarRequests;
     QHash<QString, QString> m_avatarKeys;
+    mutable QVector<QJsonObject> m_presentedItems;
+    mutable QHash<QString, QString> m_presentedAvatarKeys;
+    mutable QJsonArray m_commentPresentation;
+    mutable qint64 m_commentPresentationSecond = -1;
 
     MusicApi::Valid valid(quint64 generation);
     void resetItems();

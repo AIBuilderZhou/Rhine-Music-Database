@@ -16,8 +16,10 @@ void MusicLibrary::refreshLocal() {
     lists[2] = local->collections("folder");
     lists[3] = local->collections("album");
     lists[4] = local->collections("artist");
-    lists[0] = local->search(keyword, searchKind);
-    for (int lane = 0; lane < 5; ++lane) {
+    if (!m_searchAll) {
+        lists[0] = local->search(keyword, searchKind);
+    }
+    for (int lane = m_searchAll ? 1 : 0; lane < 5; ++lane) {
         totals[lane] = lists[lane].size();
         hasMore[lane] = false;
     }
@@ -53,7 +55,7 @@ void MusicLibrary::refreshLocal() {
             }
         }
         if (directory && directory->item["key"] != "playback:queue" &&
-            !(desktopArchiveViewing() && directory->item["virtual"].toBool())) {
+            !(archiveViewing() && directory->item["virtual"].toBool())) {
             directory->updateSongs(local->tracks(directory->item), directory->sortField);
             directory->ids = {};
             for (const auto &entry : directory->songs) {
@@ -91,10 +93,6 @@ void MusicLibrary::searchLocal(QString text, QString kind) {
     hasMore[0] = false;
     offsets[0] = 0;
     rowMemory[0] = 0;
-    if (!desktopArchiveEnabled()) {
-        showSource(0);
-        emit modeRequested("archive");
-    }
     setSearchStatus(QStringLiteral("本地检索：%1 条结果").arg(totals[0]));
     changed();
 }

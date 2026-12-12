@@ -201,6 +201,8 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
                 actions.append(action);
             }
         }
+        // 竖屏没有横屏详情页那个「查看封面」按钮，入口放进歌曲操作面板。
+        actions.append(SongDetailCard::Action{"查看封面 ↗", "viewer"});
         if (!m.local && source["officialPlayback"].toBool()) {
             actions.append(SongDetailCard::Action{"官方客户端 ↗", "music:official"});
         }

@@ -185,6 +185,9 @@ void MvController::setEnabled(bool enabled) {
         return;
     }
     m_enabled = enabled;
+    if (!enabled) {
+        m_openTrack.reset();
+    }
     m_host->setPreference("mv-auto", enabled ? "on" : "off");
     // Stop decoding and detach the sink while its Quick window still owns the RHI.
     // Hiding the last native Quick window may tear down its render thread/device.
@@ -383,8 +386,13 @@ void MvController::updateDesktopControls() {
     }
 }
 
+bool MvController::followsAudio() const {
+    return !m_openTrack || PlaybackQueue::identity(m_openTrack->track) == PlaybackQueue::identity(m_music->current);
+}
+
 double MvController::duration() const {
-    return std::max(0., m_music->state["duration"].toDouble());
+    return followsAudio() ? std::max(0., m_music->state["duration"].toDouble())
+                          : std::max(0., m_openTrack->track["duration"].toDouble());
 }
 double MvController::position() const {
     return std::clamp(audioPosition(), 0., duration());
@@ -393,13 +401,17 @@ double MvController::progress() const {
     return duration() > 0 ? position() / duration() : 0;
 }
 bool MvController::playing() const {
-    return m_music->state["playing"].toBool();
+    return followsAudio() && m_music->state["playing"].toBool();
 }
 bool MvController::seekable() const {
-    return duration() > 0 && m_music->state["seekable"].toBool();
+    return followsAudio() && duration() > 0 && m_music->state["seekable"].toBool();
 }
 void MvController::toggleMusic() {
-    m_music->toggle();
+    if (!followsAudio()) {
+        m_music->play(m_openTrack->track);
+    } else {
+        m_music->toggle();
+    }
 }
 void MvController::seekMusic(double fraction) {
     if (seekable() && std::isfinite(fraction)) {
@@ -427,9 +439,27 @@ void MvController::setLocked(bool value) {
 }
 
 void MvController::openWindow() {
+    const bool trackChanged = m_openTrack.has_value();
+    m_openTrack.reset();
+    presentWindow(trackChanged);
+}
+
+void MvController::openTrackVersion(QJsonObject track, QString videoID) {
+    if (track["kind"] != "song" || track["id"].toString().isEmpty() || videoID.isEmpty()) {
+        return;
+    }
+    m_openTrack = OpenTrack{std::move(track), std::move(videoID), PlaybackQueue::identity(m_music->current)};
+    presentWindow(true);
+}
+
+void MvController::presentWindow(bool trackChanged) {
     setLocked(false);
     setWallpaper(false);
-    setEnabled(true);
+    if (m_enabled && trackChanged) {
+        refresh(true);
+    } else {
+        setEnabled(true);
+    }
     showSettings();
 }
 
@@ -457,7 +487,9 @@ QStringList MvController::versionLabels() const {
 }
 
 int MvController::versionIndex() const {
-    const auto id = m_selections.value(m_key).toString(m_requestedMvID.isEmpty() ? m_mvID : m_requestedMvID);
+    const auto id = m_openTrack
+                        ? m_openTrack->videoID
+                        : m_selections.value(m_key).toString(m_requestedMvID.isEmpty() ? m_mvID : m_requestedMvID);
     for (int i = 0; i < m_versions.size(); ++i) {
         if (m_versions[i].toObject()["id"].toString() == id) {
             return i;
@@ -474,6 +506,9 @@ void MvController::setVersionIndex(int index) {
     const bool same = index == versionIndex();
     if (same && m_selections.value(m_key).toString() == id) {
         return;
+    }
+    if (m_openTrack) {
+        m_openTrack->videoID = id;
     }
     m_selections[m_key] = id;
     while (m_selections.size() > 256) {
@@ -592,8 +627,16 @@ void MvController::refresh(bool force, bool bypassCache) {
     if (m_quitting) {
         return;
     }
-    const auto track = m_music->current;
-    const auto key = track["provider"].toString() + ':' + track["id"].toString();
+    if (m_openTrack) {
+        const auto audio = PlaybackQueue::identity(m_music->current);
+        if (audio == PlaybackQueue::identity(m_openTrack->track)) {
+            m_openTrack->audioIdentity = audio;
+        } else if (audio != m_openTrack->audioIdentity) {
+            m_openTrack.reset();
+        }
+    }
+    const auto track = m_openTrack ? m_openTrack->track : m_music->current;
+    const auto key = PlaybackQueue::identity(track);
     if (!force && key == m_key && m_epoch == m_host->epoch) {
         sync();
         return;
@@ -634,7 +677,7 @@ void MvController::refresh(bool force, bool bypassCache) {
     emit changed();
     const int epoch = m_epoch;
     auto requestTrack = track;
-    const auto selected = m_selections.value(m_key).toString();
+    const auto selected = m_openTrack ? m_openTrack->videoID : m_selections.value(m_key).toString();
     if (previousRequest.contains("videoResolution")) {
         requestTrack["videoResolution"] = previousRequest["videoResolution"];
         requestTrack["videoID"] = previousRequest["videoID"];
@@ -652,12 +695,14 @@ void MvController::refresh(bool force, bool bypassCache) {
             if (reply.ok() && reply.value.isObject()) {
                 owner->m_versions = reply.value.toObject()["versions"].toArray();
                 owner->m_versionStatus = reply.value.toObject()["warning"].toString();
-                const auto selected = owner->m_selections.value(owner->m_key).toString(owner->m_mvID);
+                const auto selected = owner->m_openTrack
+                                          ? owner->m_openTrack->videoID
+                                          : owner->m_selections.value(owner->m_key).toString(owner->m_mvID);
                 if (!selected.isEmpty() && owner->versionIndex() < 0) {
                     owner->m_versions.prepend(
                         QJsonObject{{"id", selected}, {"title", QStringLiteral("已选版本 · ") + selected}});
                 }
-                if (owner->m_selections.value(owner->m_key).toString().isEmpty() &&
+                if (!owner->m_openTrack && owner->m_selections.value(owner->m_key).toString().isEmpty() &&
                     !owner->m_videoRequest.contains("videoResolution") && !owner->m_versions.isEmpty() &&
                     !owner->m_versions.first().toObject()["associated"].toBool()) {
                     auto selectedTrack = track;
@@ -803,8 +848,9 @@ double MvController::audioPosition() const {
 }
 
 void MvController::sync() {
-    const double position = m_music->state["position"].toDouble();
-    const bool playing = m_music->state["playing"].toBool() && !m_music->state["buffering"].toBool() &&
+    const bool follows = followsAudio();
+    const double position = follows ? m_music->state["position"].toDouble() : 0.;
+    const bool playing = follows && m_music->state["playing"].toBool() && !m_music->state["buffering"].toBool() &&
                          !m_music->loading && !m_music->failed;
     if (position != m_audioPosition || playing != m_audioPlaying) {
         m_audioPosition = position;

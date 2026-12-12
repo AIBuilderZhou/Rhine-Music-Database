@@ -888,12 +888,8 @@ int main(int argc, char **argv) {
     if (!offline) {
         playback = std::make_unique<PlaybackConnection>();
         QString error;
-        if (!connectPlaybackService(*playback, root, error)) {
+        if (!connectPlaybackService(*playback, root, error, playbackGuiTest)) {
             qCritical().noquote() << error;
-            return 1;
-        }
-        if (playbackGuiTest && !playback->call("hello")["offlineTest"].toBool()) {
-            qCritical("GUI 回归只允许连接隔离的离线服务");
             return 1;
         }
         QJsonObject attachArguments{{"pid", double(application.applicationPid())}};
@@ -1037,6 +1033,7 @@ int main(int argc, char **argv) {
     MvController mv(&backend->host, &backend->app->music.player);
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
+    QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
     std::unique_ptr<QObject> mvWindow;
     std::unique_ptr<QObject> mvWallpaper;
     const auto initializeMvWindows = [&] {
@@ -1212,10 +1209,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_WIN
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
-                WindowsWindowSize::track(shell->window());
-                if (startupMaximized) {
-                    shell->window()->showMaximized();
-                }
+                WindowsWindowSize::track(shell->window(), startupMaximized);
             }
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1280,10 +1274,7 @@ int main(int argc, char **argv) {
     }
     window->show();
     if (rememberWindowSize) {
-        WindowsWindowSize::track(window);
-        if (startupMaximized) {
-            window->showMaximized();
-        }
+        WindowsWindowSize::track(window, startupMaximized);
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);

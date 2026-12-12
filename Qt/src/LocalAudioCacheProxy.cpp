@@ -295,8 +295,12 @@ bool LocalAudioCacheProxy::needsListenerRefresh() const {
 }
 
 bool LocalAudioCacheProxy::restartListener() {
+    // 挂起恢复时，已播放的 AVPlayerItem 仍会向原端口请求后续 Range。
+    const bool preserveEndpoint = m_needsListenerRefresh && !m_sessions.isEmpty();
+    const auto requestedPort = preserveEndpoint ? m_server.serverPort() : quint16(0);
     m_server.close();
-    const bool started = m_server.listen(QHostAddress::LocalHost, 0);
+    const bool started = m_server.listen(QHostAddress::LocalHost, requestedPort) ||
+                         (requestedPort != 0 && m_server.listen(QHostAddress::LocalHost, 0));
     m_needsListenerRefresh = !started;
     return started;
 }
