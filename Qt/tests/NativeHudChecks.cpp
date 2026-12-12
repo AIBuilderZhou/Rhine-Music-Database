@@ -196,8 +196,8 @@ bool checkSettingsSchema() {
              "detail-autoplay", "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
-         {"graphics-backend", "gpu-index", "vsync", "render-scale", "aa-mode", "aa-scale", "msaa",
-          "fsr-quality", "fsr-sharpness", "fg", "motion"}},
+         {"graphics-backend", "gpu-index", "vsync", "render-scale", "dynamic-resolution", "aa-mode",
+          "aa-scale", "msaa", "fsr-quality", "fsr-sharpness", "fg", "motion"}},
         {SettingsSchema::SectionId::Project,
          {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse"}},
     };
@@ -227,6 +227,14 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*textScale, context, "200") != "130" ||
         !Host::isPreferenceKey("text-scale")) {
         qCritical() << "Interface scale preference is missing its default, choices, migration, or key";
+        return false;
+    }
+    const auto *dynamicResolution = SettingsSchema::find("dynamic-resolution");
+    if (!dynamicResolution || dynamicResolution->binding.preferenceKey != "dynamic-resolution" ||
+        !Host::isPreferenceKey("dynamic-resolution") ||
+        SettingsSchema::resolvedDefault(*dynamicResolution, context) != "on" ||
+        SettingsSchema::switchTarget(*dynamicResolution, context) != "off") {
+        qCritical() << "Dynamic resolution must default to on and expose a saved off option";
         return false;
     }
     const auto *caseAppearance = SettingsSchema::find("case-appearance");
@@ -8782,6 +8790,25 @@ static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJs
     if (!check(1920., "playback", "initial settings")) {
         return false;
     }
+    hud.action("settings:category:graphics");
+    hud.draw(frame, 1920., 1.);
+    const auto dynamicResolution = getHit(hud.hits, "expand:dynamic-resolution");
+    const auto renderScale = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
+        return entry.toObject()["action"].toString().startsWith("render-scale:");
+    });
+    if (dynamicResolution.isEmpty() || renderScale == hud.hits.cend() ||
+        dynamicResolution["y"].toDouble() <= renderScale->toObject()["y"].toDouble()) {
+        qCritical() << "Dynamic resolution must appear below the render scale";
+        return false;
+    }
+    hud.action("expand:dynamic-resolution");
+    hud.draw(frame, 1920., 1.);
+    if (!hasAction(hud.hits, "setting:dynamic-resolution:off") ||
+        !hasAction(hud.hits, "setting:dynamic-resolution:on")) {
+        qCritical() << "The dynamic resolution row must expose on and off controls";
+        return false;
+    }
+
     hud.action("settings:category:interface");
     if (!check(1920., "interface", "category change")) {
         return false;
@@ -8874,6 +8901,118 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
     return hud.modal.isEmpty() && hud.state().value("settingsSearchRect").isNull();
 }
 #endif
+
+/** 从竖屏发现页点歌时，从该首开始播放，并保留推荐列表的原始顺序。 */
+static bool checkDiscoverySinglePlayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    const auto first = MusicData::item("song", "701", "First recommendation", {}, music.provider);
+    const auto selected = MusicData::item("song", "702", "Selected recommendation", {}, music.provider);
+    const auto next = MusicData::item("song", "703", "Next recommendation", {}, music.provider);
+    const auto previous = MusicData::item("song", "704", "Previous queue", {}, music.provider);
+    const QJsonArray recommendations{first, selected, next};
+    music.player.queue.replace({previous});
+
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+    constexpr double portraitWidth = 393. * 1080 / 852;
+    hud.draw(archive, portraitWidth, 10.);
+    hud.openModal("discover");
+    music.discover->sections.clear();
+    music.discover->sections["daily"].items = recommendations;
+    hud.draw(archive, portraitWidth, 10.2);
+    const auto play = getHit(hud.hits, "discover:item:daily:1");
+    if (play.isEmpty()) {
+        qCritical() << "Portrait discovery did not expose the second recommendation";
+        return false;
+    }
+    hud.action(play["action"].toString());
+    const auto &queue = music.player.queue;
+    if (music.player.current["id"] != selected["id"] || queue.items() != recommendations || queue.index() != 1) {
+        qCritical() << "Portrait discovery must replace the queue with the source list and select its second track"
+                    << "size" << queue.size() << "index" << queue.index() << "current" << music.player.current["id"];
+        return false;
+    }
+    hud.action("player:open");
+    const QJsonObject detail{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(detail, portraitWidth, 10.4);
+    if (!hasAction(hud.hits, "player:queue:1") || !hasAction(hud.hits, "player:queue:2")) {
+        qCritical() << "Portrait queue panel did not expose the current and next recommendations";
+        return false;
+    }
+    // 队列初次打开会定位当前曲目，向上滚动后仍应能访问上一首。
+    hud.dragCompactScroll(-portraitWidth, {});
+    hud.draw(detail, portraitWidth, 10.6);
+    if (!hasAction(hud.hits, "player:queue:0")) {
+        qCritical() << "Portrait queue panel lost the first recommendation after scrolling to the top";
+        return false;
+    }
+    return true;
+}
+
+/** 进入详情自动播放时使用单曲播放设置，并从点开的曲目开始。 */
+static bool checkDetailAutoplayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto first = MusicData::item("song", "711", "First track", {}, "netease");
+    const auto selected = MusicData::item("song", "712", "Selected track", {}, "netease");
+    const auto next = MusicData::item("song", "713", "Next track", {}, "netease");
+    const auto previous = MusicData::item("song", "714", "Previous queue", {}, "netease");
+    const QJsonArray tracks{first, selected, next};
+    const auto check = [&](bool compact, bool autoplay, const QString &singlePlayMode,
+                           const QJsonArray &initialQueue, const QJsonArray &expectedQueue, int expectedIndex) {
+        Host host(root, true);
+        // 使用测试的隔离设置目录读取真实偏好，通过夹具阻止播放器发出外部请求。
+        host.fixture = [](QString, QJsonObject) { return QJsonObject{{"body", QJsonObject{{"code", 404}}}}; };
+        host.offline = false;
+        host.setPreference("detail-autoplay", autoplay ? "on" : "off");
+        host.setPreference("single-play-mode", singlePlayMode);
+        host.setPreference("archive-disc-action", "details");
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "netease";
+        if (!music.openArchiveSnapshot("Detail autoplay collection", tracks, selected, false)) {
+            qCritical() << "Could not open the detail autoplay fixture";
+            return false;
+        }
+        const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+        music.frame = archive;
+        music.player.queue.replace(initialQueue);
+
+        QString requestedMode;
+        HudSceneActions actions;
+        actions.mode = [&requestedMode](const QString &mode) { requestedMode = mode; };
+        NativeHud hud(&host, &glyphs, &music, actions);
+        QObject::connect(&music, &MusicLibrary::modeRequested, &hud,
+                         [&requestedMode](const QString &mode) { requestedMode = mode; });
+        hud.reduced = true;
+        hud.draw(archive, compact ? 393. * 1080 / 852 : 1920., 10.);
+        if (compact) {
+            const auto open = getHit(hud.hits, "open");
+            if (open.isEmpty() || open["label"] != selected["title"]) {
+                qCritical() << "Portrait archive did not expose the selected track's detail action" << open;
+                return false;
+            }
+            hud.action(open["action"].toString());
+        } else {
+            hud.clickArchiveDisc(1);
+        }
+        const auto &queue = music.player.queue;
+        const bool correctTrack = autoplay ? music.player.current["id"] == selected["id"]
+                                           : music.player.current.isEmpty();
+        if (requestedMode != "detail" || !correctTrack || queue.items() != expectedQueue ||
+            queue.index() != expectedIndex) {
+            qCritical() << "Detail autoplay queue mismatch" << "compact" << compact << "autoplay" << autoplay
+                        << "mode" << singlePlayMode << "page" << requestedMode << "size" << queue.size()
+                        << "index" << queue.index() << "current" << music.player.current["id"];
+            return false;
+        }
+        return true;
+    };
+    return check(true, true, "replace", {}, tracks, 1) &&
+           check(false, true, "replace", {previous}, tracks, 1) &&
+           check(true, true, "append", {previous}, {previous, selected}, 1) &&
+           check(true, false, "replace", {previous}, {previous}, -1);
+}
 
 /** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
 static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
@@ -10741,6 +10880,14 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--portrait-cover-viewer")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPortraitCoverViewer(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--discovery-single-play-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDiscoverySinglePlayQueue(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--detail-autoplay-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDetailAutoplayQueue(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

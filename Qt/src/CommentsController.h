@@ -1,6 +1,7 @@
 #pragma once
 #include "MusicApi.h"
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -62,6 +63,10 @@ class CommentsController : public QObject {
     QHash<QString, QString> m_matches;
     QSet<QString> m_avatarRequests;
     QHash<QString, QString> m_avatarKeys;
+    mutable QVector<QJsonObject> m_presentedItems;
+    mutable QHash<QString, QString> m_presentedAvatarKeys;
+    mutable QJsonArray m_commentPresentation;
+    mutable qint64 m_commentPresentationSecond = -1;
 
     MusicApi::Valid valid(quint64 generation);
     void resetItems();

@@ -56,6 +56,90 @@ QString quoted(const QString &value)
     return QStringLiteral("\"%1\"").arg(value);
 }
 
+bool motionResolution() {
+    RhineRender::MotionResolution resolution;
+    const auto step = [&](bool scrolling, bool settled) {
+        resolution.advance(scrolling, settled);
+        return resolution.low();
+    };
+    bool ok = true;
+    for (const int intervalMs : {5, 16, 42}) {
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 600; ms += intervalMs) {
+            resolution.scroll(intervalMs * .004, ms);
+        }
+        ok &= check(!resolution.low(), "Slow scrolling uses the cap at different input rates",
+                    "cap", boolText(resolution.low()));
+
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 120; ms += intervalMs) {
+            resolution.scroll(intervalMs * .009, ms);
+        }
+        ok &= check(step(false, true) && step(true, true) && step(false, false),
+                    "A medium swipe drops once, even if released before sampling",
+                    "low", boolText(resolution.low()));
+        resolution.scroll(-1., 130);
+        ok &= check(step(false, false) && !step(false, true),
+                    "Reversal holds low until the scene settles", "low then cap", boolText(resolution.low()));
+    }
+
+    resolution.beginScroll(0);
+    resolution.scroll(.4, 15);
+    resolution.scroll(-.4, 20);
+    resolution.scroll(.4, 25);
+    ok &= check(!resolution.low(), "Reversals below the travel threshold use the cap",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginDiscTransition(false, false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(false, false) && !step(false, true) && !resolution.active(),
+                "Extraction locks the sampled cap even with a pending low request",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(true, false);
+    ok &= check(step(false, false) && step(false, false) && !step(false, true),
+                "Extraction locks the sampled low tier until settled",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(false, true);
+    resolution.beginScroll(0);
+    resolution.scroll(.2, 30);
+    ok &= check(!step(true, false), "Slow browsing during a return stays at the cap",
+                "cap", boolText(resolution.low()));
+    resolution.scroll(.8, 60);
+    ok &= check(step(true, false) && step(false, false) && !step(false, true) && !resolution.active(),
+                "Fast browsing can take over during a return", "low then cap", boolText(resolution.low()));
+
+    resolution.beginCollectionTransition(true);
+    ok &= check(step(false, true) && step(false, false) && !step(false, true),
+                "iPhone collection switch immediately uses low through settling",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginCollectionTransition(false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(true, false) && !step(false, true) && !resolution.active(),
+                "Other platforms use the cap during collection switches", "cap", boolText(resolution.low()));
+    const QSize screen(1000, 2000);
+    ok &= check(RhineRender::motionRenderViewport({750, 1500}, screen, true, false).size() == QSize(600, 1200) &&
+                    RhineRender::motionRenderViewport({500, 1000}, screen, true, false).size() == QSize(500, 1000) &&
+                    RhineRender::motionRenderViewport({1500, 3000}, screen, true, false).size() == QSize(600, 1200),
+                "Low uses 60% of output and respects smaller caps", "600×1200 or cap", "viewport check");
+    const QSize target(1179, 2557);
+    const auto metal = RhineRender::motionRenderViewport(target, target, true, false);
+    const auto gl = RhineRender::motionRenderViewport(target, target, true, true);
+    ok &= check(metal == QRect(0, 1023, 707, 1534) && gl == QRect(0, 0, 707, 1534) &&
+                    RhineRender::motionRenderViewport(target, target, false, false) == QRect(QPoint(), target),
+                "Scaled viewport keeps the texture origin and full-size destination", "60% anchored to texture",
+                QStringLiteral("%1x%2, y=%3/%4").arg(metal.width()).arg(metal.height()).arg(metal.y()).arg(gl.y()));
+    return ok;
+}
+
 /** 超采样时保留画质请求，降回原生或更低倍率时恢复。 */
 bool renderModePolicy() {
     const auto requestedAa = QStringLiteral("fsr");
@@ -516,6 +600,7 @@ int main()
 {
     bool ok = true;
     ok &= renderModePolicy();
+    ok &= motionResolution();
     ok &= timingTruthTable();
     ok &= timingStatusNames();
     ok &= motionModeTable();

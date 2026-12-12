@@ -6,6 +6,7 @@
 namespace PlatformFeatures {
 #ifdef Q_OS_IOS
 bool isIPad();
+bool isIPhone();
 inline bool desktopHudAvailable() {
     return isIPad();
 }
@@ -13,6 +14,9 @@ bool discRotationAvailable();
 bool textScaleAvailable();
 #else
 inline constexpr bool isIPad() {
+    return false;
+}
+inline constexpr bool isIPhone() {
     return false;
 }
 inline constexpr bool desktopHudAvailable() {

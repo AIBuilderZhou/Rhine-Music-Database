@@ -60,6 +60,7 @@ class MusicLibrary : public QObject {
         QJsonArray songs;
         bool loading = false;
         int total = -1;
+        QString collection;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();
@@ -233,7 +234,7 @@ class MusicLibrary : public QObject {
     void showDirectoryInfo(bool refreshPlaylist = true);
     void returnToDirectory();
     void leaveDirectory(bool restore = true);
-    void followPlayback(QJsonObject track, bool showDetails = true);
+    void followPlayback(QJsonObject track, bool showDetails = true, bool trackChanged = false);
     bool archiveOverviewActive = false;
     bool followPlaybackDetails = true;
     bool followPlaybackForLyrics = false;
@@ -334,6 +335,7 @@ class MusicLibrary : public QObject {
 
   signals:
     void invalidated();
+    void archivePlaybackScrollRequested();
     void playbackInvalidated();
     void selectionRequested(int index, QJsonObject navigation);
     void modeRequested(QString mode);
@@ -404,6 +406,7 @@ class MusicLibrary : public QObject {
         bool explicitSelection = false;
         QJsonObject playbackSong;
         QJsonObject preferredTrack;
+        bool followingPlayback = false;
     };
     std::optional<ArchiveTrackRequest> m_archivePendingTrack;
     QString m_archivePlaybackKey;
@@ -425,14 +428,16 @@ class MusicLibrary : public QObject {
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
                                Change change = Change::General, const QJsonObject &playbackSong = {},
+                               bool followingPlayback = false,
                                const QJsonObject &previewSong = {});
     bool openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey,
                                      const QJsonObject &previewSong = {});
-    bool selectArchiveSongForDetail(const QJsonObject &song);
+    void requestArchivePlaybackScroll(const QString &key, int index);
+    bool selectArchiveSongForDetail(const QJsonObject &song, bool followingPlayback = false);
     QString archiveLikedColumn() const;
     QString archivePlaybackSourceColumn() const;
-    bool selectArchivePlaybackTrack(const QString &key, int index);
-    bool selectArchivePlaybackFallback(const QJsonObject &song);
+    bool selectArchivePlaybackTrack(const QString &key, int index, bool followingPlayback);
+    bool selectArchivePlaybackFallback(const QJsonObject &song, bool followingPlayback = false);
     void updateArchiveQueueEntry(ArchiveEntry &entry, const QJsonArray &songs);
     void refreshArchivePlaybackQueue();
     void loadArchiveColumn(const QString &key, bool refresh = false);

@@ -195,7 +195,7 @@ int renderPercent(const SettingsContext &context) {
                          : QString::fromUtf8(environment);
     bool valid = false;
     const int value = raw.toInt(&valid);
-    return RhineRender::normalizedRenderPercent(valid ? value : 0, 100);
+    return RhineRender::normalizedRenderPercent(valid ? value : 0);
 }
 
 int supersample(const SettingsContext &context) {
@@ -1092,9 +1092,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "RENDER SCALE",
              .titleZh = "渲染分辨率",
-             .defaultValue = "100",
+             .description = QStringLiteral("设定 3D 渲染比例的上限。"),
+             .showDescription = true,
+             .defaultValue = QString::number(RhineRender::defaultRenderPercent()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
              .label = renderScaleLabel});
+        add({.id = "dynamic-resolution",
+             .section = SectionId::Rendering,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "dynamic-resolution",
+                         .actionPrefix = "setting:dynamic-resolution:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "DYNAMIC RESOLUTION",
+             .titleZh = "可变刷新率",
+             .description = QStringLiteral("开启后可在运动中降低 3D 渲染分辨率，停稳后恢复上限。"),
+             .showDescription = true,
+             .defaultValue = On,
+             .choices = onOffChoices()});
         add({.id = "aa-mode",
              .section = SectionId::Rendering,
              .kind = SettingKind::Choice,
@@ -1226,7 +1242,7 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Rendering, 5, 50, "RENDERING SETTINGS", "渲染设置", {}, 0, alwaysVisible},
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
-        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 274, alwaysVisible},
+        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
 #if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY

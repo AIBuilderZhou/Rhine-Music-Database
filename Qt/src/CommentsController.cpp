@@ -143,6 +143,10 @@ void CommentsController::clear() {
 
 void CommentsController::resetItems() {
     items.clear();
+    m_presentedItems.clear();
+    m_presentedAvatarKeys.clear();
+    m_commentPresentation = {};
+    m_commentPresentationSecond = -1;
 }
 
 int CommentsController::indexOf(const QString &commentId) const {
@@ -681,14 +685,23 @@ QString CommentsController::avatar(const QString &url) const {
 }
 
 QJsonObject CommentsController::state() const {
-    QJsonArray list;
-    for (const auto &item : items) {
-        auto value = item;
-        const auto url = value["avatarUrl"].toString();
-        value["avatarKey"] = m_avatarKeys.value(url);
-        value["timeLabel"] = relativeTime(value["time"].toDouble());
-        value["likedLabel"] = compactCount(value["likedCount"].toInt());
-        list.append(value);
+    const auto second = QDateTime::currentSecsSinceEpoch();
+    // HUD 动画会多次读取同一页。评论时间只按秒刷新，条目或头像改变时立即重建。
+    if (second != m_commentPresentationSecond || items != m_presentedItems ||
+        m_avatarKeys != m_presentedAvatarKeys) {
+        QJsonArray list;
+        for (const auto &item : items) {
+            auto value = item;
+            const auto url = value["avatarUrl"].toString();
+            value["avatarKey"] = m_avatarKeys.value(url);
+            value["timeLabel"] = relativeTime(value["time"].toDouble());
+            value["likedLabel"] = compactCount(value["likedCount"].toInt());
+            list.append(value);
+        }
+        m_presentedItems = items;
+        m_presentedAvatarKeys = m_avatarKeys;
+        m_commentPresentation = std::move(list);
+        m_commentPresentationSecond = second;
     }
     return {{"status", status},
             {"message", message},
@@ -700,5 +713,5 @@ QJsonObject CommentsController::state() const {
             {"sourceLabel", sourceLabel},
             {"sourceName", sourceName},
             {"trackName", trackName},
-            {"items", list}};
+            {"items", m_commentPresentation}};
 }

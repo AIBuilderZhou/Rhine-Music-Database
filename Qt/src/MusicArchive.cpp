@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QTimer>
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace {
@@ -185,7 +186,7 @@ QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
                                         folder ? folder->orderedSongs() : QJsonArray{},
                                         (!entry->loaded && entry->loading) ||
                                             (directoryLoading && key == m_archiveKey),
-                                        total});
+                                        total, archiveItemKey(item)});
         }
     };
     for (int i = 0; i < m_archiveOrder.size(); ++i) {
@@ -672,7 +673,8 @@ void MusicLibrary::refreshArchive() {
 }
 
 void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool preserveDetail, Change change,
-                                         const QJsonObject &playbackSong, const QJsonObject &previewSong) {
+                                         const QJsonObject &playbackSong, bool followingPlayback,
+                                         const QJsonObject &previewSong) {
     auto entry = m_archiveEntries.find(key);
     if (entry == m_archiveEntries.end()) {
         return;
@@ -732,7 +734,8 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
         }
     }
     if (!playbackSong.isEmpty()) {
-        m_archivePendingTrack = ArchiveTrackRequest{.key = key, .playbackSong = playbackSong};
+        m_archivePendingTrack = ArchiveTrackRequest{
+            .key = key, .playbackSong = playbackSong, .followingPlayback = followingPlayback};
     } else if (!previewSong.isEmpty()) {
         m_archivePendingTrack = ArchiveTrackRequest{.key = key, .explicitSelection = true,
                                                     .preferredTrack = previewSong};
@@ -784,7 +787,27 @@ QString MusicLibrary::archivePlaybackSourceColumn() const {
     return {};
 }
 
-bool MusicLibrary::selectArchivePlaybackTrack(const QString &key, int index) {
+void MusicLibrary::requestArchivePlaybackScroll(const QString &key, int index) {
+    constexpr int trackDistanceThreshold = 7;
+    if (!directory || (frame["mode"] != "archive" && frame["mode"] != "detail")) {
+        return;
+    }
+    const auto destination = m_archiveEntries.constFind(key);
+    if (destination == m_archiveEntries.cend()) {
+        return;
+    }
+    const auto &item = destination->folder ? destination->folder->item : destination->item;
+    const bool differentCollection = key != m_archiveKey ||
+                                     archiveItemKey(item) != archiveItemKey(directory->item);
+    if (differentCollection || (index >= 0 && std::abs(index - directory->index) > trackDistanceThreshold)) {
+        emit archivePlaybackScrollRequested();
+    }
+}
+
+bool MusicLibrary::selectArchivePlaybackTrack(const QString &key, int index, bool followingPlayback) {
+    if (followingPlayback) {
+        requestArchivePlaybackScroll(key, index);
+    }
     m_archivePlaybackFolder = m_archiveEntries.value(key).folder;
     m_archivePlaybackKey = key;
     activateArchiveColumn(key, false, true);
@@ -792,12 +815,12 @@ bool MusicLibrary::selectArchivePlaybackTrack(const QString &key, int index) {
 }
 
 /** 优先用已知来源；真实歌单尚未补齐时，沿用资料库的加载及分页。 */
-bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
+bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song, bool followingPlayback) {
     if (song["kind"] != "song" || song["id"].toString().isEmpty()) {
         return false;
     }
     if (m_archivePlaybackKey == PlaybackQueueKey) {
-        return selectArchivePlaybackFallback(song);
+        return selectArchivePlaybackFallback(song, followingPlayback);
     }
     if (m_archivePlaybackFolder) {
         auto key = m_archivePlaybackKey;
@@ -816,7 +839,7 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
             }
         }
         if (index >= 0) {
-            return selectArchivePlaybackTrack(key, index);
+            return selectArchivePlaybackTrack(key, index, followingPlayback);
         }
     }
 
@@ -826,21 +849,24 @@ bool MusicLibrary::selectArchiveSongForDetail(const QJsonObject &song) {
         const auto folder = entry->folder;
         const int index = folder ? archiveTrackPosition(folder->orderedSongs(), song) : -1;
         if (index >= 0) {
-            return selectArchivePlaybackTrack(key, index);
+            return selectArchivePlaybackTrack(key, index, followingPlayback);
         }
         const bool canLoad = !entry->loaded ||
             (entry->lane > 0 ? hasMore[entry->lane] : folder && folder->cursor < folder->ids.size() &&
                  folder->ids.contains(song["id"]));
         if (canLoad && entry->retryState != ArchivePlaylistState::RetryableFailure) {
-            activateArchiveColumn(key, false, true, Change::General, song);
+            if (followingPlayback) {
+                requestArchivePlaybackScroll(key, -1);
+            }
+            activateArchiveColumn(key, false, true, Change::General, song, followingPlayback);
             return true;
         }
     }
 
-    return selectArchivePlaybackFallback(song);
+    return selectArchivePlaybackFallback(song, followingPlayback);
 }
 
-bool MusicLibrary::selectArchivePlaybackFallback(const QJsonObject &song) {
+bool MusicLibrary::selectArchivePlaybackFallback(const QJsonObject &song, bool followingPlayback) {
     if (player.queue.isEmpty()) {
         m_archivePlaybackFolder.reset();
         m_archivePlaybackKey.clear();
@@ -867,7 +893,8 @@ bool MusicLibrary::selectArchivePlaybackFallback(const QJsonObject &song) {
         m_archiveReturnKey = m_archiveKey;
         m_archiveReturnTrack = archiveTrackIndex();
     }
-    return selectArchivePlaybackTrack(PlaybackQueueKey, archiveTrackPosition(entry.folder->orderedSongs(), song));
+    return selectArchivePlaybackTrack(PlaybackQueueKey, archiveTrackPosition(entry.folder->orderedSongs(), song),
+                                      followingPlayback);
 }
 
 void MusicLibrary::updateArchiveQueueEntry(ArchiveEntry &entry, const QJsonArray &songs) {
@@ -1039,10 +1066,12 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
             }
         }
         QJsonObject playbackSong;
+        bool followingPlayback = false;
         if (currentColumn) {
             if (!entry->loaded) {
                 if (m_archivePendingTrack && m_archivePendingTrack->key == key) {
                     playbackSong = m_archivePendingTrack->playbackSong;
+                    followingPlayback = m_archivePendingTrack->followingPlayback;
                 }
                 m_archivePendingTrack.reset();
             }
@@ -1052,7 +1081,7 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
         if (authExpired && !restoringAccount) {
             restoreAccount({}, true);
         }
-        if (!playbackSong.isEmpty() && selectArchivePlaybackFallback(playbackSong)) {
+        if (!playbackSong.isEmpty() && selectArchivePlaybackFallback(playbackSong, followingPlayback)) {
             return;
         }
         changed();
@@ -1287,7 +1316,7 @@ bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
                 return playDirectoryIndex(target);
             }
             if (action == TrackAction::Details && host->preference("detail-autoplay") == "on") {
-                playDirectoryIndex(target, false);
+                playDirectoryIndex(target);
             }
             return true;
         }
@@ -1412,7 +1441,7 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
             loadSongWiki();
         }
         if (host->preference("detail-autoplay") == "on") {
-            playDirectoryIndex(target, false);
+            playDirectoryIndex(target);
         }
     } else if (action == TrackAction::Play) {
         playDirectoryIndex(target);
@@ -1505,16 +1534,17 @@ void MusicLibrary::advanceArchiveTrackPage() {
             pending.playbackSong = player.current;
         }
         const auto song = pending.playbackSong;
+        const bool followingPlayback = pending.followingPlayback;
         const int index = archiveTrackPosition(directory->orderedSongs(), song);
         if (index >= 0) {
             m_archivePendingTrack.reset();
-            selectArchivePlaybackTrack(m_archiveKey, index);
+            selectArchivePlaybackTrack(m_archiveKey, index, followingPlayback);
             return;
         }
         if (!more || pending.attemptedCursor == cursor ||
             (lane == 0 && !directory->ids.contains(song["id"]))) {
             m_archivePendingTrack.reset();
-            selectArchivePlaybackFallback(song);
+            selectArchivePlaybackFallback(song, followingPlayback);
             return;
         }
     } else {
@@ -1673,7 +1703,7 @@ bool MusicLibrary::openArchiveCollectionColumn(QJsonObject item, bool play, cons
             entry.retryState = ArchivePlaylistState::None;
         }
     }
-    activateArchiveColumn(destination, play, false, Change::General, {}, previewSong);
+    activateArchiveColumn(destination, play, false, Change::General, {}, false, previewSong);
     return true;
 }
 
@@ -1759,6 +1789,6 @@ bool MusicLibrary::openDiscoveredSong(QString title, const QJsonArray &songs, co
     if (!wantsSongDetails) {
         loadSongWiki();
     }
-    playDirectoryTrack(song, {songs, songIds(songs)}, true);
+    playDirectoryTrack(song, QueueSource{.ids = songIds(songs), .items = songs}, true);
     return true;
 }

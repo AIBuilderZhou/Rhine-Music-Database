@@ -77,5 +77,6 @@ class PlaybackConnection : public QObject {
  * 连接同一用户的唯一服务；没有运行时按需拉起后台 helper，
  * 并校验协议版本，避免新版界面连到旧版服务。
  */
-bool connectPlaybackService(PlaybackConnection &connection, const QString &root, QString &error);
+bool connectPlaybackService(PlaybackConnection &connection, const QString &root, QString &error,
+                            bool offlineTest);
 #endif

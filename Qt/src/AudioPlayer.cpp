@@ -2324,11 +2324,16 @@ void AudioPlayer::checkApplePlayback() {
     }
     const bool mixing = appleTransition && (appleTransition->phase == AppleTransition::Phase::Armed ||
                                             appleTransition->phase == AppleTransition::Phase::Recovering);
+    const auto status = applePlayer->status();
+    const bool stablePlayback = !appleTransition && status == Status::Ready &&
+                                !applePlayer->isSeeking() && recoveryPosition < 0 && !outputUnavailable;
     const int intervalMs = mixing ? 12 : 100;
-    if (playbackWatchdog.interval() != intervalMs) {
+    // 普通播放允许系统合并唤醒。准备、恢复和过渡保留原精确节奏。
+    const auto timerType = stablePlayback ? Qt::CoarseTimer : Qt::PreciseTimer;
+    if (playbackWatchdog.timerType() != timerType || playbackWatchdog.interval() != intervalMs) {
+        playbackWatchdog.setTimerType(timerType);
         playbackWatchdog.setInterval(intervalMs);
     }
-    const auto status = applePlayer->status();
     if (status == Status::Failed) {
         failApplePlayback();
         return;

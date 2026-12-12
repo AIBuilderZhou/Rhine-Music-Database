@@ -1024,6 +1024,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
+            reportArchiveScroll();
             if (modal == "player") {
                 playerPanel(0, 0, width);
             } else if (modal == "discover") {

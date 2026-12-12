@@ -75,7 +75,8 @@ bool checkTransportTakeover(bool recoverInBackground) {
 
 /** 通过 Host 打断已发送的只读请求，确认调用者直接收到重试结果。 */
 bool checkInterruptedHostRequest(const QString &root, const QString &temporary) {
-    Host host(root, false, nullptr, false, nullptr, temporary + "/reconnect-cache.sqlite");
+    Host host(root, false, nullptr, false, nullptr, temporary + "/reconnect-cache.sqlite",
+              Host::CredentialStorage::MemoryOnly);
     const auto request = [&](const QString &content, bool reset) {
         QEventLoop loop;
         int replies = 0;

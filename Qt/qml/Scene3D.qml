@@ -13,9 +13,7 @@ import Rhine.Native 1.0
 Item {
     id: scene3d
     objectName: "scene3dRoot"
-    visible: rhine.sceneLayerVisible &&
-             (!rhine.state.compactLayout || rhine.state.viewer ||
-              (rhine.state.playerModeProgress || 0) < 0.999)
+    visible: rhine.sceneLayerVisible
     opacity: (rhine.state.compactLayout && !rhine.state.viewer)
                  ? 1 - (rhine.state.playerModeProgress || 0) : 1
 

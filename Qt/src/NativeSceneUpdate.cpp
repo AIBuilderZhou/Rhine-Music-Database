@@ -1,9 +1,11 @@
 #include "NativeScene.h"
+#include "NativeViewer.h"
 #include "SceneLifetimePolicy.h"
 #include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 
 namespace {
@@ -151,6 +153,9 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
     } else if (m_looping && !cinema && !m_holding && !m_momentum) {
         rebase();
     }
+    // 在重定位之后取样，避免把循环资料库的原点跳变误判成高速滑动。
+    const double previousColumn = m_columnCamera.value;
+    const double previousRail = m_rail.value;
     if (!cinema && m_momentum) {
         m_momentum->step(std::clamp(time - m_momentumTime, 0.0, 0.25));
         m_momentumTime = time;
@@ -421,6 +426,9 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
                         cinema ? 0 : m_rotation, 0};
     const auto focusActor = std::find_if(m_returning.cbegin(), m_returning.cend(),
                                         [returningFocusId](const Actor &actor) { return actor.id == returningFocusId; });
+    const auto previousEye = m_eye;
+    const auto previousAim = m_aim;
+    const double previousFov = m_fov;
     updateCamera(seconds, cinema, focusActor == m_returning.cend() ? m_actor : *focusActor);
     const bool fixed = cinema.has_value() || !m_looping;
     // Keep visible racks under their labels throughout the camera's return from a distant column.
@@ -442,6 +450,30 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
     m_actor.position.y += m_archiveRackOffsets.value(m_actor.cell.lane);
     for (auto &actor : m_returning) {
         actor.position.y += m_archiveRackOffsets.value(actor.cell.lane);
+    }
+    if (cinema || m_viewer->isOpen()) {
+        m_motionResolution = {};
+    } else if (m_motionResolution.active() && seconds > 0) {
+        constexpr double motionThreshold = .002;
+        const bool scrolling = m_mode == "archive" && (m_archiveScrolling || m_dragTrack || m_momentum);
+        const bool cameraMoving =
+            std::abs(m_columnCamera.value - previousColumn) > motionThreshold * seconds ||
+            std::abs(m_rail.value - previousRail) > motionThreshold * seconds ||
+            std::abs(m_columnCamera.velocity) > motionThreshold ||
+            std::abs(m_rail.velocity) > motionThreshold ||
+            (m_eye - previousEye).length() > .05 * seconds ||
+            (m_aim - previousAim).length() > .05 * seconds ||
+            std::abs(m_fov - previousFov) > .02 * seconds;
+        const bool discMoving = std::abs(m_detail - m_targetDetail) > .001 || m_actor.returnY ||
+                                std::abs(m_actor.lift.velocity) > motionThreshold ||
+                                std::abs(m_rotation - m_targetRotation) > SceneLifetime::RestAngle ||
+                                !m_returning.isEmpty();
+        const bool previewMoving = std::any_of(m_archivePreviewLifts.cbegin(), m_archivePreviewLifts.cend(),
+                                               [](const auto &lift) {
+                                                   return std::abs(lift.velocity) > motionThreshold;
+                                               });
+        const bool settled = !cameraMoving && !discMoving && !m_archiveRacksDropping && !previewMoving;
+        m_motionResolution.advance(scrolling, settled);
     }
     if (archive && (m_archiveOverviewTarget || m_archiveOverview > 0.001)) {
         if (!m_overviewLightInitialized) {

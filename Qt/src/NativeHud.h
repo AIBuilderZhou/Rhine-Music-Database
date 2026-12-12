@@ -121,6 +121,7 @@ class NativeHud : public QObject {
     void dragSettings(double stageDistance);
     bool flickSettings(double stageVelocity);
     bool stopCompactFlick();
+    bool compactArchiveScrolling() const;
     void dragCompactScroll(double stageDistance, const QString &discoverRail);
     bool flickCompactScroll(double stageVelocity, const QString &discoverRail);
     bool animating(double time) const;
@@ -382,8 +383,11 @@ class NativeHud : public QObject {
     void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
+    void archiveScrolled(double travel);
 
   private:
+    void reportArchiveScroll();
+
     struct TrackRulerRow {
         double centerY = 0;
         double textRight = 0;

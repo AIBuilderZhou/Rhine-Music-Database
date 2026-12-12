@@ -28,6 +28,7 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QNetworkCookie>
 #include <QNetworkReply>
 #include <QNetworkInformation>
@@ -227,16 +228,23 @@ void pruneCoverCache(const QString &directory, qint64 budgetBytes);
 
 void writeCoverCache(const QString &path, const QByteArray &bytes,
                      const std::shared_ptr<CoverCacheGenerationState> &state, quint64 generation,
-                     qint64 budgetBytes = 0) {
+                     qint64 budgetBytes) {
     std::lock_guard<std::mutex> lock(state->mutex);
     const auto directory = QFileInfo(path).absolutePath();
-    if (state->generation != generation || !QDir().mkpath(directory)) {
+    const auto root = coverCacheDirectory();
+    if (state->generation != generation || root.isEmpty() || !QDir().mkpath(QFileInfo(root).absolutePath())) {
+        return;
+    }
+    // 锁文件放在缓存目录外，让清理和写入始终锁住同一个路径。
+    QLockFile directoryLock(root + ".lock");
+    if (!directoryLock.tryLock(1000) || !QDir().mkpath(directory)) {
         return;
     }
     QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit() && budgetBytes > 0) {
-        pruneCoverCache(directory, budgetBytes);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        return;
     }
+    pruneCoverCache(directory, budgetBytes);
 }
 
 QImage readCoverCache(const QString &path, int dimension, bool thumbnail,
@@ -262,7 +270,7 @@ QImage readCoverCache(const QString &path, int dimension, bool thumbnail,
             // 旧缩略图只补一次色号，原有编码无需重做。
             attachSpineColor(image);
             writeCoverCache(path, coverThumbnailHeader + image.text(coverPaletteKey).toLatin1() + bytes,
-                            state, generation);
+                            state, generation, CoverThumbnailCacheBudgetBytes);
         }
     }
     return image;
@@ -290,10 +298,14 @@ void pruneCoverCache(const QString &directory, qint64 budgetBytes) {
         return left.lastModified() < right.lastModified();
     });
     for (const auto &file : oldest) {
-        if (total <= budgetBytes || !QFile::remove(file.absoluteFilePath())) {
+        if (total <= budgetBytes) {
+            break;
+        }
+        const auto bytes = file.size();
+        if (!QFile::remove(file.absoluteFilePath())) {
             continue;
         }
-        total -= file.size();
+        total -= bytes;
     }
 }
 
@@ -617,8 +629,10 @@ QJsonObject Host::credentialCookies(const QJsonObject &credentials, const QStrin
 }
 
 Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConnection *connection,
-           QString isolatedCachePath)
+           QString isolatedCachePath, CredentialStorage credentialStorage)
     : QObject(parent), updater(test), root(path), offline(test), remote(test ? nullptr : connection),
+      persistPlatformCredentials(!test && !connection && credentialStorage == CredentialStorage::Platform &&
+                                 !qEnvironmentVariableIntValue("RHINE_DISABLE_PLATFORM_CREDENTIALS")),
       playbackOnly(service) {
     const auto recovery = remote ? QString() : PluginInstaller::recover(pluginRoot());
     refreshPluginCatalog();
@@ -716,9 +730,10 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
 #endif
         }
     }
-    if (!offline && !remote) {
+    if (persistPlatformCredentials) {
         credentials = migrateCredential(QJsonDocument::fromJson(platformCredential()).object());
-    } else {
+    }
+    if (offline || remote) {
         interval = 0;
     }
     if (!offline && !remote) {
@@ -1564,9 +1579,10 @@ QString Host::saveCredential() {
     if (remote) {
         return remote->call("host.saveCredential")["value"].toString();
     }
-    return offline ? QString()
-                   : platformSaveCredential(
-                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
+    if (offline || !persistPlatformCredentials) {
+        return {};
+    }
+    return platformSaveCredential(QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
 }
 /**
  * 作废当前来源的请求并清理凭据，另一来源的账号保持独立。
@@ -1610,7 +1626,7 @@ void Host::logout() {
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
-    if (!offline) {
+    if (!offline && persistPlatformCredentials) {
         bool any = false;
         for (auto it = providers.begin(); it != providers.end(); ++it) {
             const auto entry = it.value().toObject();
@@ -2257,8 +2273,9 @@ QJsonObject Host::clearNetworkImages() {
     qint64 diskBytes = 0;
     const auto coverCache = coverCacheDirectory();
     if (!coverCache.isEmpty()) {
+        QLockFile directoryLock(coverCache + ".lock");
         QDir directory(coverCache);
-        if (directory.exists()) {
+        if (directory.exists() && directoryLock.tryLock(1000)) {
             QDirIterator files(coverCache, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
             while (files.hasNext()) {
                 files.next();
@@ -2337,6 +2354,7 @@ const QStringList &preferenceKeys() {
         "vsync",
         "supersample",
         "render-scale",
+        "dynamic-resolution",
         "aa-mode",
         "aa-scale",
         "msaa",

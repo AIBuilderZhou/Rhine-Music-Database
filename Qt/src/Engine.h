@@ -135,6 +135,7 @@ class Engine : public QObject {
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
+    Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
     bool nativeFullscreenRequested() const;
@@ -352,6 +353,7 @@ class Engine : public QObject {
         int track;
         int target;
         QPointF lastDragPoint = origin;
+        double scrollPosition = 0.;
         double overviewLane = 0;
         bool moving = false;
         bool horizontal = false;
@@ -617,6 +619,7 @@ class Engine : public QObject {
 #endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
+    QRectF m_performancePanelBounds;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN

@@ -888,12 +888,8 @@ int main(int argc, char **argv) {
     if (!offline) {
         playback = std::make_unique<PlaybackConnection>();
         QString error;
-        if (!connectPlaybackService(*playback, root, error)) {
+        if (!connectPlaybackService(*playback, root, error, playbackGuiTest)) {
             qCritical().noquote() << error;
-            return 1;
-        }
-        if (playbackGuiTest && !playback->call("hello")["offlineTest"].toBool()) {
-            qCritical("GUI 回归只允许连接隔离的离线服务");
             return 1;
         }
         QJsonObject attachArguments{{"pid", double(application.applicationPid())}};
