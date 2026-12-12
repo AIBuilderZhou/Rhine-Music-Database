@@ -73,6 +73,10 @@ class MotionResolution {
         lock(phone);
     }
 
+    void beginPlaybackScroll() {
+        lock(true);
+    }
+
     void advance(bool scrolling, bool settled) {
         if (m_firstSample) {
             m_firstSample = false;

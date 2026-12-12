@@ -79,6 +79,7 @@ class NativeScene {
         m_archiveScrolling = scrolling;
     }
     void beginArchiveScroll(qint64 nowMs);
+    void requestArchivePlaybackScroll();
     void recordArchiveScroll(double travel, qint64 nowMs);
     void setArchiveCommitOffset(double laneOffset, double rowOffset);
     double archiveLaneCameraOffset() const;
@@ -303,6 +304,7 @@ class NativeScene {
     double m_targetReveal = 0;
     bool m_dynamicResolution = true;
     RhineRender::MotionResolution m_motionResolution;
+    bool m_archivePlaybackScrollRequested = false;
     double m_detail = 0;
     double m_targetDetail = 0;
     double m_rotation = 0;

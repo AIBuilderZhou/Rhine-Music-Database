@@ -148,7 +148,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
                                          PlaybackQueue::identity(current) == PlaybackQueue::identity(track);
         const bool openDetails = !archiveOverviewActive &&
             (followPlaybackForLyrics || (followPlaybackDetails && !skipDetailOnSwitch && !selectedArchiveDisc));
-        followPlayback(track, openDetails);
+        followPlayback(track, openDetails, true);
     });
     connect(this, &MusicLibrary::invalidated, this, [this] {
         if (!m_sourcePlayback || m_sourcePlaybackScheduled) {

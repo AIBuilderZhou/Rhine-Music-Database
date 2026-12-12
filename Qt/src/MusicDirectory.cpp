@@ -690,7 +690,7 @@ void MusicLibrary::leaveDirectory(bool restore) {
 }
 
 /** 切歌沿用原物理选中与取出顺序，队列外曲目建立可返回的播放队列目录。 */
-void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
+void MusicLibrary::followPlayback(QJsonObject value, bool showDetails, bool trackChanged) {
     if (!showDetails && current.value("key") == value["key"] && current.value("id") == value["id"]) {
         return;
     }
@@ -710,7 +710,7 @@ void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
                         (showDetails || (frame["mode"] == "detail" && (!skipDetailOnSwitch || playingFolder)));
 #endif
     if (detail) {
-        if (selectArchiveSongForDetail(value)) {
+        if (selectArchiveSongForDetail(value, trackChanged)) {
             if (frame["mode"] != "detail") {
                 frame["mode"] = "detail";
                 emit modeRequested("detail");
@@ -728,7 +728,11 @@ void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
             return PlaybackQueue::identity(entry.toObject()) == target;
         });
         if (track != songs.cend()) {
-            archiveSelectTrack(int(track - songs.cbegin()), false);
+            const int index = int(track - songs.cbegin());
+            if (trackChanged) {
+                requestArchivePlaybackScroll(m_archiveKey, index);
+            }
+            archiveSelectTrack(index, false);
         }
     }
 }

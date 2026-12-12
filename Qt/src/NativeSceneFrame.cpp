@@ -42,6 +42,11 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
     if (bootFinishedAt(time)) {
         setMode(m_archiveEnabled ? "archive" : "detail");
     }
+    if (m_archivePlaybackScrollRequested) {
+        // 集合与唱片转场先更新档位，再由本次自动跟随决定首帧分辨率。
+        m_motionResolution.beginPlaybackScroll();
+        m_archivePlaybackScrollRequested = false;
+    }
     if (m_mode == "detail" && songDetail) {
         // 切到另一架位会清除上张唱片的解密状态，即使当前页仍是 detail 也要重新启动。
         m_decryption.enter();

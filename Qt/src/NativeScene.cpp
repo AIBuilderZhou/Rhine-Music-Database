@@ -559,6 +559,7 @@ void NativeScene::clearArchiveColumns() {
     }
     m_archiveEnabled = m_archiveInitialized = m_archiveHasTracks = false;
     m_motionResolution = {};
+    m_archivePlaybackScrollRequested = false;
     m_archiveColumns.clear();
     invalidateArchiveSelectionMetadata();
     m_archiveLaneOrder.clear();
@@ -609,6 +610,7 @@ void NativeScene::setDynamicResolution(bool enabled) {
     if (m_dynamicResolution != enabled) {
         m_dynamicResolution = enabled;
         m_motionResolution = {};
+        m_archivePlaybackScrollRequested = false;
         m_changed = true;
     }
 }
@@ -616,6 +618,13 @@ void NativeScene::setDynamicResolution(bool enabled) {
 void NativeScene::beginArchiveScroll(qint64 nowMs) {
     if (m_dynamicResolution) {
         m_motionResolution.beginScroll(nowMs);
+    }
+}
+
+void NativeScene::requestArchivePlaybackScroll() {
+    if (m_dynamicResolution && archiveLayout()) {
+        m_archivePlaybackScrollRequested = true;
+        m_changed = true;
     }
 }
 

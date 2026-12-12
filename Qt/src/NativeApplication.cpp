@@ -202,6 +202,9 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
             setSceneMode(std::move(mode));
         }
     });
+    connect(&music, &MusicLibrary::archivePlaybackScrollRequested, this, [scene] {
+        scene->requestArchivePlaybackScroll();
+    });
     connect(&music, &MusicLibrary::navigationRequested, this,
             [this, scene](QString axis, int direction) {
                 if (!music.archiveViewing() || scene->mode() != "archive") {

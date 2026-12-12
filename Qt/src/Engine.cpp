@@ -3999,6 +3999,93 @@ int Engine::selfTest() {
             return false;
         }
 
+        QJsonArray archiveSongs{searchSong};
+        for (int i = 1; i < 20; ++i) {
+            if (i == 7) {
+                archiveSongs.append(nextSong);
+                continue;
+            }
+            if (i == 8) {
+                archiveSongs.append(playingSong);
+                continue;
+            }
+            auto song = searchSong;
+            const auto id = QStringLiteral("scroll-fixture-%1").arg(i);
+            song["id"] = id;
+            song["key"] = id;
+            archiveSongs.append(song);
+        }
+        if (!switchMusic.openArchiveSnapshot("Playback scroll", archiveSongs, searchSong, false)) {
+            return false;
+        }
+        double scrollTime = 2.2;
+        const auto settlePlaybackScroll = [&] {
+            for (int i = 0; i < 150; ++i) {
+                switchProbe.step(scrollTime += 1. / 30.);
+            }
+        };
+        const auto playbackScrollLow = [&] {
+            return switchProbe.frame().value("motionRenderLow").toBool();
+        };
+        switchProbe.action("setting:skip-detail-on-switch:on");
+        settlePlaybackScroll();
+        switchMusic.player.queue.syncSnapshot({searchSong, nextSong}, 0);
+        switchMusic.player.current = searchSong;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 7 || playbackScrollLow()) {
+            qCritical() << "A seven-track playback jump must use the cap";
+            return false;
+        }
+        switchProbe.action("player:prev");
+        settlePlaybackScroll();
+        switchMusic.player.queue.syncSnapshot({searchSong, playingSong}, 0);
+        switchMusic.player.current = searchSong;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 8 || !playbackScrollLow()) {
+            qCritical() << "An eight-track playback jump must use the low tier from its first frame";
+            return false;
+        }
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (!playbackScrollLow()) {
+            qCritical() << "The low tier must persist while the playback camera moves";
+            return false;
+        }
+        settlePlaybackScroll();
+        if (playbackScrollLow()) {
+            qCritical() << "Playback scroll did not restore the cap after settling";
+            return false;
+        }
+        switchProbe.scene.setDynamicResolution(false);
+        switchProbe.action("player:prev");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 0 || playbackScrollLow()) {
+            qCritical() << "Playback scroll must respect the dynamic resolution setting";
+            return false;
+        }
+        switchProbe.scene.setDynamicResolution(true);
+
+        if (!switchMusic.openArchiveSnapshot("Other collection", {discoveredSong}, discoveredSong, false, true)) {
+            return false;
+        }
+        const int otherPosition = switchMusic.archiveColumnPosition();
+        settlePlaybackScroll();
+        switchProbe.app->hud.skipDetailOnSwitch = false;
+        switchMusic.skipDetailOnSwitch = false;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.current["key"] != playingSong["key"] ||
+            switchMusic.archiveColumnPosition() == otherPosition || !playbackScrollLow()) {
+            qCritical() << "Cross-collection playback must use the low tier from its first frame";
+            return false;
+        }
+        settlePlaybackScroll();
+        if (playbackScrollLow()) {
+            qCritical() << "Cross-collection playback did not restore the cap after settling";
+            return false;
+        }
+
         NativeScene wrappedScene(root());
         wrappedScene.setMode("archive");
         QJsonArray columns{QJsonObject{{"key", "archive:source:1"}, {"position", 0},
