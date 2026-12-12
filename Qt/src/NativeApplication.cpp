@@ -202,6 +202,9 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
             setSceneMode(std::move(mode));
         }
     });
+    connect(&music, &MusicLibrary::archivePlaybackScrollRequested, this, [scene] {
+        scene->requestArchivePlaybackScroll();
+    });
     connect(&music, &MusicLibrary::navigationRequested, this,
             [this, scene](QString axis, int direction) {
                 if (!music.archiveViewing() || scene->mode() != "archive") {
@@ -513,7 +516,8 @@ void NativeApplication::pointer(QString type, double x, double y) {
     // NativeScene::pointer 会把它直接转发给 NativeViewer。
     const bool positional = type != "pan";
     // 播放栏覆盖场景；在原生分发边界也隔离留白，防止后端调用穿透或残留拖动。
-    if (positional && hud.playerBounds && hud.playerBounds->contains(x, y)) {
+    if (positional && ((hud.playerBounds && hud.playerBounds->contains(x, y)) ||
+                       (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
         m_dragging = false;
         m_moved = false;
         m_scene->pointer("pointercancel", 0, 0);

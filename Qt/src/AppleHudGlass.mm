@@ -351,11 +351,12 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     const double width = state["inputWidth"].toDouble();
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
-        // 横屏搜索条左侧刻度和顶部说明仍由面板绘制。
-        const double left = playlistSearch ? 0. : 3.;
-        const double top = playlistSearch ? 0. : 12.;
-        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
-             width - left, state["inputHeight"].toDouble(54.) - top});
+        // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
+        const bool inset = !playlistSearch && !state["spotlightSearch"].toBool();
+        const double left = inset ? 3. : 0.;
+        const double top = inset ? 12. : 0.;
+        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,
+             state["inputHeight"].toDouble(54.) - top});
     }
     const bool phoneLogin = modal == "login" && state["loginMethod"] == "phone";
     if (phoneLogin || modal == "playlist-form") {
@@ -382,14 +383,18 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     const CGRect frame = CGRectMake(0, 0, size.width(), size.height());
     const auto path = CGPathCreateMutable();
     CGPathAddRect(path, nullptr, frame);
+    const auto holes = CGPathCreateMutable();
     for (const auto &r : regions) {
         const double y = panel.container.isFlipped ? r.y() * scale : size.height() - r.bottom() * scale;
-        CGPathAddRect(path, nullptr, CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale));
+        CGPathAddRect(holes, nullptr, CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale));
     }
     auto *mask = [CAShapeLayer layer];
     mask.frame = frame;
-    mask.fillRule = kCAFillRuleEvenOdd;
-    mask.path = path;
+    // 性能面板可能与搜索输入重叠。以非零环绕规则合并所有孔，再从玻璃自身轮廓扣除。
+    const auto visiblePath = CGPathCreateCopyBySubtractingPath(path, holes, false);
+    mask.path = visiblePath;
+    CGPathRelease(visiblePath);
+    CGPathRelease(holes);
     CGPathRelease(path);
     panel.container.layer.mask = mask;
 #else
@@ -805,16 +810,34 @@ std::optional<double> AppleHudGlass::bottomBarInset() const {
 
 void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &player,
                            const HudGlassSurface &feedback, const QVector<HudGlassSurface> &surfaces,
-                           const QJsonObject &state, Glyphs &glyphs, Host &host) {
+                           const QJsonObject &state, const QRectF &performancePanelBounds,
+                           Glyphs &glyphs, Host &host) {
 #if RHINE_NATIVE_GLASS
     NativeView *target = m_state->target;
     const double scale = CGRectGetHeight(target.bounds) / 1080.;
     const bool dark = state["dark"].toBool();
     const bool reduced = state["reduced"].toBool();
-    updatePanel(m_state->page, page, dark, reduced, false, target, scale, m_state->dpr, glyphs, host,
-                page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
-    updatePanel(m_state->player, player, dark, reduced, true, target, scale, m_state->dpr, glyphs, host);
-    updatePanel(m_state->feedback, feedback, dark, reduced, false, target, scale, m_state->dpr, glyphs, host);
+    // QML 上报窗口逻辑坐标，玻璃的轮廓和输入遮罩使用舞台坐标。
+    const QRectF panelArea = scale > 0.
+                                 ? QRectF(performancePanelBounds.topLeft() / scale,
+                                          performancePanelBounds.size() / scale)
+                                 : QRectF{};
+    const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
+                                   QList<QRectF> regions = {}) {
+        if (!panelArea.isEmpty()) {
+            const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
+            const auto overlap = panelArea.intersected(placedSurface);
+            if (!overlap.isEmpty()) {
+                regions.append(overlap.translated(-placedSurface.topLeft()));
+            }
+        }
+        updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
+                    regions);
+    };
+    updateSurface(m_state->page, page, false,
+                  page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
+    updateSurface(m_state->player, player, true);
+    updateSurface(m_state->feedback, feedback, false);
     size_t count = 0;
     const HudGlassSurface *navigation = nullptr;
     for (const auto &surface : surfaces) {
@@ -825,8 +848,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         if (count == m_state->extras.size()) {
             m_state->extras.emplace_back();
         }
-        updatePanel(m_state->extras[count], surface, dark, reduced, true, target, scale, m_state->dpr, glyphs,
-                    host);
+        updateSurface(m_state->extras[count], surface, true);
         ++count;
     }
     for (size_t index = count; index < m_state->extras.size(); ++index) {
@@ -850,6 +872,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     Q_UNUSED(feedback);
     Q_UNUSED(surfaces);
     Q_UNUSED(state);
+    Q_UNUSED(performancePanelBounds);
     Q_UNUSED(glyphs);
     Q_UNUSED(host);
 #endif

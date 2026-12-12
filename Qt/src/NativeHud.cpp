@@ -170,7 +170,8 @@ QJsonArray NativeHud::ink() const {
 }
 
 QColor NativeHud::glassInsetColor() const {
-    if (m_glassBackend == GlassBackend::None || m_responsive.compact()) {
+    const auto backend = spotlightSearchOpen() ? spotlightGlassBackend() : m_glassBackend;
+    if (backend == GlassBackend::None || (m_responsive.compact() && !spotlightSearchOpen())) {
         return {};
     }
     const auto background = frame["background"].toArray();
@@ -485,6 +486,9 @@ QRectF NativeHud::modalBounds(double width) const {
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
     }
+    if (spotlightSearchOpen()) {
+        return spotlightBounds(width);
+    }
     double modalWidth = std::min(1260.0, width - 100);
     if (modal == "search") {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
@@ -502,13 +506,14 @@ NativeHud::Layout NativeHud::containerLayout(double width) const {
 QRectF NativeHud::detailBounds(double width) const {
     if (m_music->current.value("kind") == "song") {
         const auto left = width * 0.56 - 24;
-        return {left, 260, width - left - 35, 696};
+        const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+        return {left, top, width - left - 35, 956 - top};
     }
     const auto layout = containerLayout(width);
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
-    return desktopSettingsOpen() ? sourceState() : m_responsive.state(sourceState());
+    return desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
 }
 
 QJsonObject NativeHud::sourceState() const {
@@ -524,6 +529,14 @@ QJsonObject NativeHud::sourceState() const {
     auto inputY = bounds.y() + 180;
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
+    const bool spotlight = spotlightSearchOpen();
+    if (spotlight || compactSearchOpen()) {
+        const auto input = spotlight ? spotlightInput(bounds) : compactSearchInput();
+        inputX = input.x();
+        inputY = input.y();
+        inputWidth = input.width();
+        inputHeight = input.height();
+    }
     if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
         const auto layout = containerLayout(width);
         const auto search = CollectionDetailCard::searchBounds(layout.x, layout.width);
@@ -554,6 +567,7 @@ QJsonObject NativeHud::sourceState() const {
     }
     const auto visibleQuery = isPlaylistSearchScoped() ? m_playlistSearchQuery : query;
     const auto inset = glassInsetColor();
+    const auto list = searchViewport(bounds);
     return {
         {"lyricsMode", lyricsMode},
         {"playerModeProgress", m_playerModeMotion.opacity},
@@ -583,10 +597,14 @@ QJsonObject NativeHud::sourceState() const {
         {"inputHeight", inputHeight},
         // QML 手势层与原生结果视口共用同一组舞台坐标。
         {"resultListHasRows", modal == "saved" ? savedRowCount > 0 : modal == "search" && searchRowCount > 0},
-        {"searchListX", bounds.x() + 53},
-        {"searchListY", bounds.y() + ResultListTop},
-        {"searchListWidth", bounds.width() - 106},
-        {"searchListHeight", ResultListBottom - ResultListTop},
+        {"searchListX", list.x()},
+        {"searchListY", list.y()},
+        {"searchListWidth", list.width()},
+        {"searchListHeight", list.height()},
+        {"spotlightSearch", spotlight},
+        {"aggregateSearch", aggregateSearchOpen()},
+        {"compactAggregateSearch", compactSearchOpen()},
+        {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
@@ -623,6 +641,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveTrackList", trackListMode && m_music->archiveViewing() && supportsTrackList()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
+        {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
         {"searchStatus", m_music->sourceMessage(0)},
         {"searchLoading", m_music->searchLoading},
         {"playlistSearchActive", playlistSearchActive},
@@ -923,6 +942,14 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     lastTime = time;
     updateLyricsColors(time);
     m_responsive.setMotion(time, reduced);
+    if (frame["mode"] != "detail" || frame["viewer"].toBool() || compactLayout || lyricsMode ||
+        m_music->current["kind"] != "song") {
+        m_songPageStart = -1;
+        m_songDetailPage = 0;
+        m_songDetailKey.clear();
+        m_songTextViewport = {};
+        m_songTrackViewport = {};
+    }
     if (lyricsMode) {
         m_lyricDisplay.sync(m_music->player.lyrics.document(), m_music->player.current);
     }
@@ -948,6 +975,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
+    if (frame["mode"] == "boot") {
+        playerOverflowBounds.reset();
+        playerOverflowTrigger.reset();
+        playerOverflowPointer.reset();
+    }
     playerSeekRect.reset();
     playerVolumeRect.reset();
     if (!trackListMode || frame["mode"] != "archive" || frame["viewer"].toBool() ||
@@ -957,6 +989,10 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_playerModeMotion.sample(time);
     m_lyricsControlsMotion.sample(time);
+    if (spotlightSearchOpen()) {
+        width = actualStageWidth;
+        updateSpotlightLayout(width, time);
+    }
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }
@@ -988,8 +1024,12 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_glassSeekMotion.sample(time);
         m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
                              nativeBottomBarInset.value_or(0.));
+        if (compactSearchOpen()) {
+            updateSpotlightLayout(actualStageWidth, time);
+        }
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
+            reportArchiveScroll();
             if (modal == "player") {
                 playerPanel(0, 0, width);
             } else if (modal == "discover") {
@@ -997,6 +1037,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             } else if (modal == "settings") {
                 advanceSettingsFlick(time);
                 prepareCompactSettings();
+            } else if (modal == "quality") {
+                qualityPanel(0, 0, width);
             } else if (modal == "audio-cache") {
                 audioCachePanel(0, 0, width);
             } else if (!modal.isEmpty() && modal != "search" && modal != "saved" &&
@@ -1171,6 +1213,13 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     auto mobile = sourceState();
     // 透明主题只提供深色界面：竖屏各页统一按深色取色，避免浅色主题残留时深灰字压深蓝场景。
     mobile["dark"] = dark || mobile["glassCase"].toBool();
+    if (compactSearchOpen()) {
+        const auto viewport = compactSearchViewport();
+        mobile["compactSearchViewport"] = QJsonObject{{"x", viewport.x()}, {"y", viewport.y()},
+                                                       {"width", viewport.width()}, {"height", viewport.height()}};
+        mobile["searchContentHeight"] = m_spotlightLayout.contentHeight;
+        mobile["searchSceneBackdrop"] = frame["mode"] == "archive" && dark && frame["glassCase"].toBool();
+    }
     mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
     if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {
         mobile["nativeBottomBarInset"] = *nativeBottomBarInset;
@@ -1324,7 +1373,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             });
         }
         mobile["resultRows"] = entries;
-    } else if (modal == "search" || modal == "saved") {
+    } else if ((modal == "search" && !compactSearchOpen()) || modal == "saved") {
         QJsonArray entries;
         const int lane = modal == "search" ? 0 : musicCollection;
         const auto values = rows(lane);
@@ -1364,6 +1413,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
+    if (compactSearchOpen()) {
+        drawCompactSearch();
+    }
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }
@@ -1528,6 +1580,10 @@ void NativeHud::navigation(double width) {
             118, 184, "saved");
     control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
 }
+double NativeHud::footerCaptionTop() const {
+    return desktopPlayerTop() - 17. - 10 * (textScale() - 1);
+}
+
 void NativeHud::footer(double width) {
     const double bottom = desktopPlayerTop();
     fill(59, bottom - 13., 5, 5, {119.0 / 255, 123.0 / 255, 96.0 / 255, 1});
@@ -1538,7 +1594,7 @@ void NativeHud::footer(double width) {
     } else if (!m_music->uid.isEmpty()) {
         session = ProviderRegistry::instance().sessionLabel(m_music->provider);
     }
-    const auto captionY = bottom - 17. - 10 * (textScale() - 1);
+    const auto captionY = footerCaptionTop();
     text(session, 75, captionY, 10, "regular", 0.9);
     const auto credit = QStringLiteral("POWERED BY RHINE LAB");
     text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");
@@ -1677,21 +1733,29 @@ void NativeHud::archive(double width) {
             }
         });
         archiveChrome(-42, 64, [&] {
-            if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
-                !trackListMode && modal.isEmpty()) {
-                if (PlatformFeatures::isIPad()) {
-                    archiveTouchGuide();
-                } else {
-                    archiveShortcutGuide(canReturnToPlaying);
-                }
-            }
-            text("TRACK / SELECT", 60, 865, 11);
             const auto number = MusicData::pad(music.libraryIndex() + 1);
             const auto numberSize =
                 std::min({58., 64. / textScale(), 58. * 77 / std::max(1., m_glyphs->width(number, 58))});
-            rollingText("music-number", number, 60, 901.2, numberSize, "regular", 0, true);
-            text("/", 141, 925, 32, "light");
-            text(QString::number(music.libraryTotal()), 172, 932, 22);
+            double lift = 0.;
+            if (frame["glassCase"].toBool()) {
+                // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间。
+                const double counterBottom =
+                    std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
+                lift = std::max(0., counterBottom + 8. - footerCaptionTop());
+            }
+            const double counterTop = 865. - lift;
+            if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
+                !trackListMode && modal.isEmpty()) {
+                if (PlatformFeatures::isIPad()) {
+                    archiveTouchGuide(counterTop);
+                } else {
+                    archiveShortcutGuide(canReturnToPlaying, counterTop);
+                }
+            }
+            text("TRACK / SELECT", 60, counterTop, 11);
+            rollingText("music-number", number, 60, 901.2 - lift, numberSize, "regular", 0, true);
+            text("/", 141, 925 - lift, 32, "light");
+            text(QString::number(music.libraryTotal()), 172, 932 - lift, 22);
         });
     } else {
         archiveChrome(100, 10, [&] { empty(width); });
@@ -1706,7 +1770,11 @@ void NativeHud::archive(double width) {
     }
 }
 
-void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
+namespace {
+constexpr double shortcutGuideKeyHeight = 23.;
+}
+
+void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     const double guideScale = textScale();
     const double rowHeight = 32. * guideScale;
     const QString returnLabel = QStringLiteral("返回正在播放的列表");
@@ -1739,7 +1807,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
     }
     const double keyX = 60. + labelWidth + 18.;
     const int lastRow = 4 + int(playBindings.size()) + (canReturnToPlaying ? 1 : 0);
-    const double firstRowY = 827. - lastRow * rowHeight;
+    const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
         const double right = shortcutGuideRow(firstRowY + index * rowHeight, keyX, label, keys, longPress);
@@ -1766,7 +1834,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
     archiveTutorialClose(guideRight + 8. * guideScale, firstRowY);
 }
 
-void NativeHud::archiveTouchGuide() {
+void NativeHud::archiveTouchGuide(double bottom) {
     struct Row {
         QString label;
         QString gesture;
@@ -1785,7 +1853,7 @@ void NativeHud::archiveTouchGuide() {
     };
     const double unit = textScale();
     const double rowHeight = 32. * unit;
-    const double firstRowY = 827. - 2. * rowHeight;
+    const double firstRowY = bottom - shortcutGuideKeyHeight * unit / 2. - 2. * rowHeight;
     const double keyX = 60. + m_glyphs->width(rows[2].label, 15., "demibold") + 18.;
     double guideRight = keyX;
     double centerY = firstRowY;
@@ -1809,7 +1877,7 @@ void NativeHud::archiveTutorialClose(double x, double centerY) {
 double NativeHud::shortcutGuideRow(double cy, double keyX, const QString &label, const QStringList &keys,
                                    bool longPress, const QString &gestureIcon) {
     const double guideScale = textScale();
-    const double keyHeight = 23. * guideScale;
+    const double keyHeight = shortcutGuideKeyHeight * guideScale;
     const auto color = ink();
     const auto backing = dark ? QJsonArray{.04, .06, .06, .72} : QJsonArray{.98, .97, .94, .85};
     const double top = cy - keyHeight / 2.;

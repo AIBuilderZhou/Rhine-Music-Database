@@ -14,6 +14,11 @@ bool PlatformFeatures::isIPad() {
     return isPad;
 }
 
+bool PlatformFeatures::isIPhone() {
+    static const bool isPhone = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    return isPhone;
+}
+
 bool PlatformFeatures::discRotationAvailable() {
     static const bool available = [UIDevice currentDevice].userInterfaceIdiom != UIUserInterfaceIdiomPhone;
     return available;

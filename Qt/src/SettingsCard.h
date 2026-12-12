@@ -14,7 +14,6 @@ struct RowModel {
     QString title;
     QString label;
     QVector<SettingsSchema::SettingChoice> choices;
-    QString targetValue;
     QString decrementValue;
     QString incrementValue;
     QVector<int> numericValues;

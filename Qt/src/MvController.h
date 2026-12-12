@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QVideoSink>
 #include <QWindow>
+#include <optional>
 
 class MusicPlayer;
 
@@ -127,6 +128,7 @@ class MvController : public QObject {
     Q_INVOKABLE void exitWallpaper();
     Q_INVOKABLE void showSettings();
     Q_INVOKABLE void openWindow();
+    void openTrackVersion(QJsonObject track, QString videoID);
     static qint64 videoPosition(double audioPosition, int offset, qint64 duration);
   signals:
     void changed();
@@ -137,6 +139,13 @@ class MvController : public QObject {
     void desktopGeometryChanged();
 
   private:
+    struct OpenTrack {
+        QJsonObject track;
+        QString videoID;
+        QString audioIdentity;
+    };
+    bool followsAudio() const;
+    void presentWindow(bool trackChanged);
     void refresh(bool force = false, bool bypassCache = false);
     void selectVideo(QJsonObject track, bool bypassCache);
     void resolveVideo(bool bypassCache);
@@ -173,6 +182,7 @@ class MvController : public QObject {
     QJsonObject m_selections;
     QJsonArray m_versions;
     QJsonObject m_videoRequest;
+    std::optional<OpenTrack> m_openTrack;
     QList<int> m_resolutions;
     QVariantList m_spectrum;
     QString m_key, m_mvID, m_title, m_status, m_versionStatus;

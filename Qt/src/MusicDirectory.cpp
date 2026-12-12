@@ -173,7 +173,7 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
     coverImage.clear();
     coverKey.clear();
     detailLoading = false;
-    showDirectoryInfo();
+    showDirectoryInfo(false);
     const auto destination = (selectedLane + 1) % 5;
     next->anchor = destination * 8 + rowMemory[destination];
     selectedPhysical = -1;
@@ -189,7 +189,7 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
         next->albumsMore = false;
         directoryLoading = false;
         if (directoryInfo) {
-            showDirectoryInfo();
+            showDirectoryInfo(false);
         } else if (!next->songs.isEmpty()) {
             choose(next->songs.first().toObject());
         }
@@ -236,14 +236,14 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
                     next->artistSongsPaged = true;
                     next->artistSongsMore = true;
                 }
-                showDirectoryInfo();
+                showDirectoryInfo(false);
                 if (next->artistSongsPaged) {
                     loadDirectoryPage();
                 } else if (next->playArtistWhenLoaded) {
                     playDirectory();
                 }
             } else if (directoryInfo) {
-                showDirectoryInfo();
+                showDirectoryInfo(false);
             } else if (!next->songs.isEmpty()) {
                 next->index = 0;
                 choose(next->songs.first().toObject());
@@ -584,7 +584,7 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explic
         valid(m_directoryGeneration, &m_directoryGeneration));
 }
 
-void MusicLibrary::showDirectoryInfo() {
+void MusicLibrary::showDirectoryInfo(bool refreshPlaylist) {
     if (!directory) {
         return;
     }
@@ -604,13 +604,15 @@ void MusicLibrary::showDirectoryInfo() {
     loadCover(directory->item);
     emit modeRequested("detail");
     changed();
-    loadRestoredArchiveDetails();
+    if (!refreshPlaylist || !refreshArchivePlaylistForUse(false)) {
+        loadRestoredArchiveDetails();
+    }
 }
 
-/** 歌曲详情归位保留当前身份和物理槽位，只有目录资料页需要恢复歌曲选择。 */
-void MusicLibrary::returnToDirectory() {
+/** 返回资料库时保留当前歌曲与物理槽位，旧资料页可沿用目录详情入口。 */
+void MusicLibrary::returnToDirectory(bool allowCollectionDetails) {
     if (directory) {
-        if (!archiveViewing() && directory->item["key"] != "playback:queue") {
+        if (allowCollectionDetails && !archiveViewing() && directory->item["key"] != "playback:queue") {
             if (!directoryInfo) {
                 showDirectoryInfo();
             } else {
@@ -690,7 +692,7 @@ void MusicLibrary::leaveDirectory(bool restore) {
 }
 
 /** 切歌沿用原物理选中与取出顺序，队列外曲目建立可返回的播放队列目录。 */
-void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
+void MusicLibrary::followPlayback(QJsonObject value, bool showDetails, bool trackChanged) {
     if (!showDetails && current.value("key") == value["key"] && current.value("id") == value["id"]) {
         return;
     }
@@ -710,7 +712,7 @@ void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
                         (showDetails || (frame["mode"] == "detail" && (!skipDetailOnSwitch || playingFolder)));
 #endif
     if (detail) {
-        if (selectArchiveSongForDetail(value)) {
+        if (selectArchiveSongForDetail(value, trackChanged)) {
             if (frame["mode"] != "detail") {
                 frame["mode"] = "detail";
                 emit modeRequested("detail");
@@ -728,7 +730,11 @@ void MusicLibrary::followPlayback(QJsonObject value, bool showDetails) {
             return PlaybackQueue::identity(entry.toObject()) == target;
         });
         if (track != songs.cend()) {
-            archiveSelectTrack(int(track - songs.cbegin()), false);
+            const int index = int(track - songs.cbegin());
+            if (trackChanged) {
+                requestArchivePlaybackScroll(m_archiveKey, index);
+            }
+            archiveSelectTrack(index, false);
         }
     }
 }

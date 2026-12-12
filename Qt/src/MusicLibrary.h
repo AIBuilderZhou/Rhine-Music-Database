@@ -60,6 +60,7 @@ class MusicLibrary : public QObject {
         QJsonArray songs;
         bool loading = false;
         int total = -1;
+        QString collection;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();
@@ -101,6 +102,7 @@ class MusicLibrary : public QObject {
     bool archiveBack();
     bool restoreArchiveView();
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
+    bool openSearchCollection(QJsonObject item);
     bool openArchiveSnapshot(QString title, QJsonArray songs, QJsonObject selected, bool play,
                              bool fromDiscovery = false);
     bool openDiscoveredSong(QString title, const QJsonArray &songs, const QJsonObject &song);
@@ -138,6 +140,16 @@ class MusicLibrary : public QObject {
     void choose(QJsonObject value, bool containerDetails = false,
                 std::optional<bool> showDetails = std::nullopt);
     void search(QString text, QString kind = {}, bool more = false);
+    void searchAll(QString text, bool commit = true);
+    void resumePendingSearch();
+    void loadMoreSearch(const QString &tag);
+    bool searchHasMore(const QString &tag) const;
+    bool searchCanRetry() const;
+    QString searchOnlineName() const;
+    QJsonObject searchIndexProgress() const;
+    QList<QJsonObject> cachedSearchPlaylists(const QJsonObject &song) const;
+    quint64 searchPlaylistRevision() const { return m_searchPlaylistRevision; }
+    bool openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId);
     void suggest(QString text);
     void showSource(int lane);
     void selectResult(int index, int lane, bool open = true);
@@ -181,6 +193,9 @@ class MusicLibrary : public QObject {
     bool sourceLoading() const {
         return restoringAccount || searchLoading || personalLoading || sirenCatalogLoading;
     }
+    quint64 selectionGeneration() const {
+        return m_selectionGeneration;
+    }
     QString sourceMessage(int lane) const;
     bool restoringAccount = false;
     bool accountExpired = false;
@@ -216,10 +231,10 @@ class MusicLibrary : public QObject {
     void navigateDirectory(int step, QString axis = {});
     void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
     void setDirectorySort(QString field, bool descending);
-    void showDirectoryInfo();
-    void returnToDirectory();
+    void showDirectoryInfo(bool refreshPlaylist = true);
+    void returnToDirectory(bool allowCollectionDetails = true);
     void leaveDirectory(bool restore = true);
-    void followPlayback(QJsonObject track, bool showDetails = true);
+    void followPlayback(QJsonObject track, bool showDetails = true, bool trackChanged = false);
     bool archiveOverviewActive = false;
     bool followPlaybackDetails = true;
     bool followPlaybackForLyrics = false;
@@ -320,6 +335,7 @@ class MusicLibrary : public QObject {
 
   signals:
     void invalidated();
+    void archivePlaybackScrollRequested();
     void playbackInvalidated();
     void selectionRequested(int index, QJsonObject navigation);
     void modeRequested(QString mode);
@@ -352,6 +368,7 @@ class MusicLibrary : public QObject {
         int sourceLane = 0;
         bool needsRevalidation = false;
         ArchivePlaylistState retryState = ArchivePlaylistState::None;
+        bool refreshing = false;
     };
     bool m_archiveInitialized = false;
     bool m_archiveRefreshScheduled = false;
@@ -388,6 +405,8 @@ class MusicLibrary : public QObject {
         bool cyclic = false;
         bool explicitSelection = false;
         QJsonObject playbackSong;
+        QJsonObject preferredTrack;
+        bool followingPlayback = false;
     };
     std::optional<ArchiveTrackRequest> m_archivePendingTrack;
     QString m_archivePlaybackKey;
@@ -408,20 +427,86 @@ class MusicLibrary : public QObject {
     void advanceArchiveLoads();
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
-                               Change change = Change::General, const QJsonObject &playbackSong = {});
-    bool openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey);
-    bool selectArchiveSongForDetail(const QJsonObject &song);
+                               Change change = Change::General, const QJsonObject &playbackSong = {},
+                               bool followingPlayback = false,
+                               const QJsonObject &previewSong = {});
+    bool openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey,
+                                     const QJsonObject &previewSong = {});
+    void requestArchivePlaybackScroll(const QString &key, int index);
+    bool selectArchiveSongForDetail(const QJsonObject &song, bool followingPlayback = false);
     QString archiveLikedColumn() const;
     QString archivePlaybackSourceColumn() const;
-    bool selectArchivePlaybackTrack(const QString &key, int index);
-    bool selectArchivePlaybackFallback(const QJsonObject &song);
+    bool selectArchivePlaybackTrack(const QString &key, int index, bool followingPlayback);
+    bool selectArchivePlaybackFallback(const QJsonObject &song, bool followingPlayback = false);
     void updateArchiveQueueEntry(ArchiveEntry &entry, const QJsonArray &songs);
     void refreshArchivePlaybackQueue();
     void loadArchiveColumn(const QString &key, bool refresh = false);
     void finishArchiveLoad(const QString &key, quint64 request, MusicReply reply);
     void loadRestoredArchiveDetails();
+    bool refreshArchivePlaylistForUse(bool play, const QJsonObject &preferredTrack = {});
+    void playDirectoryItems(bool includeAllSongSources = false);
     void advanceArchiveTrackPage();
     StorageCoordinator m_storage;
+    struct SearchPage {
+        int offset = 0;
+        bool loading = false;
+        bool more = true;
+        QString error;
+    };
+    struct IndexedCollection {
+        QJsonObject item;
+        QJsonArray songs;
+        QJsonArray ids;
+        int cursor = 0;
+        bool complete = false;
+        bool refresh = false;
+        qint64 retryAt = 0;
+    };
+    bool m_searchAll = false;
+    bool m_searchCommitted = false;
+    int m_searchQueryLimit = 100;
+    std::unique_ptr<MusicApi> m_searchOnlineApi;
+    QHash<QString, SearchPage> m_searchPages;
+    QJsonArray m_searchOnlineMatches;
+    std::array<QJsonArray, 4> m_searchLibraryLanes;
+    QJsonArray m_searchLibraryMatches;
+    void loadSearchPages(const QString &tag, bool retryFailed = false);
+    void refreshSearchLibrary();
+    QJsonArray sirenArtistMatches(const QString &query) const;
+    void mergeSearchResults();
+    void rememberSearch(const QString &query);
+
+    void maintainSearchIndex();
+    void resetSearchIndex();
+    static constexpr int SearchIndexPlaylistPage = 30;
+    static constexpr int IndexDelayMs = 5000;
+    void scheduleSearchIndex(int delay = IndexDelayMs);
+    void advanceSearchIndex();
+    void addSearchCollections(const QJsonArray &items);
+    void refreshSearchCollection(const QJsonObject &item, bool remove = false);
+    void publishSearchIndex();
+    QString m_searchIndexAccount;
+    quint64 m_searchIndexGeneration = 0;
+    QTimer *m_searchIndexTimer = nullptr;
+    bool m_searchIndexBusy = false;
+    bool m_searchIndexPlaylistsPending = false;
+    bool m_searchIndexAlbumsPending = false;
+    int m_searchIndexAlbumOffset = 0;
+    qint64 m_searchPlaylistRetryAt = 0;
+    qint64 m_searchAlbumRetryAt = 0;
+    QHash<QString, IndexedCollection> m_searchCollections;
+    QStringList m_searchCollectionOrder;
+    struct CachedSearchPlaylist {
+        QJsonObject item;
+        QSet<QString> songs;
+    };
+    QHash<QString, CachedSearchPlaylist> m_cachedSearchPlaylists;
+    QMultiHash<QString, QString> m_cachedSongPlaylists;
+    QString m_searchPlaylistScope;
+    quint64 m_searchPlaylistRevision = 0;
+    void syncSearchPlaylistScope();
+    void cacheSearchPlaylist(const QJsonObject &item, const QJsonArray &ids, const QJsonArray &songs = {});
+    void forgetSearchPlaylist(const QJsonObject &item);
     void searchInternal(QString text, QString kind, bool more);
     void setSearchStatus(QString message);
     QString m_searchStatus;

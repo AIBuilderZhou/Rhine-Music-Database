@@ -1043,7 +1043,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.fillPath(shadowPath, QColor(0, 0, 0, 28));
             c.restore();
             c.save();
-            c.setClipPath(shape);
+            c.setClipPath(shape, Qt::IntersectClip);
             c.drawImage(rect, drawImg);
             c.restore();
         }

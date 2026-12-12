@@ -3,11 +3,23 @@
 #include "PlaybackQueueCard.h"
 #include "MusicDiscover.h"
 #include "DiscoverMusicCard.h"
+#include "PlatformFeatures.h"
 #include <algorithm>
 #include <cmath>
 
 bool NativeHud::stopCompactFlick() {
     return m_responsive.stopFlick();
+}
+
+bool NativeHud::compactArchiveScrolling() const {
+    return m_responsive.archiveScrolling();
+}
+
+void NativeHud::reportArchiveScroll() {
+    const double travel = m_responsive.takeArchiveScrollTravel();
+    if (travel != 0.) {
+        emit archiveScrolled(travel);
+    }
 }
 
 void NativeHud::dragCompactScroll(double stageDistance, const QString &discoverRail) {
@@ -26,6 +38,7 @@ void NativeHud::dragCompactScroll(double stageDistance, const QString &discoverR
         revealLyricsControls();
     }
     if (m_responsive.scroll(stageDistance)) {
+        reportArchiveScroll();
         const bool archive = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
         continueCompactScroll(stageDistance, archive);
     }
@@ -47,8 +60,8 @@ void NativeHud::continueCompactScroll(double movement, bool archive) {
     if (modal == "search" && isPlaylistSearchScoped()) {
         ensurePlaylistSearchLoaded();
     } else if (modal == "search" && query.trimmed() == music.keyword && !music.searchLoading &&
-               music.hasMore[0]) {
-        music.loadMoreSource(0);
+               music.searchHasMore(m_searchTag)) {
+        music.loadMoreSearch(m_searchTag);
     } else if (modal == "saved" && !music.sourceLoading() && music.hasMore[musicCollection]) {
         music.loadMoreSource(musicCollection);
     } else if (commentsMode && music.comments.hasMore && !music.comments.loadingMore) {
@@ -91,7 +104,10 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         }
         return;
     }
-    if (m_responsive.compact()) {
+    if (m_responsive.compact() && !spotlightSearchOpen()) {
+        if (compactSearchOpen() && !compactSearchViewport().contains(x, y)) {
+            return;
+        }
         if (lyricsMode && modal.isEmpty() &&
             (delta != 0 || steps.value_or(0) != 0 || distance.value_or(0.) != 0)) {
             revealLyricsControls();
@@ -117,6 +133,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         }
         // 场景滚动走原有三维输入，列表手势只移动自己的固定槽位。
         if ((!archive || listRegion) && m_responsive.scroll(movement)) {
+            reportArchiveScroll();
             continueCompactScroll(movement, archive);
         }
         return;
@@ -130,8 +147,8 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (commentsMode && modal.isEmpty()) {
-        constexpr double top = 452;
-        constexpr double bottom = 944;
+        const double top = commentsListTop();
+        constexpr double bottom = CommentsListBottom;
         if (x < width * 0.56 - 4 || x > width - 55 || y < top || y > bottom) {
             return;
         }
@@ -211,21 +228,16 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             if (closing) {
                 return;
             }
-            const auto bounds = modalBounds(width);
-            y -= motion.offset;
-            const auto inside = x >= bounds.x() + 53 && x <= bounds.right() - 10 &&
-                                y >= bounds.y() + ResultListTop && y <= bounds.y() + ResultListBottom;
-            if (!inside) {
+            const auto viewport = searchViewport(modalBounds(width));
+            if (!viewport.adjusted(0, 0, 16, 0).contains(x, y - motion.offset) || viewport.isEmpty()) {
                 return;
             }
             const auto movement = distance.value_or(step * ResultRowHeight);
-            searchScroll =
-                HudScroll::applyWheel(searchScroll, searchRowCount * ResultRowHeight,
-                                      ResultListBottom - ResultListTop, distance, step, ResultRowHeight);
+            searchScroll = HudScroll::applyWheel(searchScroll, searchContentHeight(),
+                                                 viewport.height(), distance, step, ResultRowHeight);
             // 接近已载入内容末尾时预取下一页；加载标志会阻止连续请求。
-            if (movement > 0 && searchScroll >= searchScrollMaximum() - 160 &&
-                query.trimmed() == music.keyword && !music.searchLoading && music.hasMore[0]) {
-                music.loadMoreSource(0);
+            if (movement > 0) {
+                loadMoreSearchNearEnd();
             }
             return;
         }
@@ -310,6 +322,23 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         return;
     }
     if (frame["mode"] == "detail") {
+        if (PlatformFeatures::PagedSongDetail) {
+            if (!lyricsMode && m_songTextViewport.contains(x, y)) {
+                m_songTextScroll = HudScroll::applyWheel(m_songTextScroll, m_songTextHeight,
+                                                         m_songTextViewport.height(), distance, step, 58.);
+            } else if (!lyricsMode && m_songTrackViewport.contains(x, y)) {
+                constexpr double rowHeight = SongAlbumTrackRowHeight;
+                const auto contentHeight = music.tracks.size() * rowHeight;
+                m_songTrackScroll =
+                    HudScroll::applyWheel(m_songTrackScroll, contentHeight, m_songTrackViewport.height(),
+                                          distance, step, rowHeight);
+                if (distance.value_or(step * rowHeight) > 0) {
+                    const auto last = int((m_songTrackScroll + m_songTrackViewport.height()) / rowHeight);
+                    music.loadTrackPage(last);
+                }
+            }
+            return;
+        }
         // 详情正文与历史列表只按行进，平滑帧不重复请求曲目页。
         if (step == 0) {
             return;

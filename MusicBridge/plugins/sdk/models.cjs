@@ -173,6 +173,9 @@ function checkEntityBase(value, path, kind) {
     checkString(value.id, path + '.id', { min: 1, max: 200 });
     checkString(value.key, path + '.key', { pattern: KEY });
     checkString(value.title, path + '.title', { min: 1, max: 500 });
+    if (kind === 'song') {
+        optionalString(value.translatedTitle, path + '.translatedTitle', { min: 1, max: 500 });
+    }
     checkString(value.artist, path + '.artist', { max: 500 });
     check(Array.isArray(value.artists), path + '.artists', 'expected array');
     check(value.artists.length <= 64, path + '.artists', 'too many artists');

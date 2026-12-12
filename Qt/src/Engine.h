@@ -135,6 +135,7 @@ class Engine : public QObject {
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
+    Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
     bool nativeFullscreenRequested() const;
@@ -154,6 +155,7 @@ class Engine : public QObject {
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
     Q_INVOKABLE void pointer(QString type, double x, double y);
+    Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
     void step(double seconds);
@@ -310,6 +312,7 @@ class Engine : public QObject {
     void localImportRequested(bool folder);
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -318,6 +321,9 @@ class Engine : public QObject {
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
     bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    bool handleSearchShortcut(QEvent &event);
+#endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
     bool archiveInputHit(QPointF point) const;
@@ -348,6 +354,7 @@ class Engine : public QObject {
         int track;
         int target;
         QPointF lastDragPoint = origin;
+        double scrollPosition = 0.;
         double overviewLane = 0;
         bool moving = false;
         bool horizontal = false;
@@ -414,6 +421,7 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
+    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);
@@ -603,11 +611,16 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    struct {
+        std::optional<qint64> pressedAt;
+        std::optional<qint64> lastTapAt;
+    } m_searchShift;
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
 #endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
+    QRectF m_performancePanelBounds;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN

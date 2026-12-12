@@ -1,5 +1,6 @@
 #pragma once
 #include "fg/FgConfig.h"
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -23,7 +24,17 @@ enum class SectionId {
     Project
 };
 enum class SettingKind { Switch, Choice, Stepper, Slider, Action, Link, Custom };
-enum class BindingKind { Preference, HudState, Player, External, Capability, Updater, Action, CustomSection };
+enum class BindingKind {
+    Preference,
+    HudState,
+    Player,
+    External,
+    Capability,
+    Updater,
+    Action,
+    CustomSection,
+    PlaybackPreset
+};
 enum class StorageType {
     None,
     OnOff,
@@ -132,6 +143,8 @@ const SettingDescriptor *find(const QString &id);
 SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context);
+QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value);
+QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context);
 QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context);
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context);

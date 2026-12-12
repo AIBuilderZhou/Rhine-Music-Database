@@ -1,6 +1,7 @@
 #include "MusicLibrary.h"
 #include "storage/RenderCacheStorage.h"
 #include "ProviderRegistry.h"
+#include "PlatformFeatures.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "PlaybackQueue.h"
@@ -13,6 +14,13 @@
 namespace {
 int wrap(int value, int count) {
     return ((value % count) + count) % count;
+}
+
+void keepTrackTranslation(QJsonObject &track, const QJsonObject &previous) {
+    if (track.value("kind") == "song" && track.value("translatedTitle").toString().isEmpty() &&
+        !previous["translatedTitle"].toString().isEmpty()) {
+        track["translatedTitle"] = previous["translatedTitle"];
+    }
 }
 }
 
@@ -148,7 +156,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
                                          PlaybackQueue::identity(current) == PlaybackQueue::identity(track);
         const bool openDetails = !archiveOverviewActive &&
             (followPlaybackForLyrics || (followPlaybackDetails && !skipDetailOnSwitch && !selectedArchiveDisc));
-        followPlayback(track, openDetails);
+        followPlayback(track, openDetails, true);
     });
     connect(this, &MusicLibrary::invalidated, this, [this] {
         if (!m_sourcePlayback || m_sourcePlaybackScheduled) {
@@ -161,6 +169,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         });
     });
     connect(host, &Host::pluginsReloaded, this, &MusicLibrary::reloadPluginState);
+    maintainSearchIndex();
 }
 
 MusicLibrary::~MusicLibrary() = default;
@@ -177,6 +186,12 @@ void MusicLibrary::changed(Change change) {
     if (change == Change::General) {
         invalidateSongLikedCache();
         refreshPlaybackLike();
+    }
+    maintainSearchIndex();
+    if (m_searchAll &&
+        m_searchLibraryLanes != std::array<QJsonArray, 4>{lists[1], lists[2], lists[3], lists[4]}) {
+        refreshSearchLibrary();
+        mergeSearchResults();
     }
     scheduleArchiveRefresh();
     publishChange(change);
@@ -204,8 +219,14 @@ void MusicLibrary::reloadPluginState() {
         switchProvider(fallback.isEmpty() ? QStringLiteral("siren") : fallback);
         return;
     }
+    m_searchAll = false;
+    m_searchPages.clear();
+    resetSearchIndex();
     if (isLocal() || isSiren()) {
         player.refreshQualityPreference();
+        ++m_generation;
+        searchLoading = false;
+        changed();
         return;
     }
 
@@ -413,7 +434,7 @@ QString MusicLibrary::sourceMessage(int lane) const {
         return {};
     }
     if (lane == 0) {
-        if (searchLoading) {
+        if (searchLoading && (!m_searchAll || lists[0].isEmpty())) {
             return QStringLiteral("正在检索音乐，请稍候…");
         }
         if (keyword.isEmpty()) {
@@ -424,6 +445,14 @@ QString MusicLibrary::sourceMessage(int lane) const {
         }
         if (!m_searchStatus.isEmpty()) {
             return m_searchStatus;
+        }
+        if (m_searchAll && isSiren() && lists[0].isEmpty()) {
+            if (sirenCatalogLoading) {
+                return QStringLiteral("正在读取塞壬唱片曲库…");
+            }
+            if (!m_sourceErrors[3].isEmpty()) {
+                return QStringLiteral("塞壬唱片曲库读取失败：") + m_sourceErrors[3];
+            }
         }
         return lists[0].isEmpty() ? QStringLiteral("没有匹配的音乐")
                                   : QStringLiteral("找到 %1 条结果").arg(totals[0]);
@@ -710,6 +739,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
         return;
     }
     current = details.value(input.value("key").toString(), input);
+    keepTrackTranslation(current, input);
     loadCover(current);
     if (isLocal()) {
         detailLoading = false;
@@ -752,6 +782,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
                     return;
                 }
                 auto value = values.at(0).toObject();
+                keepTrackTranslation(value, current);
                 if (value["kind"] == "song") {
                     value["description"] = current.value("description").isUndefined()
                                                ? value["description"]
@@ -824,6 +855,20 @@ void MusicLibrary::setSearchStatus(QString message) {
 }
 
 void MusicLibrary::search(QString text, QString kind, bool more) {
+    if (more && searchKind == "all") {
+        if (m_searchAll) {
+            loadMoreSearch({});
+        } else {
+            searchAll(std::move(text));
+        }
+        return;
+    }
+    if (searchKind == "all") {
+        searchKind = "song";
+        lists[0] = {};
+        searchLoading = false;
+    }
+    m_searchAll = false;
     if (isLocal()) {
         searchLocal(text, kind);
         return;
@@ -923,15 +968,7 @@ void MusicLibrary::searchInternal(QString text, QString kind, bool more) {
         offsets[0] = 0;
         searchCursor = 0;
         hasMore[0] = false;
-        searchHistory.removeAll(query);
-        searchHistory.prepend(query);
-        while (searchHistory.size() > 12) {
-            searchHistory.removeLast();
-        }
-        host->setPreference(
-            "search-history",
-            QString::fromUtf8(
-                QJsonDocument(QJsonArray::fromStringList(searchHistory)).toJson(QJsonDocument::Compact)));
+        rememberSearch(query);
     }
     if (isSiren()) {
         searchSirenLocal(query, searchKind, start, more);
@@ -1207,6 +1244,7 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
 
     // 同一条目仍在当前视图中：原地刷新元数据，避免重置封面、百科或详情加载状态。
     auto updated = targetItem;
+    keepTrackTranslation(updated, current);
     if (current.value("kind") == "song") {
         if (updated.value("wiki").toString().isEmpty() && !current.value("wiki").toString().isEmpty()) {
             updated["wiki"] = current.value("wiki");
@@ -1675,17 +1713,25 @@ void MusicLibrary::loadTrackPage(int start) {
 }
 
 void MusicLibrary::sameAlbum() {
+    const auto song = current;
+    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded ||
+        trackLoad) {
+        return;
+    }
     if (isLocal()) {
-        tracks = local->tracks({{"kind", "album"}, {"id", current.value("albumID")}});
+        tracks = local->tracks({{"kind", "album"}, {"id", song.value("albumID")}});
+        auto cover = song["cover"].toString();
+        for (const auto &track : tracks) {
+            if (!cover.isEmpty()) {
+                break;
+            }
+            cover = track.toObject()["cover"].toString();
+        }
+        current["albumCover"] = cover;
         albumLoaded = true;
         changed();
         return;
     }
-    const auto song = current;
-    if (song["kind"] != "song" || detailLoading || song["albumID"].toString().isEmpty() || albumLoaded) {
-        return;
-    }
-    albumLoaded = true;
     trackLoad = true;
     api.call(
         "detail",
@@ -1693,17 +1739,18 @@ void MusicLibrary::sameAlbum() {
                          song["artist"].toString(), provider)},
         [this](MusicReply result) {
             trackLoad = false;
-            if (result.ok()) {
-                const auto values = result.value.toArray();
-                const auto album = values.at(0).toObject();
+            const auto values = result.value.toArray();
+            const auto album = values.at(0).toObject();
+            if (result.ok() && !album.isEmpty()) {
                 current["description"] = album["description"];
                 current["date"] = album["date"];
+                current["albumCover"] = album["cover"].toString();
                 tracks = values.at(1).toArray();
                 trackIDs = values.at(2).toArray();
                 trackCursor = MusicData::cursor(tracks, trackIDs);
+                albumLoaded = true;
             } else {
-                albumLoaded = false;
-                status = result.error;
+                status = result.ok() ? QStringLiteral("读取失败：专辑资料格式无效") : result.error;
             }
             changed();
         },
@@ -1917,6 +1964,12 @@ MusicLibrary::QueueSource MusicLibrary::directorySource() const {
 
 /** 一键播放 */
 void MusicLibrary::playDirectory(bool includeAllSongSources) {
+    if (!refreshArchivePlaylistForUse(true)) {
+        playDirectoryItems(includeAllSongSources);
+    }
+}
+
+void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
     m_sourcePlayback.reset();
     if (directory && directory->artistSongsPaged && directory->artistSongsMore) {
         directory->playArtistWhenLoaded = true;
