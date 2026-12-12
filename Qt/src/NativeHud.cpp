@@ -1322,13 +1322,14 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["archiveRows"] = archiveItems;
     mobile["archiveRawIndices"] = archiveRawIndices;
     mobile["canPlayArchive"] = !archiveItems.isEmpty() && archiveItems.first().toObject()["kind"] == "song";
-    mobile["archiveShowPlayAll"] = !m_music->archiveSelectionIsPlaybackSource();
+    mobile["archiveIsPlaybackSource"] = m_music->archiveSelectionIsPlaybackSource();
     mobile["archiveCanReturnToPlaybackSource"] = m_music->archiveCanReturnToPlaybackSource();
     mobile["archivePlayEnabled"] = mobile["canPlayArchive"].toBool() || (likedArchive && m_music->hasMore[1]);
     mobile["archiveColumnIndex"] = columnIndex;
     mobile["archiveLiked"] = likedArchive;
     mobile["archivePlaylist"] = mobile["archiveKind"] == "playlist";
     const auto playlistState = m_music->archivePlaylistState();
+    mobile["archiveCanOpenInfo"] = m_music->directory && playlistState == ArchivePlaylistState::None;
     mobile["archivePlaylistMessage"] = archivePlaylistMessage(playlistState);
     mobile["archivePlaylistRetry"] = playlistState == ArchivePlaylistState::RetryableFailure;
     mobile["archivePlayAction"] =

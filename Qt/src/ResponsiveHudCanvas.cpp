@@ -208,6 +208,11 @@ void ResponsiveHudCanvas::rightText(QString v, double right, double y, double si
 QStringList ResponsiveHudCanvas::wrap(QString v, double width, double size, QString weight) {
     return m_glyphs.wrap(v, width, size, weight);
 }
+QRectF ResponsiveHudCanvas::textBounds(QString value, double size, double width, const QString &weight) {
+    const auto bounds = m_glyphs.bounds(fitText(value, size, width, weight), size, weight);
+    return {bounds["x"].toDouble(), bounds["y"].toDouble(),
+            bounds["width"].toDouble(), bounds["height"].toDouble()};
+}
 double ResponsiveHudCanvas::measure(QString v, double size, QString weight) {
     return m_glyphs.width(v, size, weight);
 }

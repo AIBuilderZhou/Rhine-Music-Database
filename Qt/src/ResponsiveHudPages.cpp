@@ -58,11 +58,10 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const bool albumDirectory = s["archiveKind"] == "album";
     const bool hasCollectionTools = playlistDirectory || albumDirectory;
     const bool canSwitch = s["archiveColumnsActive"].toBool();
-    const bool showPlayAll = s["archiveShowPlayAll"].toBool(true);
+    const bool playingSource = s["archiveIsPlaybackSource"].toBool();
     const bool canReturnToPlaying = s["archiveCanReturnToPlaybackSource"].toBool();
     const bool canPlayArchive = s["canPlayArchive"].toBool();
-    const bool showPlay = showPlayAll && (hasCollectionTools || canPlayArchive);
-    const bool showToolbar = !overview && (hasCollectionTools || (canSwitch && (showPlay || canReturnToPlaying)));
+    const bool showToolbar = !overview && (hasCollectionTools || (canSwitch && (canPlayArchive || canReturnToPlaying)));
     m_archiveListY = listTop * c.unit;
     const int index = s["archiveIndex"].toInt(0);
     const int total = s["archiveTotal"].toInt(int(rows.size()));
@@ -95,13 +94,34 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
     c.rightText("AUDIO TERMINAL / RL–004", 370, 29, 7, "regular", c.muted);
     c.fill({23, 58, 347, .6}, c.line);
-    if (overview || canSwitch) {
-        c.text(overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案"),
-               23, titleY, 23, 276, "bold");
-        const auto label = overview ? QStringLiteral("返回") : QStringLiteral("切换");
-        c.fill({324, titleY - 2, 46, 24}, c.ink);
-        c.centered(label, 347, titleY + 10, 10, "demibold", c.paper);
-        c.hit({317, titleY - 12, 60, 44}, overview ? "archive:overview:cancel" : "archive:overview:open", label);
+    const auto drawTitle = [&](double width) {
+        const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");
+        c.text(title, 23, titleY, 23, width, "bold");
+        const auto bounds = c.textBounds(title, 23, width, "bold").translated(23, titleY);
+        if (!overview && hasCollectionTools && s["archiveCanOpenInfo"].toBool()) {
+            c.hit({23, bounds.center().y() - 22, width, 44}, "music:directory-info",
+                  albumDirectory ? "查看专辑详情" : "查看歌单详情");
+        }
+        return bounds;
+    };
+    if (overview || canSwitch || canReturnToPlaying) {
+        const bool showReturn = !overview && canReturnToPlaying;
+        const auto titleBounds = drawTitle(showReturn && canSwitch ? 233. : 276.);
+        const auto headerButton = [&](double x, const QString &label, const QString &action) {
+            const bool alignTitle = !overview && !titleBounds.isEmpty();
+            const double center = alignTitle ? titleBounds.center().y() : titleY + 10;
+            const double height = alignTitle ? titleBounds.height() : 24.;
+            c.fill({x, center - height / 2, 46, height}, c.ink);
+            c.centered(label, x + 23, center, 10, "demibold", c.paper);
+            c.hit({x - 7, center - 22, 60, 44}, action, label);
+        };
+        if (showReturn) {
+            headerButton(canSwitch ? 264 : 324, "返回", "archive:return-playing");
+        }
+        if (overview || canSwitch) {
+            headerButton(324, overview ? "返回" : "切换",
+                         overview ? "archive:overview:cancel" : "archive:overview:open");
+        }
         if (!overview && playlistDirectory && !rows.isEmpty() && !playlistMessage.isEmpty()) {
             if (playlistRetry) {
                 c.button({294, titleY + 26, 76, 44}, QStringLiteral("重试"), "archive:retry-playlist", true);
@@ -117,8 +137,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                 ? 76.
                 : (playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.);
         const double countBadgeX = 370. - countBadgeWidth;
-        c.text(s["archiveName"].toString("音乐档案"), 23, titleY, 23, playlistDirectory ? countBadgeX - 35. : 244,
-               "bold");
+        drawTitle(playlistDirectory ? countBadgeX - 35. : 244.);
         if (showPlaylistStateInHeader && playlistRetry) {
             c.button({countBadgeX, titleY - 10, countBadgeWidth, 40}, QStringLiteral("重试"), "archive:retry-playlist",
                      true);
@@ -127,7 +146,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
             c.centered(countBadge, countBadgeX + countBadgeWidth / 2., titleY + 10, 10, "demibold", c.paper);
         }
     }
-    if (!overview && !showToolbar && showPlayAll && canPlayArchive) {
+    if (!overview && !showToolbar && !playingSource && canPlayArchive) {
         constexpr double playY = 98.;
         c.icon("play", 288, playY, 15);
         c.text("播放全部", 309, playY + 1, 11, 65);
@@ -137,50 +156,32 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         const double actionHeight = appleGlass ? 48. : 54.;
         constexpr double actionGap = 6.;
         const double actionTop = listTop - (appleGlass ? 60. : 68.);
-        const double playWidth = canReturnToPlaying && hasCollectionTools ? 105. : 161.;
-        double actionX = 20.;
-        if (showPlay) {
-            const bool playEnabled = s["archivePlayEnabled"].toBool();
-            const auto playAction = playEnabled ? s["archivePlayAction"].toString() : QString();
-            c.actionButton({actionX, actionTop, playWidth, actionHeight}, "play", "播放全部", playAction,
-                           playEnabled, false, playEnabled);
-            actionX += playWidth + actionGap;
+        constexpr double playWidth = 161.;
+        constexpr double actionX = 20. + playWidth + actionGap;
+        const bool playEnabled = !playingSource && s["archivePlayEnabled"].toBool();
+        c.actionButton({20, actionTop, playWidth, actionHeight}, "play", "播放全部",
+                       s["archivePlayAction"].toString(), playEnabled, false, playEnabled);
+        const auto sortField = s["archiveSort"].toString();
+        QString sortLabel = QStringLiteral("默认");
+        if (sortField == "reverse") {
+            sortLabel = QStringLiteral("倒序");
+        } else if (sortField == "title") {
+            sortLabel = QStringLiteral("歌名");
+        } else if (sortField == "artist") {
+            sortLabel = QStringLiteral("歌手");
+        } else if (sortField == "album") {
+            sortLabel = QStringLiteral("专辑");
         }
-        if (canReturnToPlaying) {
-            constexpr double returnWidth = 116.;
-            c.button({actionX, actionTop, returnWidth, actionHeight}, "返回播放列表", "archive:return-playing");
-            actionX += returnWidth + actionGap;
+        if (sortField != "none" && sortField != "reverse" && s["archiveSortDescending"].toBool()) {
+            sortLabel += QStringLiteral("↓");
         }
-        if (hasCollectionTools) {
-            const auto sortField = s["archiveSort"].toString();
-            QString sortLabel = QStringLiteral("默认");
-            if (sortField == "reverse") {
-                sortLabel = QStringLiteral("倒序");
-            } else if (sortField == "title") {
-                sortLabel = QStringLiteral("歌名");
-            } else if (sortField == "artist") {
-                sortLabel = QStringLiteral("歌手");
-            } else if (sortField == "album") {
-                sortLabel = QStringLiteral("专辑");
-            }
-            if (sortField != "none" && sortField != "reverse" && s["archiveSortDescending"].toBool()) {
-                sortLabel += QStringLiteral("↓");
-            }
-            const double sideWidth = (373. - actionX - actionGap) / 2.;
-            const QRectF searchBounds(actionX, actionTop, sideWidth, actionHeight);
-            const auto sortBounds = searchBounds.translated(sideWidth + actionGap, 0);
-            if (canReturnToPlaying) {
-                c.button(searchBounds, "搜索", "mobile:playlist-search");
-                c.button(sortBounds, sortLabel, "mobile:playlist-sort", false, sortField != "none");
-            } else {
-                c.actionButton(searchBounds, "search", "搜索", "mobile:playlist-search");
-                c.actionButton(sortBounds, "sort", sortLabel, "mobile:playlist-sort", false, sortField != "none");
-            }
-        }
+        const double sideWidth = (373. - actionX - actionGap) / 2.;
+        const QRectF searchBounds(actionX, actionTop, sideWidth, actionHeight);
+        const auto sortBounds = searchBounds.translated(sideWidth + actionGap, 0);
+        c.actionButton(searchBounds, "search", "搜索", "mobile:playlist-search", false, false, hasCollectionTools);
+        c.actionButton(sortBounds, "sort", sortLabel, "mobile:playlist-sort", false, sortField != "none",
+                       hasCollectionTools);
     } else if (!overview) {
-        if (canReturnToPlaying) {
-            c.button({204, 120., 169, 30}, "返回正在播放的列表", "archive:return-playing");
-        }
         const double trackLabelY = listTop - 18.;
         c.text("上下滑动浏览 / TRACK INDEX", 23, trackLabelY, 8, 270, "regular", c.muted);
         c.rightText(total > 0 ? MusicData::pad(std::max(0, index + 1)) + " / " + QString::number(total)
@@ -237,6 +238,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         highlight[3] = .14;
         c.fill({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight);
         c.fill({20, slotY + 2, 2, ArchiveRowHeight - 4}, c.amber);
+        if (rows.at(slot).toObject()["kind"] != "playlist") {
+            c.icon("right", 350, slotY + (ArchiveRowHeight - 16) / 2, 16, c.ink);
+        }
     } else if (overview) {
         c.text(QStringLiteral("暂无专辑或歌单"), 23, listTop + 18, 13, 347, "demibold", c.muted);
     } else if (!playlistMessage.isEmpty()) {
@@ -267,9 +271,6 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.text(MusicData::pad(row + 1), 27, y + 19, 8, 23, "regular", numberColor);
         c.text(item["title"].toString(), 56, y + 14, current ? 18 : 14,
                item["kind"] == "playlist" ? 224 : 290, current ? "demibold" : "regular", color);
-        if (current && item["kind"] != "playlist") {
-            c.icon("right", 359, y + 16, 16, c.ink);
-        }
         const double hitTop = std::max(y, listTop);
         const double hitBottom = std::min(y + ArchiveRowHeight, c.contentBottom);
         if (hitBottom - hitTop > 4) {

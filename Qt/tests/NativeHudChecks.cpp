@@ -4777,6 +4777,14 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
         qCritical() << "Unexpected archive actions or missing queue button in the player bar";
         return false;
     }
+    hud.draw(frame, 760., 10.05);
+    if (!hasHudText(hud, "播放全部") || hasAction(hud.hits, "mobile:play-archive") || hasAction(hud.hits, returnToPlaying) ||
+        !hasAction(hud.hits, directoryInfo) || !hasAction(hud.hits, "mobile:playlist-search") ||
+        !hasAction(hud.hits, "mobile:playlist-sort")) {
+        qCritical() << "Playing collection must retain a disabled Play All in the compact toolbar";
+        return false;
+    }
+    hud.draw(frame, 1920, 10.08);
     hud.action(getHit(hud.hits, "player:open")["action"].toString());
     hud.draw(frame, 1920, 10.1);
     if (hud.modal != "player" || !hasAction(hud.hits, "player:queue:0") || !music.archiveSelectionIsPlaybackSource()) {
@@ -4839,7 +4847,9 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     const auto search = getHit(hud.hits, "mobile:playlist-search");
     const auto sort = getHit(hud.hits, "mobile:playlist-sort");
     const auto listTop = hud.state()["archiveListY"].toDouble();
-    if (play.isEmpty() || back.isEmpty() || search.isEmpty() || sort.isEmpty() || play["y"] != back["y"] ||
+    if (play.isEmpty() || back.isEmpty() || search.isEmpty() || sort.isEmpty() ||
+        back["y"].toDouble() >= play["y"].toDouble() || back["x"].toDouble() >= 317. * 760. / 393. ||
+        back["y"] != getHit(hud.hits, "archive:overview:open")["y"] ||
         play["y"] != search["y"] || play["y"] != sort["y"] ||
         listTop - play["y"].toDouble() > 68. * 760. / 393. + .01 ||
         play["y"].toDouble() + play["height"].toDouble() >= listTop) {
@@ -4922,6 +4932,16 @@ bool checkDesktopArchivePlaybackActions(Host &host, Glyphs &glyphs, const QJsonO
     if (!music.openArchiveSnapshot("Other collection", {playing, browsing, otherTrack}, browsing, false)) {
         return false;
     }
+    hud.draw(frame, 760., 14.7);
+    mode.clear();
+    hud.action(getHit(hud.hits, directoryInfo)["action"].toString());
+    if (!music.directoryInfo || music.current["title"] != "Other collection" ||
+        mode != "detail" || playbackStarts != 0 || music.player.current["id"] != playing["id"]) {
+        qCritical() << "Compact archive title failed to open the browsed playlist without changing playback";
+        return false;
+    }
+    music.returnToDirectory();
+    mode.clear();
     hud.draw(frame, 1920, 14.8);
     const auto browsingInfo = getHit(hud.hits, directoryInfo);
     hud.action(browsingInfo["action"].toString());
@@ -5355,7 +5375,8 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
         // 页头操作按钮是固定控件，其余控件必须在 138 pt 以下。
         const bool headerControl = action == "mobile:play-archive" || action == "column-prev" ||
                                    action == "column-next" || action == "archive:overview:open" ||
-                                   action == "archive:overview:cancel";
+                                   action == "archive:overview:cancel" || action == "archive:return-playing" ||
+                                   action == "music:directory-info";
         if (hit["y"].toDouble() < 138 * width / 393 && !headerControl) {
             qCritical() << "Unexpected control above the mobile header" << action;
             return false;
