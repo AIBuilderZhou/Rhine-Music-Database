@@ -447,7 +447,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "saved"}.contains(modal);
+        QStringList{"search", "discover", "settings", "saved", "quality"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);

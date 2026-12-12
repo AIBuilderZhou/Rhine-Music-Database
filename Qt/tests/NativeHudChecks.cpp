@@ -6630,6 +6630,30 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
             return false;
         }
     }
+    hud.reduced = false;
+    hud.action("quality:open");
+    hud.draw(detail, width, ++time);
+    hud.draw(detail, width, time + .23);
+    const double entering = hudTextOpacity(hud.commands, "播放音质");
+    if (entering <= 0. || entering >= 1. || !hud.hits.isEmpty()) {
+        qCritical() << "Portrait quality did not fade in" << entering;
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    const double leaving = hudTextOpacity(hud.commands, "播放音质");
+    if (leaving <= 0. || std::abs(entering + leaving - 1.) > .001 || !hud.hits.isEmpty()) {
+        qCritical() << "Portrait quality did not fade out" << leaving;
+        return false;
+    }
+    hud.draw(detail, width, ++time);
+    if (hasHudText(hud, "播放音质") || !hasAction(hud.hits, "quality:open")) {
+        qCritical() << "Quality transition did not restore player input";
+        return false;
+    }
+    hud.reduced = true;
     hud.action("quality:open");
     hud.draw(detail, 900, ++time);
     if (hasAction(hud.hits, "quality:set:standard")) {
