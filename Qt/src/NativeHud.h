@@ -96,6 +96,7 @@ class NativeHud : public QObject {
         return m_verticalCollections;
     }
     GlobalShortcuts *shortcuts = nullptr;
+    bool escapeExitsFullscreen = false;
     void key(QString key, bool command, bool fromGamepad = false);
     void wheel(double x, double y, double delta, std::optional<int> steps = std::nullopt,
                std::optional<double> distance = std::nullopt);

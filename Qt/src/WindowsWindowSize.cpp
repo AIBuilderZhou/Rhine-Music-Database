@@ -2,6 +2,7 @@
 
 #include "AppStorage.h"
 
+#include <QCursor>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QScreen>
@@ -31,6 +32,14 @@ class WindowSizeTracker final : public QObject {
         connect(window, &QWindow::windowStateChanged, this, &WindowSizeTracker::rememberState);
         window->installEventFilter(this);
         rememberState(window->windowState());
+    }
+
+    void rememberPlacement(const QScreen &screen, const QRect &geometry) {
+        m_normalSize = geometry.size();
+        m_offset = geometry.topLeft() - screen.availableGeometry().topLeft();
+        m_screenName = screen.name();
+        m_dirty = true;
+        m_saveTimer.start();
     }
 
   protected:
@@ -73,11 +82,7 @@ class WindowSizeTracker final : public QObject {
         if (!screen || !m_window->isVisible() || !isNormalWindow() || m_window->size().isEmpty()) {
             return;
         }
-        m_normalSize = m_window->size();
-        m_offset = m_window->position() - screen->availableGeometry().topLeft();
-        m_screenName = screen->name();
-        m_dirty = true;
-        m_saveTimer.start();
+        rememberPlacement(*screen, m_window->geometry());
     }
 
     bool isNormalWindow() const {
@@ -133,18 +138,57 @@ WindowsWindowSize::Placement WindowsWindowSize::restore(QSize defaultSize) {
     if (!screen) {
         return {size.expandedTo(minimumSize), std::nullopt, maximized};
     }
-    const auto work = screen->availableGeometry();
-    const auto restored = size.expandedTo(minimumSize).boundedTo(work.size().expandedTo(minimumSize));
     const auto savedOffset = settings.value(QLatin1String(positionKey));
-    if (!savedOffset.canConvert<QPoint>()) {
-        return {restored, std::nullopt, maximized};
+    const bool hasPosition = savedOffset.canConvert<QPoint>();
+    std::optional<QPoint> offset;
+    if (hasPosition && screen->name() == savedScreen) {
+        offset = savedOffset.toPoint();
     }
-    const int maxX = std::max(0, work.width() - restored.width());
-    const int maxY = std::max(0, work.height() - restored.height());
-    const auto offset = screen->name() == savedScreen ? savedOffset.toPoint() : QPoint(maxX / 2, maxY / 2);
-    return {restored,
-            work.topLeft() + QPoint(std::clamp(offset.x(), 0, maxX), std::clamp(offset.y(), 0, maxY)),
-            maximized};
+    const auto rect = fitToWorkArea(size, screen->availableGeometry(), offset);
+    return {rect.size(), hasPosition ? std::optional{rect.topLeft()} : std::nullopt, maximized};
+}
+
+QRect WindowsWindowSize::fitToWorkArea(QSize size, const QRect &work, std::optional<QPoint> offset) {
+    size = size.boundedTo(work.size()).expandedTo(minimumSize);
+    const int maxX = std::max(0, work.width() - size.width());
+    const int maxY = std::max(0, work.height() - size.height());
+    const QPoint pos = offset.value_or(QPoint(maxX / 2, maxY / 2));
+    return {work.topLeft() + QPoint(std::clamp(pos.x(), 0, maxX), std::clamp(pos.y(), 0, maxY)), size};
+}
+
+void WindowsWindowSize::moveToScreen(QWindow &window, QScreen &target) {
+    // 先移动普通窗口，确保还原时仍留在目标屏。Qt 的工作区已是逻辑坐标。
+    const bool maximized = window.visibility() == QWindow::Maximized;
+    if (maximized) {
+        window.showNormal();
+    }
+    const auto geometry = fitToWorkArea(window.size(), target.availableGeometry());
+    window.setScreen(&target);
+    window.setGeometry(geometry);
+    // Qt 可能在重新最大化或全屏后才派发 Move，届时跟踪器会忽略非普通窗口的位置。
+    for (auto *child : window.children()) {
+        if (auto *tracker = dynamic_cast<WindowSizeTracker *>(child)) {
+            tracker->rememberPlacement(target, geometry);
+            break;
+        }
+    }
+    if (maximized) {
+        window.showMaximized();
+    }
+}
+
+void WindowsWindowSize::dragFromFullscreen(QWindow &window) {
+    const QPoint cursor = QCursor::pos();
+    const double fraction = std::clamp(double(cursor.x() - window.x()) / std::max(1, window.width()), 0., 1.);
+    window.showNormal();
+    // 保持指针在标题栏的相对位置，再交给系统处理跨屏、贴靠和拖动结束。
+    if (auto *screen = QGuiApplication::screenAt(cursor)) {
+        const auto work = screen->availableGeometry();
+        const int width = std::min(window.width(), work.width());
+        const QPoint offset = cursor - work.topLeft() - QPoint(qRound(width * fraction), 16);
+        window.setGeometry(fitToWorkArea(window.size(), work, offset));
+    }
+    window.startSystemMove();
 }
 
 void WindowsWindowSize::track(QWindow *window, bool startMaximized) {

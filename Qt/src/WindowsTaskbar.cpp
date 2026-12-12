@@ -871,10 +871,15 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             ScreenToClient(m_handle, &point);
             const auto dpr = m_window->devicePixelRatio();
             const QPointF logical(point.x / dpr, point.y / dpr);
-            if (logical.y() >= 5 && logical.y() < 32 && logical.x() >= 5 &&
-                logical.x() < m_window->width() - 132) {
-                *result = HTCAPTION;
-                return true;
+            if (logical.y() >= 0 && logical.y() < 32) {
+                // WindowChrome 的三个窗口按钮及多屏时的换屏按钮各占 44 个逻辑像素。
+                const int buttons = QGuiApplication::screens().size() > 1 ? 4 : 3;
+                const int border = IsZoomed(m_handle) ? 0 : 5;
+                if (logical.y() >= border && logical.x() >= border &&
+                    logical.x() < m_window->width() - 44 * buttons) {
+                    *result = HTCAPTION;
+                    return true;
+                }
             }
         }
     }

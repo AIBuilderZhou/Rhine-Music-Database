@@ -3046,7 +3046,8 @@ bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content)
         hud.draw(detail, 1920, time);
         for (const auto &value : hud.commands) {
             const auto cmd = value.toArray();
-            if (cmd[0] == "text" && cmd[2] == 60 && cmd[3] == 845) {
+            // ID 随播放栏和页脚上下移动，用左列的大字号定位。
+            if (cmd[0] == "text" && cmd[2] == 60 && cmd[4] == 37 * hud.textScale()) {
                 return cmd[1].toString();
             }
         }
@@ -10040,26 +10041,13 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
         music.frame = frame;
         music.selectedLane = 1;
         music.changed();
-        // 移动端非桌面资料库模式保留独立的“喜欢的歌曲”栏目。
-        if (!music.laneVisible(1) || !music.sourceOrder().contains(1) || music.selectedLane != 1) {
-            qCritical() << "Mobile layout hid the standalone favorites source" << provider << nativeMarker;
+        // 横竖屏共用同一份资料库，插件已提供喜欢歌单时不再生成重复入口。
+        const bool showGenerated = nativeMarker.isEmpty();
+        if (music.laneVisible(1) != showGenerated || music.sourceOrder().contains(1) != showGenerated ||
+            !music.laneVisible(2) || music.selectedLane != 1) {
+            qCritical() << "Unexpected favorites sources" << provider << nativeMarker;
             return false;
         }
-        {
-            const double mobileWidth = 393. * 1080 / 852;
-            NativeHud hud(&host, &glyphs, &music, {});
-            hud.reduced = true;
-            hud.draw(frame, mobileWidth, 1.);
-            hud.action("saved");
-            hud.draw(frame, mobileWidth, 2.);
-            if (!hasAction(hud.hits, "music:collection:1") ||
-                !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Mobile saved view missed standalone favorites navigation" << provider
-                            << nativeMarker;
-                return false;
-            }
-        }
-        const bool showGenerated = nativeMarker.isEmpty();
         music.refreshArchive();
         const auto columns = music.archiveColumns();
         const auto hasColumn = [&](const QString &key) {
@@ -10072,15 +10060,18 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
             qCritical() << "Unexpected favorites columns" << provider << nativeMarker;
             return false;
         }
-        {
-            NativeHud hud(&host, &glyphs, &music, {});
-            hud.reduced = true;
-            hud.draw(frame, 1920., 1.);
-            hud.action("saved");
-            hud.draw(frame, 1920., 2.);
+        constexpr double portrait = 393. * 1080 / 852;
+        NativeHud hud(&host, &glyphs, &music, {});
+        hud.reduced = true;
+        hud.draw(frame, portrait, 1.);
+        hud.action("saved");
+        double time = 2.;
+        for (const double width : {portrait, 1920., portrait}) {
+            hud.draw(frame, width, time++);
             if (hasAction(hud.hits, "music:collection:1") != showGenerated ||
-                !hasAction(hud.hits, "music:collection:2")) {
-                qCritical() << "Unexpected desktop favorites navigation" << provider << nativeMarker;
+                !hasAction(hud.hits, "music:collection:2") || !music.laneVisible(hud.musicCollection)) {
+                qCritical() << "Unexpected favorites navigation after layout change" << provider
+                            << nativeMarker << width;
                 return false;
             }
         }

@@ -9,6 +9,70 @@
 #include <algorithm>
 #include <windows.h>
 
+namespace {
+bool checkMovedPlacement(QWindow &window, QScreen &target, bool maximized) {
+    const auto expected = WindowsWindowSize::fitToWorkArea(window.size(), target.availableGeometry());
+    if (maximized) {
+        window.showMaximized();
+    }
+    WindowsWindowSize::moveToScreen(window, target);
+    if (!maximized) {
+        // Engine restores fullscreen before Qt has delivered the queued move.
+        window.showFullScreen();
+    }
+    QCoreApplication::processEvents();
+    window.hide();
+    const auto saved = WindowsWindowSize::restore(QSize(1280, 720));
+    if (saved.maximized != maximized || saved.size != expected.size() ||
+        saved.position != expected.topLeft() ||
+        AppStorage::settings().value("window/normal-screen").toString() != target.name()) {
+        qCritical() << "Screen switch saved stale placement" << expected << saved.maximized
+                    << saved.position.value_or(QPoint()) << saved.size;
+        return false;
+    }
+    return true;
+}
+
+int checkScreenSwitch() {
+    const auto screens = QGuiApplication::screens();
+    if (screens.size() != 2) {
+        qCritical() << "Expected two simulated displays";
+        return 1;
+    }
+    QWindow window;
+    window.setFlags(Qt::Window | Qt::FramelessWindowHint);
+    window.setScreen(screens.first());
+    window.setGeometry(QRect(screens.first()->availableGeometry().topLeft(), QSize(1280, 720)));
+    window.show();
+    QCoreApplication::processEvents();
+    for (const bool maximized : {false, true}) {
+        for (auto *target : {screens.last(), screens.first()}) {
+            if (maximized) {
+                window.showMaximized();
+            }
+            WindowsWindowSize::moveToScreen(window, *target);
+            QCoreApplication::processEvents();
+            if (window.screen() != target || (window.visibility() == QWindow::Maximized) != maximized) {
+                qCritical() << "Screen switch lost the requested state" << target << window.visibility();
+                return 1;
+            }
+            window.showNormal();
+            QCoreApplication::processEvents();
+            if (window.screen() != target || !target->availableGeometry().contains(window.geometry())) {
+                qCritical() << "Restored geometry escaped the target screen" << target << window.geometry();
+                return 1;
+            }
+        }
+    }
+    if (!AppStorage::settings().allKeys().isEmpty()) {
+        qCritical() << "Moving an untracked window changed the saved placement";
+        return 1;
+    }
+    WindowsWindowSize::track(&window);
+    return checkMovedPlacement(window, *screens.last(), true) ? 0 : 1;
+}
+}
+
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QTemporaryDir directory;
@@ -16,8 +80,19 @@ int main(int argc, char **argv) {
         qCritical() << "Could not isolate window placement settings";
         return 1;
     }
+    if (app.arguments().contains("--screen-switch")) {
+        return checkScreenSwitch();
+    }
 
     QWindow window;
+    if (WindowsWindowSize::fitToWorkArea({1280, 720}, {1920, -420, 1080, 1872}) !=
+            QRect(1920, 156, 1080, 720) ||
+        WindowsWindowSize::fitToWorkArea({720, 1280}, {-1707, 0, 1707, 912}) != QRect(-1214, 0, 720, 912) ||
+        WindowsWindowSize::fitToWorkArea({360, 600}, {1920, -420, 1080, 1872}, QPoint(950, -12)) !=
+            QRect(2640, -420, 360, 600)) {
+        qCritical() << "Cross-screen bounds must account for negative origins and the taskbar";
+        return 1;
+    }
     window.setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
                     Qt::WindowMinMaxButtonsHint);
     const auto workArea = window.screen()->availableGeometry();
@@ -99,6 +174,15 @@ int main(int argc, char **argv) {
     if (!placement.maximized || placement.size != normalSize || placement.position != normalPosition) {
         qCritical() << "Reopening maximized overwrote the saved normal geometry";
         return 1;
+    }
+    // Recenter on the same display so even single-monitor Windows runs exercise a pending Move.
+    for (const bool maximized : {false, true}) {
+        reopened.showNormal();
+        reopened.setGeometry(QRect(normalPosition, normalSize));
+        QCoreApplication::processEvents();
+        if (!checkMovedPlacement(reopened, *reopened.screen(), maximized)) {
+            return 1;
+        }
     }
     return 0;
 }

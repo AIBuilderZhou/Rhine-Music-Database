@@ -1,15 +1,18 @@
 #include "WindowsTaskbar.h"
 #include "AppIdentity.h"
 #include "Engine.h"
+#include "MusicData.h"
 #include "WindowsWindowSize.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
+#include <algorithm>
 #include <dwmapi.h>
 #include <functional>
 #include <vector>
@@ -48,7 +51,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
     window.setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
                     Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
-    window.resize(480, 320);
+    window.resize(360, 600);
     // 主程序在窗口显示前绑定，让任务栏样式在 Explorer 创建按钮前就生效。
     engine.setWindow(&window);
     taskbar.bindWindow(&window);
@@ -435,13 +438,18 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
-    const auto titleHit = [&] {
+    const auto titleHit = [&](int x = 20, int y = 16) {
         const auto dpr = window.devicePixelRatio();
-        POINT point{qRound(20 * dpr), qRound(16 * dpr)};
+        POINT point{qRound(x * dpr), qRound(y * dpr)};
         ClientToScreen(hwnd, &point);
         return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
     };
     check(titleHit() == HTCAPTION, "custom title bar uses native window movement");
+    check(titleHit(window.width() - 66) != HTCAPTION, "window buttons remain clickable");
+    const auto screens = QGuiApplication::screens();
+    if (screens.size() > 1) {
+        check(titleHit(window.width() - 154) != HTCAPTION, "screen switch stays outside the drag area");
+    }
 
     const auto normalGeometry = window.geometry();
     MONITORINFO monitor{sizeof(MONITORINFO)};
@@ -459,6 +467,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                 window.showMaximized();
                 check(waitFor([&] { return IsZoomed(hwnd) && clientMatches(monitor.rcWork); }),
                       "maximized client area excludes the taskbar");
+                check(titleHit(20, 1) == HTCAPTION, "maximized title bar is draggable from the top edge");
             }
             engine.toggleFullscreen();
             check(waitFor([&] {
@@ -467,7 +476,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                   maximized ? "fullscreen from maximized covers the monitor"
                             : "fullscreen from a normal window covers the monitor");
             check(titleHit() != HTCAPTION, "fullscreen client area does not act as a title bar");
-            engine.toggleFullscreen();
+            check(engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {}), "Esc exits fullscreen");
             check(waitFor([&] {
                       if (engine.nativeFullscreenRequested()) {
                           return false;
@@ -484,6 +493,49 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         }
         window.showNormal();
     }
+    auto *target = screens.at((screens.indexOf(window.screen()) + 1) % screens.size());
+    engine.toggleFullscreen();
+    engine.action("window:next-screen");
+    check(waitFor([&] {
+              return window.screen() == target && engine.nativeFullscreenRequested() &&
+                     reinterpret_cast<HWND>(window.winId()) == hwnd;
+          }),
+          "switching displays preserves fullscreen and the native handle, including a single-screen no-op");
+    // 让 Esc 在还原窗口后有可执行的资料库操作，验证一次长按只会退出全屏。
+    auto &music = engine.app->music;
+    auto &hud = engine.app->hud;
+    music.refreshArchive();
+    auto playing = MusicData::item("song", "51", "Playing");
+    auto browsing = MusicData::item("song", "52", "Browsing");
+    playing["provider"] = music.provider;
+    browsing["provider"] = music.provider;
+    check(music.openArchiveSnapshot("Playing collection", {playing}, playing, true, true) &&
+              music.openArchiveSnapshot("Other collection", {browsing}, browsing, false),
+          "archive has a separate playback source");
+    const auto guideShows = [&](const QString &label) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+            const auto cmd = value.toArray();
+            return cmd[0] == "text" && cmd[1] == label;
+        });
+    };
+    const QJsonObject archive{{"mode", "archive"}, {"selected", 0}, {"detail", 1}};
+    hud.draw(archive, 1920, 10.);
+    check(guideShows("Esc") && guideShows("退出全屏") && !guideShows("返回正在播放的列表"),
+          "the fullscreen archive guide shows the active Escape action");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {});
+    check(waitFor([&] {
+              return window.visibility() == QWindow::Windowed && window.screen() == target &&
+                     target->availableGeometry().contains(window.geometry().center());
+          }),
+          "exiting fullscreen keeps the window on the target display");
+    hud.draw(archive, 1920, 10.5);
+    check(guideShows("Esc") && guideShows("返回正在播放的列表") && !guideShows("退出全屏"),
+          "the windowed archive guide restores the return shortcut");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {}, true);
+    check(music.current["id"] == browsing["id"], "holding Escape does not leave the browsing collection");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {});
+    check(music.archiveSelectionIsPlaybackSource() && music.current["id"] == playing["id"],
+          "a fresh Escape returns to the playback source");
     const auto handle = window.winId();
     window.hide();
     window.show();
