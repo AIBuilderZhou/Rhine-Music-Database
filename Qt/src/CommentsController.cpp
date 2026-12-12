@@ -107,8 +107,8 @@ QString CommentsController::compactCount(int value) {
     return text + QStringLiteral(" 万");
 }
 
-CommentsController::CommentsController(Host *host, QObject *parent)
-    : QObject(parent), m_host(host), m_api(host) {
+CommentsController::CommentsController(Host *host, QObject *parent, bool preloadAvatars)
+    : QObject(parent), m_host(host), m_api(host), m_preloadAvatars(preloadAvatars) {
 }
 
 MusicApi::Valid CommentsController::valid(quint64 generation) {
@@ -242,15 +242,18 @@ QJsonObject CommentsController::normalizeComment(const QJsonObject &raw) const {
     return item;
 }
 
-void CommentsController::load(const QJsonObject &track, bool retry) {
+void CommentsController::load(const QJsonObject &track, bool retry, const QString &sortOverride) {
     const auto key = trackKey(track);
     if (key.isEmpty() || track["kind"] != "song") {
         return;
     }
-    if (key == m_trackKey && !retry && status != "error" && status != "empty" && status != "idle") {
+    const bool sameTrack = key == m_trackKey;
+    const auto requestedSort = sortOverride == "hot" || sortOverride == "new" ? sortOverride : sort;
+    if (sameTrack && !retry && requestedSort == sort && status != "error" && status != "empty" &&
+        status != "idle") {
         return;
     }
-    const bool sameTrack = key == m_trackKey;
+    sort = requestedSort;
     const auto provider = track["provider"].toString();
     const auto commentProvider = commentsProvider(provider);
     if (commentProvider.isEmpty()) {
@@ -451,7 +454,9 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
         }
         seen.insert(id);
         items.append(item);
-        ensureAvatar(item["avatarUrl"].toString());
+        if (m_preloadAvatars) {
+            ensureAvatar(item["avatarUrl"].toString());
+        }
     }
     ++m_pages;
     const auto reportedTotal =
@@ -467,6 +472,27 @@ void CommentsController::applyPage(const QJsonObject &body, bool first) {
     status = items.isEmpty() ? "empty" : "ready";
     message.clear();
     emit changed();
+}
+
+QString CommentsController::hotExcerpt(const QJsonObject &track,
+                                       const std::function<bool(const QString &)> &fits) const {
+    if (sort != "hot" || status != "ready" || m_trackKey != trackKey(track)) {
+        return {};
+    }
+    QString hottest;
+    int likes = 0;
+    for (const auto &item : items) {
+        const auto count = item["likedCount"].toInt();
+        if (!hottest.isEmpty() && count <= likes) {
+            continue;
+        }
+        const auto text = item["content"].toString().simplified();
+        if (!text.isEmpty() && (!fits || fits(text))) {
+            hottest = text;
+            likes = count;
+        }
+    }
+    return hottest;
 }
 
 void CommentsController::failFirstPage(const QString &error) {

@@ -1033,6 +1033,7 @@ int main(int argc, char **argv) {
     MvController mv(&backend->host, &backend->app->music.player);
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
+    QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
     std::unique_ptr<QObject> mvWindow;
     std::unique_ptr<QObject> mvWallpaper;
     const auto initializeMvWindows = [&] {

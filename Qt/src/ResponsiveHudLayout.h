@@ -86,6 +86,12 @@ class ResponsiveHudLayout {
         m_settings = std::move(page);
     }
     QRectF settingsViewport() const;
+    QRectF searchArea() const;
+    double unit() const { return m_unit; }
+    double touchHeight() const { return m_settingsTouchSize * m_unit; }
+    double searchOffset() const { return m_scroll * m_unit; }
+    void resetSearchScroll();
+    void revealSearchRow(double top, double bottom, double viewportHeight);
     std::optional<double> settingsScroll() const {
         return m_settings ? std::optional{m_settings->model.scroll} : std::nullopt;
     }

@@ -48,7 +48,8 @@ QJsonObject MusicApi::safeFailure(const QJsonObject &body, bool includePrevious)
 }
 
 /** SDK 数据适配运行在 Node 内；原生业务只接收 Qt JSON 值，不创建脚本值或 Promise。 */
-void MusicApi::call(QString operation, QJsonArray arguments, Reply callback, Valid valid, bool bypassCache) {
+void MusicApi::call(QString operation, QJsonArray arguments, Reply callback, Valid valid, bool bypassCache,
+                    Cache cache) {
     if (provider == "local") {
         if (valid()) {
             callback({{}, QStringLiteral("本地模式不提供在线平台操作"), {}});
@@ -58,6 +59,9 @@ void MusicApi::call(QString operation, QJsonArray arguments, Reply callback, Val
     QJsonObject parameters{{"args", arguments}};
     if (bypassCache) {
         parameters.insert(QStringLiteral("_bypassCache"), true);
+    }
+    if (cache == Cache::SearchIndex) {
+        parameters.insert(QStringLiteral("_searchIndexCache"), true);
     }
     send("/native/" + provider + "/" + operation, parameters, true, std::move(callback), std::move(valid),
          {200});

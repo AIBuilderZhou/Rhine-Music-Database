@@ -173,7 +173,7 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
     coverImage.clear();
     coverKey.clear();
     detailLoading = false;
-    showDirectoryInfo();
+    showDirectoryInfo(false);
     const auto destination = (selectedLane + 1) % 5;
     next->anchor = destination * 8 + rowMemory[destination];
     selectedPhysical = -1;
@@ -189,7 +189,7 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
         next->albumsMore = false;
         directoryLoading = false;
         if (directoryInfo) {
-            showDirectoryInfo();
+            showDirectoryInfo(false);
         } else if (!next->songs.isEmpty()) {
             choose(next->songs.first().toObject());
         }
@@ -236,14 +236,14 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
                     next->artistSongsPaged = true;
                     next->artistSongsMore = true;
                 }
-                showDirectoryInfo();
+                showDirectoryInfo(false);
                 if (next->artistSongsPaged) {
                     loadDirectoryPage();
                 } else if (next->playArtistWhenLoaded) {
                     playDirectory();
                 }
             } else if (directoryInfo) {
-                showDirectoryInfo();
+                showDirectoryInfo(false);
             } else if (!next->songs.isEmpty()) {
                 next->index = 0;
                 choose(next->songs.first().toObject());
@@ -584,7 +584,7 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explic
         valid(m_directoryGeneration, &m_directoryGeneration));
 }
 
-void MusicLibrary::showDirectoryInfo() {
+void MusicLibrary::showDirectoryInfo(bool refreshPlaylist) {
     if (!directory) {
         return;
     }
@@ -604,7 +604,9 @@ void MusicLibrary::showDirectoryInfo() {
     loadCover(directory->item);
     emit modeRequested("detail");
     changed();
-    loadRestoredArchiveDetails();
+    if (!refreshPlaylist || !refreshArchivePlaylistForUse(false)) {
+        loadRestoredArchiveDetails();
+    }
 }
 
 /** 歌曲详情归位保留当前身份和物理槽位，只有目录资料页需要恢复歌曲选择。 */

@@ -311,6 +311,7 @@ class Engine : public QObject {
     void localImportRequested(bool folder);
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -319,6 +320,9 @@ class Engine : public QObject {
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
     bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    bool handleSearchShortcut(QEvent &event);
+#endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
     bool archiveInputHit(QPointF point) const;
@@ -416,6 +420,7 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
+    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);
@@ -605,6 +610,10 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    struct {
+        std::optional<qint64> pressedAt;
+        std::optional<qint64> lastTapAt;
+    } m_searchShift;
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
 #endif

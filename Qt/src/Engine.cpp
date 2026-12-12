@@ -41,6 +41,7 @@
 #include <QGuiApplication>
 #include <QStyleHints>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QQuickWindow>
@@ -58,6 +59,9 @@ constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
 constexpr int ArchiveSwipePlaybackDelayMs = 160;
 constexpr double ArchiveTrackDragPitch = 52.;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr qint64 SearchShiftIntervalMs = 450;
+#endif
 
 #ifdef Q_OS_WIN
 bool waitingForBootGeometry(const QJsonObject &frame) {
@@ -142,6 +146,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
     });
     connect(&app->hud, &NativeHud::mvRequested, this, &Engine::mvRequested);
+    connect(&app->hud, &NativeHud::songMvRequested, this, &Engine::songMvRequested);
 #ifdef Q_OS_DARWIN
     renderConfiguration.initialize([this](const QString &key) { return host.preference(key); });
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
@@ -380,7 +385,60 @@ bool equivalent(const QByteArray &a, const QByteArray &b) {
     return true;
 }
 }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+bool Engine::handleSearchShortcut(QEvent &event) {
+    const auto type = event.type();
+    if (type == QEvent::WindowDeactivate || type == QEvent::FocusOut || type == QEvent::MouseButtonPress) {
+        m_searchShift = {};
+    }
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease && type != QEvent::ShortcutOverride) {
+        return false;
+    }
+    const auto &key = static_cast<const QKeyEvent &>(event);
+    if (key.key() != Qt::Key_Shift || (key.modifiers() & ~Qt::ShiftModifier)) {
+        m_searchShift = {};
+        return false;
+    }
+    if (type == QEvent::ShortcutOverride || key.isAutoRepeat()) {
+        return false;
+    }
+    const auto now = clock.elapsed();
+    if (type == QEvent::KeyPress) {
+        if (m_searchShift.pressedAt) {
+            m_searchShift = {};
+        } else {
+            m_searchShift.pressedAt = now;
+        }
+        return false;
+    }
+    // 等 Shift 完全点按结束，组合键和长按都不会打开搜索。
+    const auto pressedAt = std::exchange(m_searchShift.pressedAt, std::nullopt);
+    if (!pressedAt || now - *pressedAt > SearchShiftIntervalMs) {
+        m_searchShift = {};
+        return false;
+    }
+    if (!m_searchShift.lastTapAt || now - *m_searchShift.lastTapAt > SearchShiftIntervalMs) {
+        m_searchShift.lastTapAt = now;
+        return false;
+    }
+    m_searchShift = {};
+    if (scene.mode() == "boot" || scene.viewerOpen()) {
+        return false;
+    }
+    if (!app->hud.aggregateSearchOpen() || app->hud.closing) {
+        action(QStringLiteral("search"));
+    }
+    event.accept();
+    return true;
+}
+#endif
+
 bool Engine::eventFilter(QObject *watched, QEvent *event) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (watched == m_window && handleSearchShortcut(*event)) {
+        return true;
+    }
+#endif
 #if !RHINE_MOBILE
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove ||
         event->type() == QEvent::Drop) {
@@ -902,12 +960,16 @@ bool Engine::compactLayout() const {
     // 与 ResponsiveHudLayout 的 1080 舞台宽阈值一致。
     return m_width > 0 && m_height > 0 && m_width < m_height;
 }
+bool Engine::compactSearchBackdrop() const {
+    return compactLayout() && scene.mode() == "archive" && !scene.viewerOpen() && scene.glassCase() &&
+           app->hud.dark && app->hud.aggregateSearchOpen();
+}
 bool Engine::compactSceneObscured() const {
     if (scene.mode() == "boot" || scene.viewerOpen()) {
         return false;
     }
     const auto &hud = app->hud;
-    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
+    return (!hud.modal.isEmpty() && !compactSearchBackdrop()) || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -920,7 +982,9 @@ bool Engine::compactScenePaused() const {
     return canReuseFrozenScene() || (layer == SceneLayer::Hidden && compactSceneObscured());
 }
 bool Engine::canReuseFrozenScene() const {
-    return m_hasFrozenScene && scene.mode() == "detail" && !scene.viewerOpen() &&
+    const bool search = compactSearchBackdrop() && m_frame.value("mode") == "archive" &&
+                        m_frame.value("glassCase").toBool();
+    return m_hasFrozenScene && (search || scene.mode() == "detail") && !scene.viewerOpen() &&
            scene.selection() == m_frame.value("selected").toInt() && !m_sceneViewportDirty &&
            scene.themeSettled() && app->hud.dark == m_sceneDark &&
            app->music.current.value("key") == m_current.value("key");
@@ -1270,6 +1334,11 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (m_window != window) {
+        m_searchShift = {};
+    }
+#endif
 #ifdef Q_OS_WIN
     if (m_window && m_window != window) {
         disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
@@ -1520,7 +1589,7 @@ void Engine::searchAccepted(QString text, int modifiers) {
     if (modifiers & Qt::ControlModifier) {
         key("Enter", true);
     } else {
-        app->hud.setQuery(text, true);
+        app->hud.submitSearchAndPlay(text);
         wake();
     }
 }
@@ -2597,9 +2666,14 @@ void Engine::step(double seconds) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (scene.glassCase() && m_renderWindow) {
+#ifdef Q_OS_MACOS
+    const bool spotlightGlass = app->hud.spotlightSearchOpen();
+#else
+    constexpr bool spotlightGlass = false;
+#endif
+    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+        if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }
@@ -2796,8 +2870,14 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        if (lyricsCoverScene || (!compactSong && !compactHome)) {
+        const bool searchBackdrop = compactSearchBackdrop();
+        if (lyricsCoverScene || (!searchBackdrop && !compactSong && !compactHome)) {
             layer = SceneLayer::Hidden;
+        } else if (searchBackdrop) {
+            // 检索期间保留最后一帧唱片柜，让列表更新无需持续渲染 3D。
+            if (scene.themeSettled()) {
+                layer = SceneLayer::Frozen;
+            }
         } else if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
@@ -3741,6 +3821,70 @@ int Engine::selfTest() {
         qCritical() << "Desktop archive Enter shortcuts or custom binding failed";
     }
     ok &= archiveShortcuts;
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto checkSearchShortcut = [&] {
+        QWindow window;
+        Engine probe(root(), true);
+        probe.setWindow(&window);
+        probe.scene.setMode("archive");
+        window.installEventFilter(&probe);
+        auto &hud = probe.app->hud;
+        const auto key = [&](QEvent::Type type, Qt::Key code = Qt::Key_Shift,
+                             Qt::KeyboardModifiers modifiers = Qt::ShiftModifier, bool repeat = false) {
+            QKeyEvent event(type, code, modifiers, {}, repeat);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        const auto tap = [&] {
+            key(QEvent::KeyPress);
+            key(QEvent::KeyRelease);
+        };
+
+        tap();
+        key(QEvent::KeyPress);
+        key(QEvent::ShortcutOverride, Qt::Key_Tab);
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier, true);
+        probe.m_searchShift.pressedAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty() || probe.m_searchShift.lastTapAt) {
+            return false;
+        }
+        tap();
+        probe.m_searchShift.lastTapAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&window, &deactivate);
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyRelease);
+        if (!hud.spotlightSearchOpen() || hud.closing) {
+            return false;
+        }
+        hud.query = "Already editing";
+        tap();
+        tap();
+        return hud.spotlightSearchOpen() && hud.query == "Already editing" && !hud.closing;
+    };
+    const bool searchShortcut = checkSearchShortcut();
+    if (!searchShortcut) {
+        qCritical() << "Double Shift did not open Spotlight or interrupted normal keyboard input";
+    }
+    ok &= searchShortcut;
+#endif
 
     const auto hotSpineCache = [&] {
         if (!spineCacheStorage.isValid() || !AppStorage::initializePortable(spineCacheStorage.path()).isEmpty()) {

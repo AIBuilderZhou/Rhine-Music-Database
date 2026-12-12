@@ -60,6 +60,23 @@ double ResponsiveHudLayout::glassFooterHeight() const {
     return m_nativeBottomBarInset > 0. ? m_nativeBottomBarInset / m_unit : GlassFooterHeight;
 }
 
+QRectF ResponsiveHudLayout::searchArea() const {
+    const auto footer = m_appleGlass ? glassFooterHeight() : BottomGestureInset + MiniPlayerNavigationHeight;
+    return {20. * m_unit, 130. * m_unit, 353. * m_unit, std::max(0., m_height - footer - 130.) * m_unit};
+}
+
+void ResponsiveHudLayout::resetSearchScroll() {
+    stopFlick();
+    m_scroll = 0.;
+}
+
+void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double viewportHeight) {
+    stopFlick();
+    const auto offset = searchOffset();
+    const auto visible = std::clamp(offset, std::min(top, bottom - viewportHeight), top);
+    m_scroll = std::clamp(visible / m_unit, 0., m_maximum);
+}
+
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
@@ -192,6 +209,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.contentBottom = m_height - BottomGestureInset - bottomInset;
     }
     const bool terminalPage = modal == "discover" || modal == "search";
+    const bool aggregateSearch = source["compactAggregateSearch"].toBool();
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
@@ -205,7 +223,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.line = {204. / 255., 206. / 255., 192. / 255., 1.};
             c.amber = {213. / 255., 163. / 255., 72. / 255., 1.};
         }
-        c.fill({0, 0, 393, m_height}, c.paper);
+        if (aggregateSearch && source["searchSceneBackdrop"].toBool()) {
+            auto tint = c.paper;
+            tint[3] = .84;
+            c.fill({0, 0, 393, m_height}, tint);
+        } else {
+            c.fill({0, 0, 393, m_height}, c.paper);
+        }
     }
     QString title = modal == "player"           ? "播放队列"
                     : modal == "audio-cache"    ? "本地缓存"
@@ -313,7 +337,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (m_settings) {
         settings(c, source);
     } else {
-        const double contentTop = terminalPage ? 130
+        const auto searchViewport = source["compactSearchViewport"].toObject();
+        const double contentTop = aggregateSearch ? searchViewport["y"].toDouble() / m_unit
+                                  : terminalPage ? 130
                                   : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
                                   : lyric      ? lyricsTop
                                                : 158;
@@ -328,6 +354,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             end = pluginDetailPage(c, source);
         } else if (modal == "plugin-install") {
             end = pluginInstallPage(c, source);
+        } else if (aggregateSearch) {
+            end = contentTop + source["searchContentHeight"].toDouble() / m_unit;
         } else if (modal == "search" || modal == "saved") {
             end = library(c, source);
         } else if (comments) {
@@ -360,9 +388,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             end = y + m_scroll + 20;
         }
         c.endContent();
-        m_maximum = std::max(0., end - c.interactionBottom());
+        const auto interactionBottom = aggregateSearch
+            ? contentTop + searchViewport["height"].toDouble() / m_unit : c.interactionBottom();
+        m_maximum = std::max(0., end - interactionBottom);
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
-        if (!songPage) {
+        if (aggregateSearch) {
+            c.field("compactScrollRect", {searchViewport["x"].toDouble() / m_unit, contentTop,
+                searchViewport["width"].toDouble() / m_unit, searchViewport["height"].toDouble() / m_unit});
+        } else if (!songPage) {
             c.field("compactScrollRect",
                     {0, contentTop, 393, std::max(0., c.interactionBottom() - contentTop)});
         } else if (lyric && !m_songOptionsExpanded && playerModeProgress > .001) {
@@ -662,14 +695,18 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     for (const auto &name : {"playerBounds", "seek", "volume"}) {
         s[name] = m_fields.contains(name) ? m_fields.value(name) : QJsonValue(QJsonValue::Null);
     }
-    s["searchListWidth"] = 0;
-    s["searchListHeight"] = 0;
     s["settingsSearchRect"] = s["modal"] == "settings" && m_fields.contains("settingsSearch")
                                   ? m_fields.value("settingsSearch")
                                   : QJsonValue(QJsonValue::Null);
     s["settingsScrollRect"] = s["modal"] == "settings" && m_fields.contains("settingsScroll")
                                    ? m_fields.value("settingsScroll")
                                    : QJsonValue(QJsonValue::Null);
+    if (s["compactAggregateSearch"].toBool()) {
+        s["compactInputVisible"] = true;
+        return s;
+    }
+    s["searchListWidth"] = 0;
+    s["searchListHeight"] = 0;
     auto input = m_fields.value("input").toObject();
     if (input.isEmpty()) {
         for (const auto &name : {"account", "captcha", "submit"}) {

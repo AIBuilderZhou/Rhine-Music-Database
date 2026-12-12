@@ -9,6 +9,7 @@
 #include "HudGlassSurface.h"
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
+#include "PlatformFeatures.h"
 #include "SettingsSchema.h"
 #include "SleepTimerController.h"
 #include "UiMotion.h"
@@ -45,6 +46,9 @@ class NativeHud : public QObject {
         int index = -1;
         QJsonObject value;
         QVector<int> indices;
+        QString spotlightKey;
+        double spotlightTop = 0.;
+        bool playlistMatch = false;
     };
     struct Layout {
         double left = 40;
@@ -108,6 +112,10 @@ class NativeHud : public QObject {
     void pageResults(int direction);
     // 重新测量设置页内容高度；会话恢复和展开下拉前必须调用。
     void refreshSettingsLayout();
+    void submitSearchAndPlay(QString value);
+    bool spotlightSearchOpen() const;
+    bool aggregateSearchOpen() const;
+    bool compactSearchOpen() const;
     void setSettingsSearch(const QString &text);
     bool stopSettingsFlick();
     void dragSettings(double stageDistance);
@@ -154,7 +162,7 @@ class NativeHud : public QObject {
     }
     /// 同专辑曲目列表当前像素偏移，供回归测试校验拖动与翻页。
     double albumScrollOffset() const {
-        return albumScrollPx;
+        return m_songTrackViewport.isEmpty() ? albumScrollPx : m_songTrackScroll;
     }
     QRectF bodyScrollThumb() const {
         return m_bodyScrollThumb;
@@ -260,6 +268,18 @@ class NativeHud : public QObject {
     static constexpr int AlbumTrackRowCount = 5;
     int trackOffset = 0;
     int bodyOffset = 0;
+    QString m_songDetailKey;
+    int m_songDetailPage = 0;
+    int m_songPageDirection = 1;
+    double m_songPageStart = -1;
+    static constexpr double SongPageDuration = 0.22;
+    QRectF m_songTextViewport;
+    double m_songTextHeight = 0;
+    double m_songTextScroll = 0;
+    QRectF m_songTrackViewport;
+    double m_songTrackScroll = 0;
+    static constexpr double SongAlbumTrackRowHeight = 46.;
+    static constexpr double CommentsListBottom = 944.;
     int queueOffset = 0;
     int audioCacheOffset = 0;
     // 设置沿用原舞台坐标与行高，只在固定标题下滚动内容。
@@ -360,6 +380,7 @@ class NativeHud : public QObject {
     void localImportRequested(bool folder);
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
     void archiveScrolled(double travel);
@@ -409,6 +430,11 @@ class NativeHud : public QObject {
     QString m_secretKeys;
     // 首屏不足一屏时自动补页，记录上次自动补页后的条数，避免空页循环请求。
     int m_searchAutoFillSize = -1;
+    QString m_searchTag;
+    std::optional<quint64> m_pendingSearchPlay;
+    QJsonArray searchTags() const;
+    bool playSearchResult(const QJsonObject &selected, bool play);
+    void finishSearchPlay();
     int m_savedAutoFillSize = -1;
     std::optional<Page> m_page;
     QString m_trackListScope;
@@ -453,6 +479,7 @@ class NativeHud : public QObject {
     DiscoverArtwork *m_collectionArtwork = nullptr;
     QJsonArray m_collectionCoverTracks;
     QString m_collectionTrackCover;
+    DiscoverArtwork *m_songAlbumArtwork = nullptr;
     DiscoverArtwork *m_queueArtwork = nullptr;
     DiscoverArtwork *m_audioCacheArtwork = nullptr;
     QString m_discoverScrollScope;
@@ -550,6 +577,13 @@ class NativeHud : public QObject {
     void modalBody(double x, double y, double usable);
     bool m_modalControls = false;
     LyricPronunciation::Display m_lyricDisplay;
+    MusicApi m_songOverviewApi;
+    CommentsController *m_songCommentPreview = nullptr;
+    QString m_songOverviewScope;
+    QString m_songOverviewVideo;
+    QString m_songOverviewPoster;
+    bool m_songOverviewNeedsAlbum = false;
+    bool m_songOverviewAlbumRequested = false;
     QJsonObject m_lyricsDocument;
     QJsonObject m_lyricsColors;
     QJsonObject m_lyricsColorFrom;
@@ -640,8 +674,19 @@ class NativeHud : public QObject {
     QJsonArray glassInsetFill() const;
     QJsonArray glassAccent(const QJsonArray &fallback) const;
     void albumTrackList(double x, double width);
+    void songDetailTabs(double x, double width, bool comments, bool album);
+    void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
+    void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
+    void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
+    QString songOverviewScope(const QJsonObject &track) const;
+    void prepareSongOverview(const QJsonObject &track);
+    void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,
+                               const MusicApi::Valid &valid);
+    void loadSongCommentPreview(const QJsonObject &track);
+    void songAlbumPanel(double x, double width);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);
+    double commentsListTop() const;
     QString body() const;
     void container(double width, double opacity);
     void viewer(double width);
@@ -665,14 +710,48 @@ class NativeHud : public QObject {
     void ensureSavedFilled();
     // 检索面板按工具条、结果列表和页脚拆分，外框几何仍由弹窗宿主决定。
     void searchPanel(double x, double y, double width);
+    struct SpotlightLayout {
+        double height = 88.;
+        double resultsTop = 88.;
+        double contentHeight = 0.;
+        QJsonObject progress;
+        bool retryOnline = false;
+        QJsonArray tags;
+        QVector<QRectF> tagAreas;
+    };
+    SpotlightLayout m_spotlightLayout;
+    QString m_spotlightSelection;
+    std::optional<UiMotion::ReelCurve> m_spotlightReveal;
+    void updateSpotlightLayout(double stageWidth, double time);
+    QRectF spotlightBounds(double stageWidth) const;
+    QRectF spotlightInput(const QRectF &bounds) const;
+    QRectF searchViewport(const QRectF &bounds) const;
+    GlassBackend spotlightGlassBackend() const;
+    void drawSpotlight(double width);
+    void spotlightToolbar(const QRectF &bounds);
+    void spotlightResultList(const QRectF &viewport);
+    QRectF compactSearchInput() const;
+    QRectF compactSearchViewport() const;
+    void drawCompactSearch();
+    double searchResultRowHeight(bool playlistMatch) const;
+    static constexpr double SpotlightPlaylistRowHeight = 44.;
+    double spotlightContentHeight(const QVector<Row> &values) const;
+    static QString spotlightResultAction(const Row &row);
+    int spotlightSelectedRow(const QVector<Row> &values) const;
+    void moveSpotlightSelection(int step);
+    bool activateSpotlightSelection();
+    void selectSearchTag(QString id);
+    void cycleSearchTag(bool backwards);
     void searchToolbar(double x, double y, double width);
     void searchResultList(double x, double y, double width);
     void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,
                        const QString &coverKey = {});
-    void searchTitle(const QString &title, const QString &query, double x, double y, double size,
-                     double width);
+    double searchTitle(const QString &title, const QString &query, double x, double y, double size,
+                       double width, const QString &weight = "demibold", const QJsonArray &underline = {});
     void searchFooter(double x, double y, double width);
     double searchScrollMaximum() const;
+    double searchContentHeight() const;
+    void loadMoreSearchNearEnd();
     void resetResultViews();
     void ensureSearchFilled();
     void discoverPanel(double x, double y, double width, bool glass = false);
