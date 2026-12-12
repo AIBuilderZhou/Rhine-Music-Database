@@ -3046,7 +3046,8 @@ bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content)
         hud.draw(detail, 1920, time);
         for (const auto &value : hud.commands) {
             const auto cmd = value.toArray();
-            if (cmd[0] == "text" && cmd[2] == 60 && cmd[3] == 845) {
+            // ID 随播放栏和页脚上下移动，用左列的大字号定位。
+            if (cmd[0] == "text" && cmd[2] == 60 && cmd[4] == 37 * hud.textScale()) {
                 return cmd[1].toString();
             }
         }
