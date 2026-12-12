@@ -197,8 +197,8 @@ QJsonArray NativeHud::glassAccent(const QJsonArray &fallback) const {
     if (!frame["glassCase"].toBool()) {
         return fallback;
     }
-    return dark ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
-                : QJsonArray{34. / 255., 102. / 255., 190. / 255., 1.};
+    // 透明主题只提供深色界面，始终使用冰空蓝强调色。
+    return {110. / 255., 180. / 255., 255. / 255., 1};
 }
 void NativeHud::op(QJsonArray command) {
     if (!m_contentSink) {
@@ -922,8 +922,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     glassQueueFeedbackSurface = {};
     glassSurfaces = {};
     const bool landscapeGlass = !compactLayout && actualStageWidth > 1080.;
-    const bool compactGlass = compactLayout && dark && frame["mode"] != "boot" &&
-                              glassBackend == GlassBackend::Apple;
+    const bool compactGlass = compactLayout && (dark || frame["glassCase"].toBool()) &&
+                              frame["mode"] != "boot" && glassBackend == GlassBackend::Apple;
     m_glassBackend = frame["glassCase"].toBool() && (landscapeGlass || compactGlass)
                          ? glassBackend : GlassBackend::None;
     m_frostedPagePainted = false;
@@ -1143,7 +1143,7 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const double left = std::clamp(anchorX - (compact ? 24. : width / 2), 12., maxLeft);
     const double tip = std::clamp(anchorX - left, 12., width - 12.);
-    const bool compactGlass = compact && dark && frame["glassCase"].toBool();
+    const bool compactGlass = compact && frame["glassCase"].toBool();
     QColor foregroundColor = QColor::fromRgb(dark ? 0xECEEE2 : 0x222A25);
     if (compactGlass) {
         foregroundColor = QColor::fromRgb(0xECF1F8);
@@ -1211,6 +1211,8 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         commentsMode = false;
     }
     auto mobile = sourceState();
+    // 透明主题只提供深色界面：竖屏各页统一按深色取色，避免浅色主题残留时深灰字压深蓝场景。
+    mobile["dark"] = dark || mobile["glassCase"].toBool();
     if (compactSearchOpen()) {
         const auto viewport = compactSearchViewport();
         mobile["compactSearchViewport"] = QJsonObject{{"x", viewport.x()}, {"y", viewport.y()},

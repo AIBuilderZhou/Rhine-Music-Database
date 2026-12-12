@@ -168,7 +168,7 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.currentIndex = player.queue.indexOf(player.current);
     model.offset = queueOffset;
     model.playing = player.state["playing"].toBool();
-    model.dark = dark;
+    model.dark = dark || frame["glassCase"].toBool();
     model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
     PlaybackQueueCard::Canvas canvas;
