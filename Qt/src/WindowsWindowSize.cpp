@@ -34,6 +34,14 @@ class WindowSizeTracker final : public QObject {
         rememberState(window->windowState());
     }
 
+    void rememberPlacement(const QScreen &screen, const QRect &geometry) {
+        m_normalSize = geometry.size();
+        m_offset = geometry.topLeft() - screen.availableGeometry().topLeft();
+        m_screenName = screen.name();
+        m_dirty = true;
+        m_saveTimer.start();
+    }
+
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
@@ -74,11 +82,7 @@ class WindowSizeTracker final : public QObject {
         if (!screen || !m_window->isVisible() || !isNormalWindow() || m_window->size().isEmpty()) {
             return;
         }
-        m_normalSize = m_window->size();
-        m_offset = m_window->position() - screen->availableGeometry().topLeft();
-        m_screenName = screen->name();
-        m_dirty = true;
-        m_saveTimer.start();
+        rememberPlacement(*screen, m_window->geometry());
     }
 
     bool isNormalWindow() const {
@@ -161,6 +165,13 @@ void WindowsWindowSize::moveToScreen(QWindow &window, QScreen &target) {
     const auto geometry = fitToWorkArea(window.size(), target.availableGeometry());
     window.setScreen(&target);
     window.setGeometry(geometry);
+    // Qt 可能在重新最大化或全屏后才派发 Move，届时跟踪器会忽略非普通窗口的位置。
+    for (auto *child : window.children()) {
+        if (auto *tracker = dynamic_cast<WindowSizeTracker *>(child)) {
+            tracker->rememberPlacement(target, geometry);
+            break;
+        }
+    }
     if (maximized) {
         window.showMaximized();
     }

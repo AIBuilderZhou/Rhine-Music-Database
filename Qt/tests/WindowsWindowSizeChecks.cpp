@@ -10,6 +10,29 @@
 #include <windows.h>
 
 namespace {
+bool checkMovedPlacement(QWindow &window, QScreen &target, bool maximized) {
+    const auto expected = WindowsWindowSize::fitToWorkArea(window.size(), target.availableGeometry());
+    if (maximized) {
+        window.showMaximized();
+    }
+    WindowsWindowSize::moveToScreen(window, target);
+    if (!maximized) {
+        // Engine restores fullscreen before Qt has delivered the queued move.
+        window.showFullScreen();
+    }
+    QCoreApplication::processEvents();
+    window.hide();
+    const auto saved = WindowsWindowSize::restore(QSize(1280, 720));
+    if (saved.maximized != maximized || saved.size != expected.size() ||
+        saved.position != expected.topLeft() ||
+        AppStorage::settings().value("window/normal-screen").toString() != target.name()) {
+        qCritical() << "Screen switch saved stale placement" << expected << saved.maximized
+                    << saved.position.value_or(QPoint()) << saved.size;
+        return false;
+    }
+    return true;
+}
+
 int checkScreenSwitch() {
     const auto screens = QGuiApplication::screens();
     if (screens.size() != 2) {
@@ -41,19 +64,24 @@ int checkScreenSwitch() {
             }
         }
     }
-    return 0;
+    if (!AppStorage::settings().allKeys().isEmpty()) {
+        qCritical() << "Moving an untracked window changed the saved placement";
+        return 1;
+    }
+    WindowsWindowSize::track(&window);
+    return checkMovedPlacement(window, *screens.last(), true) ? 0 : 1;
 }
 }
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
-    if (app.arguments().contains("--screen-switch")) {
-        return checkScreenSwitch();
-    }
     QTemporaryDir directory;
     if (!directory.isValid() || !AppStorage::initializePortable(directory.path()).isEmpty()) {
         qCritical() << "Could not isolate window placement settings";
         return 1;
+    }
+    if (app.arguments().contains("--screen-switch")) {
+        return checkScreenSwitch();
     }
 
     QWindow window;
@@ -146,6 +174,15 @@ int main(int argc, char **argv) {
     if (!placement.maximized || placement.size != normalSize || placement.position != normalPosition) {
         qCritical() << "Reopening maximized overwrote the saved normal geometry";
         return 1;
+    }
+    // Recenter on the same display so even single-monitor Windows runs exercise a pending Move.
+    for (const bool maximized : {false, true}) {
+        reopened.showNormal();
+        reopened.setGeometry(QRect(normalPosition, normalSize));
+        QCoreApplication::processEvents();
+        if (!checkMovedPlacement(reopened, *reopened.screen(), maximized)) {
+            return 1;
+        }
     }
     return 0;
 }
