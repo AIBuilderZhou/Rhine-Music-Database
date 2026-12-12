@@ -2249,6 +2249,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     }
     auto &press = *m_archivePress;
     const auto displacement = point - press.origin;
+    const bool compactColumnForward = displacement.x() > 0;
     const bool moved = std::hypot(displacement.x(), displacement.y()) * (m_height / 1080.) > 8.;
     if (moved || press.moving) {
         double scrollTravel = 0.;
@@ -2261,7 +2262,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (!m_archiveOverview->columns.isEmpty()) {
                 const auto motion = point - press.lastDragPoint;
                 const auto delta = compact
-                                       ? (press.horizontal ? motion.x() : motion.y())
+                                       ? (press.horizontal ? motion.x() : -motion.y())
                                        : QPointF::dotProduct(motion, scene.archiveColumnAxis());
                 auto &overview = *m_archiveOverview;
                 const double laneTravel = delta / scene.archiveColumnPitch();
@@ -2276,7 +2277,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 previewArchiveOverview(index, true);
             }
         } else if (compact && press.horizontal) {
-            const int offset = music.archiveColumnStepOffset(displacement.x() < 0);
+            const int offset = music.archiveColumnStepOffset(compactColumnForward);
             const double progress = std::clamp(std::abs(displacement.x()) / ArchiveTrackDragPitch, 0., 1.);
             const double preview = std::clamp(offset, -1, 1) * progress;
             scrollTravel = preview - press.scrollPosition;
@@ -2317,10 +2318,9 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             m_archiveDoubleClick.clear();
             if (compact && done.horizontal) {
                 if (std::abs(displacement.x()) >= ArchiveTrackDragPitch / 2.) {
-                    const bool forward = displacement.x() < 0;
-                    const int offset = music.archiveColumnStepOffset(forward);
+                    const int offset = music.archiveColumnStepOffset(compactColumnForward);
                     cancelArchiveSwipePlayback();
-                    if (offset != 0 && music.archiveMoveColumn(forward ? 1 : -1)) {
+                    if (offset != 0 && music.archiveMoveColumn(compactColumnForward ? 1 : -1)) {
                         scene.setArchiveCommitOffset(offset, 0);
                         m_archiveDirty = true;
                     }
@@ -3525,7 +3525,7 @@ int Engine::selfTest() {
             qCritical() << "Turning off dynamic resolution did not restore the cap";
             return false;
         }
-        drag({ArchiveTrackDragPitch, 0.});
+        drag({-ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != discovery) {
             return false;
         }
@@ -3543,6 +3543,21 @@ int Engine::selfTest() {
         const QString chooseSearch = QStringLiteral("archive:overview:choose:%1").arg(search);
         if (!probe.m_archiveOverview || !hasAction(chooseSearch) || hasAction("mobile:playlist-search") ||
             probe.app->hud.state()["archiveListY"].toDouble() != listY || !capture("collections")) {
+            return false;
+        }
+        const int initialOverviewIndex = probe.m_archiveOverview->selected;
+        const double pitch = probe.scene.archiveColumnPitch();
+        probe.pointer("pointerdown", start.x(), start.y());
+        probe.pointer("pointermove", start.x(), start.y() - pitch);
+        if (probe.m_archiveOverview->selected != initialOverviewIndex + 1) {
+            qCritical() << "Swiping up in the portrait archive overview did not preview the next collection";
+            return false;
+        }
+        probe.pointer("pointermove", start.x(), start.y());
+        probe.pointer("pointerup", start.x(), start.y());
+        if (probe.m_archiveOverview->selected != initialOverviewIndex ||
+            music.archiveColumnPosition() != discovery) {
+            qCritical() << "Swiping down in the portrait archive overview did not restore the preview";
             return false;
         }
         probe.action(chooseSearch);
@@ -3566,11 +3581,11 @@ int Engine::selfTest() {
         if (music.archiveColumnPosition() != search || music.archiveTrackIndex() != 0) {
             return false;
         }
-        drag({ArchiveTrackDragPitch, 0.});
+        drag({-ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != discovery) {
             return false;
         }
-        drag({-ArchiveTrackDragPitch, 0.});
+        drag({ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != search) {
             return false;
         }
