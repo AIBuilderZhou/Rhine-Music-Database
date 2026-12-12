@@ -39,11 +39,13 @@ QString roundedRectPath(const QRectF &rect, double radius) {
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
                                          bool appleGlass)
-    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass),
-      m_appleGlass(dark && glass && appleGlass) {
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(glass),
+      m_appleGlass(glass && appleGlass) {
     paper = paperColor(dark, glass);
     if (m_glass) {
-        // 竖屏透明主题沿用 3D 场景的深蓝底色，搭配冰空蓝强调色与同色相层级表面。
+        // 透明主题只提供深色界面：配色只由 glass 决定，不跟随可能残留的浅色主题，
+        // 否则浅色 ink 会压在不铺纸色的深蓝场景上。竖屏透明主题沿用 3D 场景的深蓝底色，
+        // 搭配冰空蓝强调色与同色相层级表面。
         amber = {110. / 255., 180. / 255., 255. / 255., 1};
         ink = {236. / 255., 241. / 255., 248. / 255., 1};
         muted = {154. / 255., 168. / 255., 190. / 255., 1};
@@ -66,7 +68,7 @@ ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h,
     commands.append(QJsonArray{"scale", unit, unit});
 }
 QJsonArray ResponsiveHudCanvas::paperColor(bool dark, bool glass) {
-    if (dark && glass) {
+    if (glass) {
         return {14. / 255., 20. / 255., 32. / 255., 1};
     }
     return dark ? QJsonArray{.075, .110, .094, 1} : QJsonArray{.933, .925, .894, 1};

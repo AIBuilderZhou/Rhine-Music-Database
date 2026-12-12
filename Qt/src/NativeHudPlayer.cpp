@@ -72,7 +72,12 @@ void NativeHud::playerBar(double width) {
     state.sleepTimerWaitingTrack = m_sleepTimer.waitingForTrackEnd();
     state.sleepTimerAnimTime = reduced ? -1. : lastTime;
     state.sleepTimerLabel = m_sleepTimer.badgeText();
+    state.overflowWasOpen = playerOverflowBounds.has_value();
+    playerOverflowBounds.reset();
+    playerOverflowTrigger.reset();
+    state.overflowPointer = playerOverflowPointer;
     if (m_responsive.compact()) {
+        playerOverflowPointer.reset();
         m_responsive.setPlayer(state);
         return;
     }
@@ -108,7 +113,15 @@ void NativeHud::playerBar(double width) {
     for (const auto &target : drawing.hits) {
         hits.append(target);
     }
+    for (const auto &command : drawing.overflowCommands) {
+        commands.append(command);
+    }
     playerBounds = drawing.inputBounds;
+    playerOverflowBounds = drawing.overflowBounds;
+    playerOverflowTrigger = drawing.overflowTrigger;
+    if (!playerOverflowBounds) {
+        playerOverflowPointer.reset();
+    }
     playerSeekRect = drawing.seek;
     playerVolumeRect = drawing.volume;
 }
@@ -155,7 +168,7 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.currentIndex = player.queue.indexOf(player.current);
     model.offset = queueOffset;
     model.playing = player.state["playing"].toBool();
-    model.dark = dark;
+    model.dark = dark || frame["glassCase"].toBool();
     model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
     PlaybackQueueCard::Canvas canvas;

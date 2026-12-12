@@ -373,6 +373,9 @@ class NativeHud : public QObject {
     UiMotion::SurfaceMotion m_lyricsControlsMotion;
     bool m_playerModeTarget = false;
     std::optional<QRectF> playerBounds;
+    std::optional<QRectF> playerOverflowBounds;
+    std::optional<QRectF> playerOverflowTrigger;
+    std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
     std::optional<QRectF> playerVolumeRect;
 

@@ -39,6 +39,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1858,6 +1859,248 @@ bool checkPlayButtonStyles(Glyphs &glyphs) {
 }
 
 /** 验证同一展示组件在嵌入与浮窗组合下的交互边界，不复制绘制实现。 */
+// ===== issue #149 播放條控件排布（第二段）=====
+namespace {
+struct PlayerBarBox {
+    QString action;
+    QRectF rect;
+};
+QRectF playerBarHitRect(const QJsonObject &hit) {
+    return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
+}
+QRectF playerBarTextRect(Glyphs &glyphs, const QJsonArray &command) {
+    const auto size = command.at(4).toDouble();
+    const auto weight = command.at(5).toString();
+    const auto width = glyphs.width(command.at(1).toString(), size, weight);
+    return {command.at(2).toDouble(), command.at(3).toDouble(), width, size};
+}
+double playerBarOverlap(const QRectF &a, const QRectF &b) {
+    const auto intersection = a.intersected(b);
+    if (intersection.isEmpty()) {
+        return 0.;
+    }
+    return intersection.width() * intersection.height();
+}
+} // namespace
+
+bool checkPlayerBarControlLayout(Glyphs &glyphs) {
+    PlayerBar::State state;
+    state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
+    state.artist = "塞壬唱片-MSR";
+    state.album = "孤星";
+    state.hasTrack = true;
+    state.canLike = true;
+    state.likeKnown = true;
+    state.musicVideo = true;
+    state.seekable = true;
+    state.applicationVolume = true;
+    state.volume = .72;
+    state.mode = "one";
+    state.durationMs = 195000;
+    state.positionMs = 0;
+
+    const auto transport = QStringList{"player:prev", "player:toggle", "player:next"};
+    const auto companions = QStringList{"player:mv", "player:sleep-timer"};
+    const auto widthList = QVector<double>{1122.3, 1238., 1344., 1492., 1920.};
+
+    const auto evaluate = [&](bool glass, double width, bool verbose) -> QPair<bool, QString> {
+        const QRectF row(0., 1080. - PlayerBar::RowHeight, width, PlayerBar::RowHeight);
+        const auto drawing =
+            glass ? PlayerBar::renderGlassControls(state, row, true, glyphs, 10., {}, {}, {})
+                  : PlayerBar::render(state, row, true, glyphs);
+        QVector<PlayerBarBox> transportBoxes;
+        QVector<PlayerBarBox> companionBoxes;
+        QVector<PlayerBarBox> lyricBoxes;
+        bool lyricsButton = false;
+        for (const auto &value : drawing.hits) {
+            const auto hit = value.toObject();
+            const auto action = hit["action"].toString();
+            const auto rect = playerBarHitRect(hit);
+            if (transport.contains(action)) {
+                transportBoxes.append({action, rect});
+            } else if (companions.contains(action)) {
+                companionBoxes.append({action, rect});
+            } else if (action == "player:lyrics") {
+                lyricBoxes.append({action, rect});
+                // 曲名資訊區的歌詞熱區寬度遠大於按鈕，48x48 才是「词」按鈕。
+                if (std::abs(rect.width() - 48.) < .01 && std::abs(rect.height() - 48.) < .01) {
+                    lyricsButton = true;
+                }
+            }
+        }
+        bool mv = false;
+        bool sleep = false;
+        for (const auto &box : companionBoxes) {
+            mv = mv || box.action == "player:mv";
+            sleep = sleep || box.action == "player:sleep-timer";
+        }
+        QStringList failures;
+        // A1：中央播放鍵命中區不得與右側附加控件或任一個歌詞熱區相交。
+        for (const auto &left : transportBoxes) {
+            for (const auto &right : companionBoxes + lyricBoxes) {
+                if (playerBarOverlap(left.rect, right.rect) > .5) {
+                    failures.append(QString("%1×%2").arg(left.action, right.action));
+                }
+            }
+        }
+        // A2：右側附加控件彼此（含歌詞按鈕）不得相交。
+        QVector<PlayerBarBox> rightSide = companionBoxes;
+        if (lyricsButton) {
+            for (const auto &box : lyricBoxes) {
+                if (std::abs(box.rect.width() - 48.) < .01) {
+                    rightSide.append(box);
+                }
+            }
+        }
+        for (int i = 0; i < rightSide.size(); ++i) {
+            for (int j = i + 1; j < rightSide.size(); ++j) {
+                if (playerBarOverlap(rightSide.at(i).rect, rightSide.at(j).rect) > .5) {
+                    failures.append(QString("%1×%2").arg(rightSide.at(i).action, rightSide.at(j).action));
+                }
+            }
+        }
+        // A3：用實際字形寬度量測 MV / 歌詞文字盒，不得壓到時長文字盒或中央播放鍵。
+        QStringList clockTexts;
+        QRectF mvText;
+        QRectF lyricText;
+        QRectF clockUnion;
+        for (const auto &value : drawing.commands) {
+            const auto command = value.toArray();
+            if (command.at(0).toString() != "text") {
+                continue;
+            }
+            const auto text = command.at(1).toString();
+            if (text == "MV") {
+                mvText = playerBarTextRect(glyphs, command);
+            } else if (text == "词") {
+                lyricText = playerBarTextRect(glyphs, command);
+            } else if (QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(text).hasMatch()) {
+                clockTexts.append(text);
+                const auto rect = playerBarTextRect(glyphs, command);
+                clockUnion = clockUnion.isNull() ? rect : clockUnion.united(rect);
+            }
+        }
+        const auto centerX = row.center().x();
+        const auto clockWidth = 50. + 22. * (glyphs.textScale() - 1.);
+        const auto transportRight = glass ? centerX + 78. : centerX + 110. + clockWidth;
+        if (!mvText.isNull() && !clockUnion.isNull() && playerBarOverlap(mvText, clockUnion) > .5) {
+            failures.append(QStringLiteral("MV文字×时長文字"));
+        }
+        if (!lyricText.isNull() && !clockUnion.isNull() && playerBarOverlap(lyricText, clockUnion) > .5) {
+            failures.append(QStringLiteral("词文字×时長文字"));
+        }
+        if (!mvText.isNull() && mvText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("MV文字越過transportRight"));
+        }
+        if (!lyricText.isNull() && lyricText.left() < transportRight + 12. - .5) {
+            failures.append(QStringLiteral("词文字越過transportRight"));
+        }
+        // A4：可見性門檻（非透明 mv=true）：>=1492 三者必須都在，1122.3 三者必須都不在。
+        QRectF infoLyricsRect;
+        for (const auto &box : lyricBoxes) {
+            if (box.rect.width() > 48.5 && infoLyricsRect.isNull()) {
+                infoLyricsRect = box.rect;
+            }
+        }
+        const auto infoLyrics = !infoLyricsRect.isNull();
+        QStringList expectFailures;
+        if (width >= 1492. - .01) {
+            if (!mv) {
+                expectFailures.append(QStringLiteral("缺MV"));
+            }
+            if (!sleep) {
+                expectFailures.append(QStringLiteral("缺睡眠定時"));
+            }
+            if (!lyricsButton) {
+                expectFailures.append(QStringLiteral("缺歌詞按鈕"));
+            }
+        }
+        const auto narrowLimit = glass ? 1074. : 1238.;
+        if (width < narrowLimit - .5 && (mv || lyricsButton || sleep)) {
+            expectFailures.append(QStringLiteral("窄寬度仍畫右側控件"));
+        }
+        if (!infoLyrics) {
+            expectFailures.append(QStringLiteral("曲名資訊區歌詞熱區消失"));
+        }
+        failures += expectFailures;
+        if (verbose || !failures.isEmpty()) {
+            qInfo().noquote() << "[playerbar-geometry] glass=" << (glass ? 1 : 0) << "w=" << width
+                              << "mv=" << (mv ? 1 : 0) << "sleep=" << (sleep ? 1 : 0)
+                              << "lyricBtn=" << (lyricsButton ? 1 : 0) << "infoLyrics=" << (infoLyrics ? 1 : 0)
+                              << "mvTextW=" << QString::number(mvText.width(), 'f', 2) << "ciTextW="
+                              << QString::number(lyricText.width(), 'f', 2) << "transportRight="
+                              << QString::number(transportRight, 'f', 2) << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << "," << QString::number(infoLyricsRect.width(), 'f', 1) << "] overlaps=" << failures.size()
+                              << (failures.isEmpty() ? "PASS" : "FAIL")
+                              << (failures.isEmpty() ? QString() : failures.join(QLatin1Char(',')));
+        }
+        return {failures.isEmpty(), failures.join(QLatin1Char(','))};
+    };
+
+    bool ok = true;
+    for (const bool glass : {false, true}) {
+        for (const auto width : widthList) {
+            const auto result = evaluate(glass, width, true);
+            if (!result.first) {
+                qCritical() << "Player bar accessory overlaps at" << width << (glass ? "glass" : "embedded")
+                            << result.second;
+                ok = false;
+            }
+        }
+    }
+    // Exercise the actual hover bridge and verify that hidden actions are restored inside it.
+    for (bool glass : {false, true}) {
+        const QRectF row(0., 984., 1080., PlayerBar::RowHeight);
+        const auto render = [&](const PlayerBar::State &snapshot) {
+            return glass ? PlayerBar::renderGlassControls(snapshot, row, true, glyphs, 10., {}, {}, {})
+                         : PlayerBar::render(snapshot, row, true, glyphs);
+        };
+        auto snapshot = state;
+        const auto closed = render(snapshot);
+        if (!closed.overflowTrigger || closed.overflowBounds) {
+            return false;
+        }
+        snapshot.overflowPointer = closed.overflowTrigger->center();
+        const auto opened = render(snapshot);
+        if (!opened.overflowBounds || opened.overflowCommands.isEmpty()) {
+            return false;
+        }
+        snapshot.overflowWasOpen = true;
+        snapshot.overflowPointer = opened.overflowBounds->topLeft() + QPointF(4., 4.);
+        const auto inside = render(snapshot);
+        QStringList overflowActions;
+        for (const auto &value : inside.hits) {
+            const auto hit = value.toObject();
+            if (playerBarHitRect(hit).bottom() <= row.top()) {
+                overflowActions.append(hit["action"].toString());
+            }
+        }
+        if (overflowActions != QStringList{"player:sleep-timer", "player:lyrics", "player:mv"}) {
+            qCritical() << "Incorrect playback overflow actions" << overflowActions;
+            return false;
+        }
+        snapshot.overflowPointer = QPointF(0., 0.);
+        if (render(snapshot).overflowBounds) {
+            return false;
+        }
+    }
+    // Scan both themes because their transport bounds differ.
+    double firstFailure = -1.;
+    for (double width = 1024.; width <= 1920. + .01; width += 8.) {
+        if (!evaluate(false, width, false).first || !evaluate(true, width, false).first) {
+            firstFailure = width;
+            break;
+        }
+    }
+    qInfo().noquote() << "[playerbar-geometry] scan 1024..1920 step 8 firstFailure="
+                      << (firstFailure < 0. ? QStringLiteral("none") : QString::number(firstFailure));
+    if (firstFailure >= 0.) {
+        qCritical() << "Player bar accessory overlap reappeared at width" << firstFailure;
+        ok = false;
+    }
+    return ok;
+}
+// ===== end issue #149 =====
+
 bool checkPlayerBar(Glyphs &glyphs) {
     PlayerBar::State state;
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
@@ -5207,6 +5450,355 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
     draw(51.07);
     if (hud.settingsScroll <= beforeFlick || !hud.stopSettingsFlick()) {
         qCritical() << "Portrait settings inertia did not advance or stop on a new press";
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------- BEGIN 區塊 ------------------------------------
+namespace {
+// WCAG 2.1 相對亮度；顏色一律走 jcommand 內的原文，不接受手抄常數。
+double contrastChannel(double value) {
+    value = std::clamp(value, 0., 1.);
+    return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4);
+}
+double contrastLuminance(const QJsonArray &color) {
+    return .2126 * contrastChannel(color.at(0).toDouble()) +
+           .7152 * contrastChannel(color.at(1).toDouble()) +
+           .0722 * contrastChannel(color.at(2).toDouble());
+}
+double contrastRatio(const QJsonArray &a, const QJsonArray &b) {
+    const double la = contrastLuminance(a), lb = contrastLuminance(b);
+    return (std::max(la, lb) + .05) / (std::min(la, lb) + .05);
+}
+QJsonArray contrastComposite(const QJsonArray &top, const QJsonArray &bottom) {
+    const double alpha = std::clamp(top.at(3).toDouble(1.), 0., 1.);
+    QJsonArray out;
+    for (int i = 0; i < 3; ++i) {
+        out.append(top.at(i).toDouble() * alpha + bottom.at(i).toDouble() * (1. - alpha));
+    }
+    out.append(1.);
+    return out;
+}
+QString contrastDescribe(const QJsonArray &color) {
+    return QString("#%1%2%3 a%4")
+        .arg(int(std::lround(color.at(0).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(int(std::lround(color.at(1).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(int(std::lround(color.at(2).toDouble() * 255.)), 2, 16, QLatin1Char('0'))
+        .arg(color.at(3).toDouble(1.), 0, 'f', 2)
+        .toUpper();
+}
+// fill-path 只由 roundedRectPath 產生（絕對 M/L/H/V/C），座標外框即該填色矩形。
+std::optional<QRectF> contrastPathBounds(const QString &path) {
+    static const QRegularExpression token(QStringLiteral("([A-Za-z])|(-?\\d+(?:\\.\\d+)?)"));
+    auto matches = token.globalMatch(path);
+    double left = 0, right = 0, top = 0, bottom = 0;
+    bool any = false;
+    QChar op;
+    QVector<double> pending;
+    auto take = [&](double x, double y) {
+        if (!any) {
+            left = right = x;
+            top = bottom = y;
+            any = true;
+            return;
+        }
+        left = std::min(left, x);
+        right = std::max(right, x);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+    };
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const auto command = match.captured(0);
+        if (command.at(0).isLetter()) {
+            op = command.at(0).toUpper();
+            pending.clear();
+            continue;
+        }
+        pending.append(command.toDouble());
+        if (op == QLatin1Char('M') || op == QLatin1Char('L')) {
+            if (pending.size() >= 2) {
+                take(pending.at(0), pending.at(1));
+                pending.clear();
+            }
+        } else if (op == QLatin1Char('H')) {
+            take(pending.last(), top);
+            pending.clear();
+        } else if (op == QLatin1Char('V')) {
+            take(left, pending.last());
+            pending.clear();
+        } else if (op == QLatin1Char('C')) {
+            while (pending.size() >= 6) {
+                for (int i = 0; i < 6; i += 2) {
+                    take(pending.at(i), pending.at(i + 1));
+                }
+                pending.remove(0, 6);
+            }
+        }
+    }
+    if (!any) {
+        return std::nullopt;
+    }
+    return QRectF(left, top, right - left, bottom - top);
+}
+struct ContrastPaint {
+    int index = 0;
+    QRectF rect;
+    QJsonArray color;
+    double alpha = 1.;
+};
+struct ContrastRow {
+    QString frame;
+    QString layer;
+    QString text;
+    QString weight;
+    double size = 0;
+    double ratio = 0;
+    double need = 0;
+    QJsonArray color;
+    QJsonArray backdrop;
+    bool ok = false;
+};
+// 重放單一命令層：回傳覆蓋錨點的最終背景（未上不透明底色時改用最亮透射參考）。
+QJsonArray contrastBackdrop(const QVector<ContrastPaint> &paints, int index, double x, double y,
+                            const QJsonArray &base, bool transmissive) {
+    QJsonArray backdrop = base;
+    bool painted = false;
+    for (const auto &paint : paints) {
+        if (paint.index >= index) {
+            break;
+        }
+        if (paint.rect.height() < 4. || paint.rect.width() < 8. ||
+            !paint.rect.adjusted(-.01, -.01, .01, .01).contains(x, y)) {
+            continue;
+        }
+        QJsonArray color = paint.color;
+        QJsonArray scaled = color;
+        scaled[3] = color.at(3).toDouble(1.) * paint.alpha;
+        backdrop = contrastComposite(scaled, backdrop);
+        if (scaled.at(3).toDouble() >= .999) {
+            painted = true;
+        }
+    }
+    // 透射時（頁面未鋪底色）文字壓在 3D 場景上；場景底色即 glass paper
+    // （ResponsiveHudCanvas.cpp:46 註解「沿用 3D 場景的深藍底色」同源），故仍以 base 為底。
+    return painted || !transmissive ? backdrop : base;
+}
+} // namespace
+
+bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    music.player.current = music.current;
+    music.player.state["seekable"] = true;
+    music.player.state["duration"] = 180000;
+    music.player.state["position"] = 15000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+
+    // 透明主題的頁面底色（glass 恆為深藍紙色，與 3D 場景底色同源）。
+    const auto dumpRoot = qEnvironmentVariable("RHINE_HUD_CONTRAST_DUMP");
+    QJsonArray dumps;
+    QVector<ContrastRow> rows;
+    QStringList failures;
+    QStringList coverage;
+    int skipped = 0;
+    double seed = 900.;
+
+    // strict = issue #141 目標 frame，一律套 WCAG 4.5/3.0；反回歸 frame 只要求
+    // 不低於 3.0 的可讀下限，實際色值另以 dump 對照 HEAD 基線（見 PLAN.md 第 4 節）。
+    const auto runFrame = [&](const QString &name, const QJsonObject &frame, double width, bool dark,
+                              bool glass, bool strict, const QStringList &expect) {
+        hud.dark = dark;
+        // NativeHud::draw 只在 glassBackend != None 時把 glassCase 轉成 appleGlass
+        // （NativeHud.cpp:907-909），否則走 canvas 非玻璃路徑，玻璃面板命令不會出現。
+        hud.glassBackend = glass ? NativeHud::GlassBackend::Apple : NativeHud::GlassBackend::None;
+        hud.draw(frame, width, seed++);
+        const QJsonArray base = ResponsiveHudCanvas::paperColor(dark, glass);
+        const bool transmissive = dark && glass;
+        QVector<QPair<QString, QJsonArray>> layers{{QStringLiteral("commands"), hud.commands}};
+        for (int index = 0; index < hud.glassSurfaces.size(); ++index) {
+            layers.append({QStringLiteral("glass%1").arg(index), hud.glassSurfaces[index].commands});
+        }
+        QStringList texts;
+        for (const auto &layer : layers) {
+            const auto &commands = layer.second;
+            QVector<ContrastPaint> paints;
+            QHash<int, double> alphaAt;
+            QVector<double> stack{1.};
+            for (int index = 0; index < commands.size(); ++index) {
+                const auto command = commands.at(index).toArray();
+                const auto op = command.at(0).toString();
+                if (op == "save") {
+                    stack.append(stack.last());
+                } else if (op == "restore") {
+                    if (stack.size() > 1) {
+                        stack.removeLast();
+                    }
+                } else if (op == "alpha") {
+                    stack.last() = stack.last() * command.at(1).toDouble();
+                } else if (op == "text") {
+                    alphaAt.insert(index, stack.last());
+                } else if (op == "fill") {
+                    paints.append({index,
+                                   QRectF(command.at(2).toDouble(), command.at(3).toDouble(),
+                                          command.at(4).toDouble(), command.at(5).toDouble()),
+                                   command.at(1).toArray(), stack.last()});
+                } else if (op == "fill-path") {
+                    const auto bounds = contrastPathBounds(command.at(1).toString());
+                    if (bounds) {
+                        paints.append({index, *bounds, command.at(2).toArray(), stack.last()});
+                    }
+                }
+            }
+            for (int index = 0; index < commands.size(); ++index) {
+                const auto command = commands.at(index).toArray();
+                if (command.at(0).toString() != "text") {
+                    continue;
+                }
+                const QString value = command.at(1).toString();
+                const double x = command.at(2).toDouble();
+                const double y = command.at(3).toDouble();
+                const double size = command.at(4).toDouble();
+                const QString weight = command.at(5).toString();
+                QJsonArray color = command.at(7).toArray();
+                bool numeric = color.size() >= 3;
+                for (int i = 0; i < color.size() && numeric; ++i) {
+                    numeric = color.at(i).isDouble();
+                }
+                if (!numeric) {
+                    ++skipped;
+                    continue;
+                }
+                color.append(color.size() > 3 ? color.at(3).toDouble() : 1.);
+                color[3] = color.at(3).toDouble() * alphaAt.value(index, 1.);
+                const auto backdrop =
+                    contrastBackdrop(paints, index, x + 1., y + size / 2., base, transmissive);
+                const auto foreground = contrastComposite(color, backdrop);
+                const bool large = size >= 18. - .01 ||
+                                   ((weight == "bold" || weight == "demibold") && size >= 14. - .01);
+                const double need = strict ? (large ? 3. : 4.5) : 3.;
+                const double ratio = contrastRatio(foreground, backdrop);
+                ContrastRow row{name, layer.first, value, weight, size, ratio, need, color, backdrop,
+                                ratio + 1e-9 >= need};
+                rows.append(row);
+                texts.append(value);
+                qInfo().noquote() << "[contrast]" << name << layer.first << value << "size" << size
+                                  << weight << "fg" << contrastDescribe(color) << "bg"
+                                  << contrastDescribe(backdrop) << "ratio" << QString::number(ratio, 'f', 2)
+                                  << "need" << need << (row.ok ? "PASS" : "FAIL");
+                if (!row.ok) {
+                    failures.append(QString("%1/%2/%3 %4:1 < %5:1 (fg %6 bg %7)")
+                                        .arg(name, layer.first, value)
+                                        .arg(ratio, 0, 'f', 2)
+                                        .arg(need, 0, 'f', 1)
+                                        .arg(contrastDescribe(color), contrastDescribe(backdrop)));
+                }
+            }
+        }
+        for (const auto &wanted : expect) {
+            const bool found = std::any_of(texts.cbegin(), texts.cend(), [&](const QString &value) {
+                return value == wanted || value.startsWith(wanted);
+            });
+            if (!found) {
+                coverage.append(QString("%1 缺少「%2」").arg(name, wanted));
+                qWarning().noquote() << "[contrast] coverage gap" << name << wanted;
+            }
+        }
+        if (!dumpRoot.isEmpty()) {
+            QJsonArray layerDumps;
+            for (const auto &layer : layers) {
+                layerDumps.append(QJsonObject{{"name", layer.first}, {"commands", layer.second}});
+            }
+            dumps.append(QJsonObject{{"name", name},
+                                     {"dark", dark},
+                                     {"glass", glass},
+                                     {"strict", strict},
+                                     {"base", base},
+                                     {"transmissive", transmissive},
+                                     {"brightScene", base},
+                                     {"layers", layerDumps}});
+        }
+    };
+
+    constexpr double portrait = 393. * 1080. / 852.;
+    const auto frameFor = [](bool dark, bool glass) {
+        // appleGlass 讓底部導航與播放條走玻璃面板路徑（ResponsiveHudLayout.cpp:500-555），
+        // 文字命令才會出現在 glassSurfaces[*].commands 裡。
+        return QJsonObject{{"dark", dark}, {"glassCase", glass}, {"appleGlass", glass}, {"mode", "archive"}};
+    };
+
+    // 具名覆蓋：底部導航四項（issue #141 指定）+ 隊列頁標題與曲目名。
+    const QStringList navLabels{QStringLiteral("资料库"), QStringLiteral("发现"), QStringLiteral("搜索"),
+                                QStringLiteral("设置")};
+    QStringList queueTexts{QStringLiteral("播放队列")};
+    for (const auto &key : {QStringLiteral("title"), QStringLiteral("artist")}) {
+        const auto value = music.current[key].toString();
+        if (!value.isEmpty()) {
+            queueTexts.append(value);
+        }
+    }
+    // 目標：豎屏 + dark + glass（issue #141 現場）。
+    runFrame("portrait-glass/home", frameFor(true, true), portrait, true, true, true,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-glass/queue", frameFor(true, true), portrait, true, true, true,
+             queueTexts);
+    hud.closeModal();
+    hud.openModal("settings");
+    runFrame("portrait-glass/settings", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("saved");
+    runFrame("portrait-glass/saved", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("discover");
+    runFrame("portrait-glass/discover", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+    hud.openModal("search");
+    runFrame("portrait-glass/search", frameFor(true, true), portrait, true, true, true, {});
+    hud.closeModal();
+
+    // 反回歸：深色常規、淺色、桌面。
+    // 判別 frame：dark=false 旗標 + glassCase=true（修復前淺色 ink 壓在深藍場景上 → FAIL）。
+    runFrame("portrait-glasslight/home", frameFor(false, true), portrait, false, true, true,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-glasslight/queue", frameFor(false, true), portrait, false, true, true,
+             queueTexts);
+    hud.closeModal();
+    runFrame("portrait-dark/home", frameFor(true, false), portrait, true, false, false,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-dark/queue", frameFor(true, false), portrait, true, false, false,
+             queueTexts);
+    hud.closeModal();
+    runFrame("portrait-light/home", frameFor(false, false), portrait, false, false, false,
+             navLabels);
+    hud.openModal("player");
+    runFrame("portrait-light/queue", frameFor(false, false), portrait, false, false, false,
+             queueTexts);
+    hud.closeModal();
+    runFrame("desktop-dark/home", frameFor(true, false), 1920., true, false, false, {});
+    hud.openModal("player");
+    runFrame("desktop-dark/queue", frameFor(true, false), 1920., true, false, false,
+             queueTexts);
+    hud.closeModal();
+
+    if (!dumpRoot.isEmpty()) {
+        QDir().mkpath(dumpRoot);
+        QFile file(dumpRoot + "/issue141-contrast-dump.json");
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(QJsonDocument(QJsonObject{{"frames", dumps}}).toJson(QJsonDocument::Indented));
+            file.close();
+        }
+    }
+    qInfo().noquote() << "[contrast] measured" << rows.size() << "violations" << failures.size()
+                      << "skipped(non-numeric color)" << skipped << "coverage gaps" << coverage.size();
+    if (!failures.isEmpty()) {
+        for (const auto &failure : failures) {
+            qCritical().noquote() << "Contrast below WCAG target" << failure;
+        }
         return false;
     }
     return true;
@@ -9978,6 +10570,12 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
     ok &= record("archive pick rect lattice", checkArchivePickRectLattice(root));
     ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
+
+    // 配色對比度不需要音樂來源外掛，註冊在 providers 空集合的提前 return 之前。
+    ok &= record("portrait glass contrast", checkPortraitGlassContrast(host, glyphs, content));
+
+    // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
+    ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {

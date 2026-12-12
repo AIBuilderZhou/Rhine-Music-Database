@@ -23,6 +23,16 @@ Item {
     // 也能得到同一套舞台坐标。height 为 0 时避免除零（离屏窗口创建到设尺寸之间会短暂为 0）。
     property real stageScale: height > 0 ? height / 1080 : 1
     property real stageWidth: width / stageScale
+    HoverHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onPointChanged: {
+            if (hovered)
+                rhine.hoverPlayerOverflow(true, point.position.x / overlay.stageScale,
+                                         point.position.y / overlay.stageScale)
+        }
+        onHoveredChanged: rhine.hoverPlayerOverflow(hovered, point.position.x / overlay.stageScale,
+                                                    point.position.y / overlay.stageScale)
+    }
 
     // 受控呈现使用原生 QWindow；默认路径由 Main.qml 注入 QML Window。
     readonly property bool controlledHost: typeof rhineHostWindow !== "undefined" && rhineHostWindow !== null
