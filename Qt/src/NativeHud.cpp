@@ -661,6 +661,14 @@ QJsonObject NativeHud::sourceState() const {
 
 /** 根据当前封面分区域生成前景语义色；封面切换时平滑过渡，避免控件闪烁。 */
 void NativeHud::updateLyricsColors(double time) {
+    // 深色背景统一压低了高光，直接沿用主题浅色前景，避免亮封面触发黑字。
+    if (dark) {
+        m_lyricsColors = {};
+        m_lyricsColorCoverKey.clear();
+        m_lyricsColorStart = -1;
+        return;
+    }
+
     const bool glassCase = frame["glassCase"].toBool();
     QString coverKey = m_music->coverImage;
     if (coverKey.isEmpty()) {

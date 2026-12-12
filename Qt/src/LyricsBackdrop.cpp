@@ -210,7 +210,7 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
         m_palette = backdrop->palette();
     }
 
-    /** 单 pass 绘制全屏背景；封面仅在 revision 变化时上传，稳态只更新小 UBO。 */
+    /** 单 pass 绘制全屏背景；每帧只上传调色板、锚点和绘制参数。 */
     void render(QRhiCommandBuffer *commandBuffer) override {
         ensureResources();
         if (!m_target || !m_pipeline) {
@@ -231,7 +231,7 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
         }
         data.paper = paperColor;
         data.parameters = {m_darkTheme ? 1.f : 0.f, m_controlsOpacity, m_controlsTop, 0.f};
-        configurePalette(data, m_palette);
+        configurePalette(data, m_palette, m_phase);
 
         auto *updates = rhi()->nextResourceUpdateBatch();
         updates->updateDynamicBuffer(m_uniforms, 0, sizeof(data), &data);
@@ -282,21 +282,20 @@ class LyricsBackdropRenderer : public QQuickRhiItemRenderer {
     }
 
     static void configurePalette(BackdropUniforms &data,
-                                 const std::array<QVector4D, PaletteColorCount> &palette) {
-        constexpr std::array<std::array<float, 4>, PaletteColorCount> anchors{{
-            {.16f, .14f, .13f, 0.f},
-            {.84f, .18f, .15f, 0.f},
-            {.84f, .82f, .12f, 0.f},
-            {.16f, .84f, .14f, 0.f},
-        }};
+                                 const std::array<QVector4D, PaletteColorCount> &palette, float phase) {
         for (int index = 0; index < PaletteColorCount; ++index) {
             const auto &color = palette[index];
             const int base = index * 4;
-            data.palette[base + 0] = color.x();
-            data.palette[base + 1] = color.y();
-            data.palette[base + 2] = color.z();
+            const auto tint = RhineRender::lyricsBackdropTint({color.x(), color.y(), color.z()}, data.paper,
+                                                             data.parameters[0] > .5f);
+            std::copy(tint.begin(), tint.end(), data.palette.begin() + base);
             data.palette[base + 3] = std::max(.02f, color.w());
-            std::copy(anchors[index].begin(), anchors[index].end(), data.anchors.begin() + base);
+            // xy 是动态位置，zw 是稳定亮度参考点。所有像素与磨砂采样共用这一帧的位置。
+            const auto center = RhineRender::lyricsBackdropCenter(index, phase);
+            data.anchors[base] = float(center.x());
+            data.anchors[base + 1] = float(center.y());
+            data.anchors[base + 2] = index == 0 || index == 3 ? .16f : .84f;
+            data.anchors[base + 3] = index < 2 ? .16f : .84f;
         }
     }
 
@@ -320,12 +319,12 @@ LyricsBackdrop::LyricsBackdrop(QQuickItem *parent) : QQuickRhiItem(parent) {
     setAutoRenderTarget(false);
     setAlphaBlending(false);
     setSampleCount(1);
+    // 使用 Qt 随窗口像素密度分配的原生尺寸，避免放大已量化的渐变与抖动。
     setColorBufferFormat(QQuickRhiItem::TextureFormat::RGBA8);
     m_timer.setSingleShot(true);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &LyricsBackdrop::tick);
     connect(this, &QQuickItem::visibleChanged, this, [this] {
-        updateColorBufferSize();
         refreshCover();
         refreshTimer();
         update();
@@ -333,7 +332,6 @@ LyricsBackdrop::LyricsBackdrop(QQuickItem *parent) : QQuickRhiItem(parent) {
     });
     connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *window) {
         observeWindow(window);
-        updateColorBufferSize();
         refreshTimer();
     });
 }
@@ -428,11 +426,6 @@ QQuickRhiItemRenderer *LyricsBackdrop::createRenderer() {
     return new LyricsBackdropRenderer();
 }
 
-void LyricsBackdrop::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
-    QQuickRhiItem::geometryChange(newGeometry, oldGeometry);
-    updateColorBufferSize();
-}
-
 void LyricsBackdrop::observeWindow(QQuickWindow *window) {
     if (m_observedWindow == window) {
         return;
@@ -459,7 +452,7 @@ void LyricsBackdrop::refreshCover() {
     m_coverImage = image;
     m_coverRevision = revision;
     const auto nextPalette = extractPalette(image);
-    if (m_paletteTarget == std::array<QVector4D, 4>{}) {
+    if (m_reducedMotion || image.isNull() || m_paletteTarget == std::array<QVector4D, 4>{}) {
         m_palette = nextPalette;
         m_paletteFrom = nextPalette;
         m_paletteTarget = nextPalette;
@@ -470,7 +463,7 @@ void LyricsBackdrop::refreshCover() {
         m_paletteTarget = nextPalette;
         m_palette = nextPalette;
         m_paletteTransitionClock.restart();
-        m_paletteTransitionActive = !m_reducedMotion;
+        m_paletteTransitionActive = true;
     }
     update();
     refreshTimer();
@@ -534,14 +527,4 @@ void LyricsBackdrop::requestWindowFrame() {
     if (auto *quickWindow = window()) {
         quickWindow->update();
     }
-}
-
-void LyricsBackdrop::updateColorBufferSize() {
-    const auto size = RhineRender::lyricsBackdropTargetSize(QSizeF(width(), height()));
-    if (size.isEmpty() ||
-        (size.width() == fixedColorBufferWidth() && size.height() == fixedColorBufferHeight())) {
-        return;
-    }
-    setFixedColorBufferWidth(size.width());
-    setFixedColorBufferHeight(size.height());
 }
