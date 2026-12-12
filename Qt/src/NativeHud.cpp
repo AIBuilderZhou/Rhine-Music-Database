@@ -1571,6 +1571,10 @@ void NativeHud::navigation(double width) {
             118, 184, "saved");
     control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
 }
+double NativeHud::footerCaptionTop() const {
+    return desktopPlayerTop() - 17. - 10 * (textScale() - 1);
+}
+
 void NativeHud::footer(double width) {
     const double bottom = desktopPlayerTop();
     fill(59, bottom - 13., 5, 5, {119.0 / 255, 123.0 / 255, 96.0 / 255, 1});
@@ -1581,7 +1585,7 @@ void NativeHud::footer(double width) {
     } else if (!m_music->uid.isEmpty()) {
         session = ProviderRegistry::instance().sessionLabel(m_music->provider);
     }
-    const auto captionY = bottom - 17. - 10 * (textScale() - 1);
+    const auto captionY = footerCaptionTop();
     text(session, 75, captionY, 10, "regular", 0.9);
     const auto credit = QStringLiteral("POWERED BY RHINE LAB");
     text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");
@@ -1720,21 +1724,29 @@ void NativeHud::archive(double width) {
             }
         });
         archiveChrome(-42, 64, [&] {
-            if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
-                !trackListMode && modal.isEmpty()) {
-                if (PlatformFeatures::isIPad()) {
-                    archiveTouchGuide();
-                } else {
-                    archiveShortcutGuide(canReturnToPlaying);
-                }
-            }
-            text("TRACK / SELECT", 60, 865, 11);
             const auto number = MusicData::pad(music.libraryIndex() + 1);
             const auto numberSize =
                 std::min({58., 64. / textScale(), 58. * 77 / std::max(1., m_glyphs->width(number, 58))});
-            rollingText("music-number", number, 60, 901.2, numberSize, "regular", 0, true);
-            text("/", 141, 925, 32, "light");
-            text(QString::number(music.libraryTotal()), 172, 932, 22);
+            double lift = 0.;
+            if (frame["glassCase"].toBool()) {
+                // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间。
+                const double counterBottom =
+                    std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
+                lift = std::max(0., counterBottom + 8. - footerCaptionTop());
+            }
+            const double counterTop = 865. - lift;
+            if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
+                !trackListMode && modal.isEmpty()) {
+                if (PlatformFeatures::isIPad()) {
+                    archiveTouchGuide(counterTop);
+                } else {
+                    archiveShortcutGuide(canReturnToPlaying, counterTop);
+                }
+            }
+            text("TRACK / SELECT", 60, counterTop, 11);
+            rollingText("music-number", number, 60, 901.2 - lift, numberSize, "regular", 0, true);
+            text("/", 141, 925 - lift, 32, "light");
+            text(QString::number(music.libraryTotal()), 172, 932 - lift, 22);
         });
     } else {
         archiveChrome(100, 10, [&] { empty(width); });
@@ -1749,7 +1761,11 @@ void NativeHud::archive(double width) {
     }
 }
 
-void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
+namespace {
+constexpr double shortcutGuideKeyHeight = 23.;
+}
+
+void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     const double guideScale = textScale();
     const double rowHeight = 32. * guideScale;
     const QString returnLabel = QStringLiteral("返回正在播放的列表");
@@ -1782,7 +1798,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
     }
     const double keyX = 60. + labelWidth + 18.;
     const int lastRow = 4 + int(playBindings.size()) + (canReturnToPlaying ? 1 : 0);
-    const double firstRowY = 827. - lastRow * rowHeight;
+    const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
         const double right = shortcutGuideRow(firstRowY + index * rowHeight, keyX, label, keys, longPress);
@@ -1809,7 +1825,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
     archiveTutorialClose(guideRight + 8. * guideScale, firstRowY);
 }
 
-void NativeHud::archiveTouchGuide() {
+void NativeHud::archiveTouchGuide(double bottom) {
     struct Row {
         QString label;
         QString gesture;
@@ -1828,7 +1844,7 @@ void NativeHud::archiveTouchGuide() {
     };
     const double unit = textScale();
     const double rowHeight = 32. * unit;
-    const double firstRowY = 827. - 2. * rowHeight;
+    const double firstRowY = bottom - shortcutGuideKeyHeight * unit / 2. - 2. * rowHeight;
     const double keyX = 60. + m_glyphs->width(rows[2].label, 15., "demibold") + 18.;
     double guideRight = keyX;
     double centerY = firstRowY;
@@ -1852,7 +1868,7 @@ void NativeHud::archiveTutorialClose(double x, double centerY) {
 double NativeHud::shortcutGuideRow(double cy, double keyX, const QString &label, const QStringList &keys,
                                    bool longPress, const QString &gestureIcon) {
     const double guideScale = textScale();
-    const double keyHeight = 23. * guideScale;
+    const double keyHeight = shortcutGuideKeyHeight * guideScale;
     const auto color = ink();
     const auto backing = dark ? QJsonArray{.04, .06, .06, .72} : QJsonArray{.98, .97, .94, .85};
     const double top = cy - keyHeight / 2.;

@@ -2672,6 +2672,32 @@ bool checkDesktopPlayerHeight(Host &host, Glyphs &glyphs, const QJsonObject &con
     return true;
 }
 
+bool checkGlassArchiveCounter(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    // 复现应用窗口略低于屏幕时，玻璃播放条上方空间缩小的布局。
+    hud.setDesktopPlayerViewport(820., 1000.);
+    hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", true}}, 1640, 20.);
+
+    double counterBottom = 0.;
+    double sessionTop = 0.;
+    const auto number = MusicData::pad(music.libraryIndex() + 1);
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) != "text") {
+            continue;
+        }
+        if (command.at(1) == number && command.at(2).toDouble() == 60.) {
+            counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
+        } else if (command.at(2).toDouble() == 75.) {
+            sessionTop = command.at(3).toDouble();
+        }
+    }
+    return counterBottom > 0. && counterBottom < sessionTop;
+}
+
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     const auto record = [](const char *name, bool passed) {
         if (!passed) {
@@ -2681,6 +2707,8 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
     };
     bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
     ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
+    ok &= record("glass archive counter clears the session label",
+                 checkGlassArchiveCounter(host, glyphs, content));
     ok &= record("glass play and pause keyframes and interruption", checkGlassPlayMotion(glyphs));
     ok &= record("queue feedback material and progress clearance",
                  checkQueueFeedbackMaterials(host, glyphs, content));
@@ -4486,6 +4514,23 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         hud.draw(archive, 1920, 10.1);
         return !textY("选择歌曲") && !hasAction(hud.hits, "setting:archive-tutorial:off");
     }
+    auto glassArchive = archive;
+    glassArchive["glassCase"] = true;
+    hud.setDesktopPlayerViewport(720., 1080.);
+    hud.draw(glassArchive, 1920, 10.);
+    const auto counterTop = textY("TRACK / SELECT");
+    double guideBottom = 0.;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) == "fill" && command.at(2).toDouble() == 55.) {
+            guideBottom = std::max(guideBottom, command.at(3).toDouble() + command.at(5).toDouble());
+        }
+    }
+    if (!counterTop || !qFuzzyCompare(guideBottom, *counterTop)) {
+        return false;
+    }
+    hud.draw(archive, 1920, 10.);
+
     const auto play = textY("立刻播放该乐曲");
     const auto append = textY("添加到播放队列");
     const auto next = textY("下一首立刻播放");
