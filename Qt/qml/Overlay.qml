@@ -1075,13 +1075,18 @@ Item {
             window: overlay.hostWindow
             nativeWindow: overlay.windows ? overlay.chromeHostWindow : null
             onMinimizeRequested: rhine.minimizeWindow()
+            onExitFullscreenRequested: rhine.toggleFullscreen()
+            onDragFullscreenRequested: rhine.action("window:drag-fullscreen")
+            onNextScreenRequested: rhine.action("window:next-screen")
+            showScreenButton: overlay.windows && Qt.application.screens.length > 1
             enabled: overlay.frameless
-            visible: enabled && overlay.chromeHostWindow.visibility !== Window.FullScreen
+            visible: enabled
             dark: rhine.state.dark === true
         }
     }
     Loader {
         anchors.fill: parent
+        anchors.topMargin: overlay.frameless ? 32 : 0
         z: 1000
         sourceComponent: PerformancePanel {
             dark: rhine.state.dark === true

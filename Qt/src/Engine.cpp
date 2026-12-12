@@ -12,6 +12,7 @@
 #include "RhiScene.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
+#include "WindowsWindowSize.h"
 #include <QScopedValueRollback>
 #include <QShortcut>
 #endif
@@ -1296,6 +1297,33 @@ void Engine::action(QString value) {
         toggleFullscreen();
         return;
     }
+#ifdef Q_OS_WIN
+    if (value == "window:next-screen") {
+        const auto screens = QGuiApplication::screens();
+        if (m_window && screens.size() > 1) {
+            auto *next = screens.at((screens.indexOf(m_window->screen()) + 1) % screens.size());
+            // 复用全屏切换，保留进入全屏前的最大化状态及原生窗口边框。
+            const bool fullscreen = nativeFullscreenRequested();
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+            WindowsWindowSize::moveToScreen(*m_window, *next);
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+        }
+        return;
+    }
+    if (value == "window:drag-fullscreen") {
+        if (m_window && nativeFullscreenRequested()) {
+            // 拖动交给系统后，主窗口可能收不到鼠标释放事件。
+            m_pressed = false;
+            const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{false});
+            WindowsWindowSize::dragFromFullscreen(*m_window);
+        }
+        return;
+    }
+#endif
     if (value == "mobile:archive-begin") {
         scene.beginArchiveScroll(clock.elapsed());
     }
@@ -1360,6 +1388,7 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
     if (window) {
         // The MV window has its own F11 shortcut.
         m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        m_fullscreenShortcut->setAutoRepeat(false);
         connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
         connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
                 Qt::UniqueConnection);
@@ -1530,6 +1559,16 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
         text = "Enter";
         break;
     case Qt::Key_Escape:
+#ifdef Q_OS_WIN
+        // 输入框自行处理 Esc，浮层、查看器和资料库概览也保留原来的返回行为。
+        if (modifiers == Qt::NoModifier && nativeFullscreenRequested() && app->hud.modal.isEmpty() &&
+            !scene.viewerOpen() && !m_archiveOverview) {
+            if (!autoRepeat) {
+                toggleFullscreen();
+            }
+            return true;
+        }
+#endif
         text = "Escape";
         break;
     case Qt::Key_Tab:

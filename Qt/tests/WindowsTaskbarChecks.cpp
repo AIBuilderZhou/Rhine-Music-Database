@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
@@ -48,7 +49,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
     window.setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
                     Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
-    window.resize(480, 320);
+    window.resize(360, 600);
     // 主程序在窗口显示前绑定，让任务栏样式在 Explorer 创建按钮前就生效。
     engine.setWindow(&window);
     taskbar.bindWindow(&window);
@@ -435,13 +436,18 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
-    const auto titleHit = [&] {
+    const auto titleHit = [&](int x = 20, int y = 16) {
         const auto dpr = window.devicePixelRatio();
-        POINT point{qRound(20 * dpr), qRound(16 * dpr)};
+        POINT point{qRound(x * dpr), qRound(y * dpr)};
         ClientToScreen(hwnd, &point);
         return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
     };
     check(titleHit() == HTCAPTION, "custom title bar uses native window movement");
+    check(titleHit(window.width() - 66) != HTCAPTION, "window buttons remain clickable");
+    const auto screens = QGuiApplication::screens();
+    if (screens.size() > 1) {
+        check(titleHit(window.width() - 154) != HTCAPTION, "screen switch stays outside the drag area");
+    }
 
     const auto normalGeometry = window.geometry();
     MONITORINFO monitor{sizeof(MONITORINFO)};
@@ -459,6 +465,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                 window.showMaximized();
                 check(waitFor([&] { return IsZoomed(hwnd) && clientMatches(monitor.rcWork); }),
                       "maximized client area excludes the taskbar");
+                check(titleHit(20, 1) == HTCAPTION, "maximized title bar is draggable from the top edge");
             }
             engine.toggleFullscreen();
             check(waitFor([&] {
@@ -467,7 +474,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                   maximized ? "fullscreen from maximized covers the monitor"
                             : "fullscreen from a normal window covers the monitor");
             check(titleHit() != HTCAPTION, "fullscreen client area does not act as a title bar");
-            engine.toggleFullscreen();
+            check(engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {}), "Esc exits fullscreen");
             check(waitFor([&] {
                       if (engine.nativeFullscreenRequested()) {
                           return false;
@@ -484,6 +491,20 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         }
         window.showNormal();
     }
+    auto *target = screens.at((screens.indexOf(window.screen()) + 1) % screens.size());
+    engine.toggleFullscreen();
+    engine.action("window:next-screen");
+    check(waitFor([&] {
+              return window.screen() == target && engine.nativeFullscreenRequested() &&
+                     reinterpret_cast<HWND>(window.winId()) == hwnd;
+          }),
+          "switching displays preserves fullscreen and the native handle, including a single-screen no-op");
+    engine.toggleFullscreen();
+    check(waitFor([&] {
+              return window.visibility() == QWindow::Windowed && window.screen() == target &&
+                     target->availableGeometry().contains(window.geometry().center());
+          }),
+          "exiting fullscreen keeps the window on the target display");
     const auto handle = window.winId();
     window.hide();
     window.show();

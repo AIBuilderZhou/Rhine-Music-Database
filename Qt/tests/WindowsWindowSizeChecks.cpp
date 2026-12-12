@@ -9,8 +9,47 @@
 #include <algorithm>
 #include <windows.h>
 
+namespace {
+int checkScreenSwitch() {
+    const auto screens = QGuiApplication::screens();
+    if (screens.size() != 2) {
+        qCritical() << "Expected two simulated displays";
+        return 1;
+    }
+    QWindow window;
+    window.setFlags(Qt::Window | Qt::FramelessWindowHint);
+    window.setScreen(screens.first());
+    window.setGeometry(QRect(screens.first()->availableGeometry().topLeft(), QSize(1280, 720)));
+    window.show();
+    QCoreApplication::processEvents();
+    for (const bool maximized : {false, true}) {
+        for (auto *target : {screens.last(), screens.first()}) {
+            if (maximized) {
+                window.showMaximized();
+            }
+            WindowsWindowSize::moveToScreen(window, *target);
+            QCoreApplication::processEvents();
+            if (window.screen() != target || (window.visibility() == QWindow::Maximized) != maximized) {
+                qCritical() << "Screen switch lost the requested state" << target << window.visibility();
+                return 1;
+            }
+            window.showNormal();
+            QCoreApplication::processEvents();
+            if (window.screen() != target || !target->availableGeometry().contains(window.geometry())) {
+                qCritical() << "Restored geometry escaped the target screen" << target << window.geometry();
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+}
+
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    if (app.arguments().contains("--screen-switch")) {
+        return checkScreenSwitch();
+    }
     QTemporaryDir directory;
     if (!directory.isValid() || !AppStorage::initializePortable(directory.path()).isEmpty()) {
         qCritical() << "Could not isolate window placement settings";
@@ -18,6 +57,14 @@ int main(int argc, char **argv) {
     }
 
     QWindow window;
+    if (WindowsWindowSize::fitToWorkArea({1280, 720}, {1920, -420, 1080, 1872}) !=
+            QRect(1920, 156, 1080, 720) ||
+        WindowsWindowSize::fitToWorkArea({720, 1280}, {-1707, 0, 1707, 912}) != QRect(-1214, 0, 720, 912) ||
+        WindowsWindowSize::fitToWorkArea({360, 600}, {1920, -420, 1080, 1872}, QPoint(950, -12)) !=
+            QRect(2640, -420, 360, 600)) {
+        qCritical() << "Cross-screen bounds must account for negative origins and the taskbar";
+        return 1;
+    }
     window.setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
                     Qt::WindowMinMaxButtonsHint);
     const auto workArea = window.screen()->availableGeometry();
