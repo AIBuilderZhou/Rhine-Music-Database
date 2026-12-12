@@ -1284,7 +1284,7 @@ bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
                 return playDirectoryIndex(target);
             }
             if (action == TrackAction::Details && host->preference("detail-autoplay") == "on") {
-                playDirectoryIndex(target, false);
+                playDirectoryIndex(target);
             }
             return true;
         }
@@ -1407,7 +1407,7 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
             loadSongWiki();
         }
         if (host->preference("detail-autoplay") == "on") {
-            playDirectoryIndex(target, false);
+            playDirectoryIndex(target);
         }
     } else if (action == TrackAction::Play) {
         playDirectoryIndex(target);

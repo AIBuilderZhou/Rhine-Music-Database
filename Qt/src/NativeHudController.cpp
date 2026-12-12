@@ -1783,8 +1783,7 @@ void NativeHud::action(QString value) {
                 m_scene.mode("detail");
                 music.loadSongWiki();
                 if (m_host->preference("detail-autoplay") == "on") {
-                    // 自动播放不触发“替换播放列表”
-                    music.play(false);
+                    music.play();
                 }
             }
         }

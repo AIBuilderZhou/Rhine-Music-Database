@@ -7797,6 +7797,68 @@ static bool checkDiscoverySinglePlayQueue(const QString &root, Glyphs &glyphs, c
     return true;
 }
 
+/** 进入详情自动播放时使用单曲播放设置，并从点开的曲目开始。 */
+static bool checkDetailAutoplayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto first = MusicData::item("song", "711", "First track", {}, "netease");
+    const auto selected = MusicData::item("song", "712", "Selected track", {}, "netease");
+    const auto next = MusicData::item("song", "713", "Next track", {}, "netease");
+    const auto previous = MusicData::item("song", "714", "Previous queue", {}, "netease");
+    const QJsonArray tracks{first, selected, next};
+    const auto check = [&](bool compact, bool autoplay, const QString &singlePlayMode,
+                           const QJsonArray &initialQueue, const QJsonArray &expectedQueue, int expectedIndex) {
+        Host host(root, true);
+        // 使用测试的隔离设置目录读取真实偏好，通过夹具阻止播放器发出外部请求。
+        host.fixture = [](QString, QJsonObject) { return QJsonObject{{"body", QJsonObject{{"code", 404}}}}; };
+        host.offline = false;
+        host.setPreference("detail-autoplay", autoplay ? "on" : "off");
+        host.setPreference("single-play-mode", singlePlayMode);
+        host.setPreference("archive-disc-action", "details");
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = "netease";
+        if (!music.openArchiveSnapshot("Detail autoplay collection", tracks, selected, false)) {
+            qCritical() << "Could not open the detail autoplay fixture";
+            return false;
+        }
+        const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+        music.frame = archive;
+        music.player.queue.replace(initialQueue);
+
+        QString requestedMode;
+        HudSceneActions actions;
+        actions.mode = [&requestedMode](const QString &mode) { requestedMode = mode; };
+        NativeHud hud(&host, &glyphs, &music, actions);
+        QObject::connect(&music, &MusicLibrary::modeRequested, &hud,
+                         [&requestedMode](const QString &mode) { requestedMode = mode; });
+        hud.reduced = true;
+        hud.draw(archive, compact ? 393. * 1080 / 852 : 1920., 10.);
+        if (compact) {
+            const auto open = getHit(hud.hits, "open");
+            if (open.isEmpty() || open["label"] != selected["title"]) {
+                qCritical() << "Portrait archive did not expose the selected track's detail action" << open;
+                return false;
+            }
+            hud.action(open["action"].toString());
+        } else {
+            hud.clickArchiveDisc(1);
+        }
+        const auto &queue = music.player.queue;
+        const bool correctTrack = autoplay ? music.player.current["id"] == selected["id"]
+                                           : music.player.current.isEmpty();
+        if (requestedMode != "detail" || !correctTrack || queue.items() != expectedQueue ||
+            queue.index() != expectedIndex) {
+            qCritical() << "Detail autoplay queue mismatch" << "compact" << compact << "autoplay" << autoplay
+                        << "mode" << singlePlayMode << "page" << requestedMode << "size" << queue.size()
+                        << "index" << queue.index() << "current" << music.player.current["id"];
+            return false;
+        }
+        return true;
+    };
+    return check(true, true, "replace", {}, tracks, 1) &&
+           check(false, true, "replace", {previous}, tracks, 1) &&
+           check(true, true, "append", {previous}, {previous, selected}, 1) &&
+           check(true, false, "replace", {previous}, {previous}, -1);
+}
+
 /** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
 static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -9639,6 +9701,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--discovery-single-play-queue")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkDiscoverySinglePlayQueue(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--detail-autoplay-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDetailAutoplayQueue(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
