@@ -37,14 +37,19 @@ struct State {
     bool sleepTimerWaitingTrack = false;
     double sleepTimerAnimTime = -1.;
     QString sleepTimerLabel;
+    std::optional<QPointF> overflowPointer;
+    bool overflowWasOpen = false;
 };
 
 enum class Surface { Embedded, Floating };
 
 struct Drawing {
     QJsonArray commands;
+    QJsonArray overflowCommands;
     QJsonArray hits;
     QRectF inputBounds;
+    std::optional<QRectF> overflowBounds;
+    std::optional<QRectF> overflowTrigger;
     bool albumScrolling = false;
     std::optional<QRectF> seek;
     std::optional<QRectF> volume;
