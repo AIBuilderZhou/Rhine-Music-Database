@@ -1677,6 +1677,6 @@ bool MusicLibrary::openDiscoveredSong(QString title, const QJsonArray &songs, co
     if (!wantsSongDetails) {
         loadSongWiki();
     }
-    playDirectoryTrack(song, {songs, songIds(songs)}, true);
+    playDirectoryTrack(song, QueueSource{.ids = songIds(songs), .items = songs}, true);
     return true;
 }

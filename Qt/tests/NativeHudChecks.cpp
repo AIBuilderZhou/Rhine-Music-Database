@@ -7747,6 +7747,56 @@ static bool checkDesktopSettingsFade(Host &host, Glyphs &glyphs, const QJsonObje
 }
 #endif
 
+/** 从竖屏发现页点歌时，从该首开始播放，并保留推荐列表的原始顺序。 */
+static bool checkDiscoverySinglePlayQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    const auto first = MusicData::item("song", "701", "First recommendation", {}, music.provider);
+    const auto selected = MusicData::item("song", "702", "Selected recommendation", {}, music.provider);
+    const auto next = MusicData::item("song", "703", "Next recommendation", {}, music.provider);
+    const auto previous = MusicData::item("song", "704", "Previous queue", {}, music.provider);
+    const QJsonArray recommendations{first, selected, next};
+    music.player.queue.replace({previous});
+
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+    constexpr double portraitWidth = 393. * 1080 / 852;
+    hud.draw(archive, portraitWidth, 10.);
+    hud.openModal("discover");
+    music.discover->sections.clear();
+    music.discover->sections["daily"].items = recommendations;
+    hud.draw(archive, portraitWidth, 10.2);
+    const auto play = getHit(hud.hits, "discover:item:daily:1");
+    if (play.isEmpty()) {
+        qCritical() << "Portrait discovery did not expose the second recommendation";
+        return false;
+    }
+    hud.action(play["action"].toString());
+    const auto &queue = music.player.queue;
+    if (music.player.current["id"] != selected["id"] || queue.items() != recommendations || queue.index() != 1) {
+        qCritical() << "Portrait discovery must replace the queue with the source list and select its second track"
+                    << "size" << queue.size() << "index" << queue.index() << "current" << music.player.current["id"];
+        return false;
+    }
+    hud.action("player:open");
+    const QJsonObject detail{{"mode", "detail"}, {"detail", 1}};
+    hud.draw(detail, portraitWidth, 10.4);
+    if (!hasAction(hud.hits, "player:queue:1") || !hasAction(hud.hits, "player:queue:2")) {
+        qCritical() << "Portrait queue panel did not expose the current and next recommendations";
+        return false;
+    }
+    // 队列初次打开会定位当前曲目，向上滚动后仍应能访问上一首。
+    hud.dragCompactScroll(-portraitWidth, {});
+    hud.draw(detail, portraitWidth, 10.6);
+    if (!hasAction(hud.hits, "player:queue:0")) {
+        qCritical() << "Portrait queue panel lost the first recommendation after scrolling to the top";
+        return false;
+    }
+    return true;
+}
+
 /** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
 static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -9585,6 +9635,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--portrait-cover-viewer")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPortraitCoverViewer(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--discovery-single-play-queue")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkDiscoverySinglePlayQueue(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--archive-playback-source")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
