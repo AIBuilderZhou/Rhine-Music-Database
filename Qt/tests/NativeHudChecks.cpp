@@ -6858,6 +6858,46 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Spotlight did not index the new name of a playlist opened from search";
         return false;
     }
+
+    const auto playing = music.player.current;
+    const auto queue = music.player.queue.items();
+    const auto checkPortraitCollection = [&](const QJsonObject &item, const QJsonObject &firstTrack, double time) {
+        QJsonObject pageFrame = frame;
+        pageFrame["mode"] = music.frame["mode"];
+        hud.draw(pageFrame, 520., time);
+        hud.action("music:search-tag:" + item["kind"].toString());
+        hud.draw(pageFrame, 520., time + .1);
+        const int index = MusicData::indexOfId(music.lists[0], item["id"].toString());
+        const auto action = QStringLiteral("music:result:0:%1").arg(index);
+        if (!hasAction(hud.hits, action)) {
+            qCritical() << "Portrait search did not expose its collection result" << item;
+            return false;
+        }
+        hud.action(action);
+        if (!hud.closing || music.frame["mode"] != "archive" || !music.archiveViewing() || music.directoryInfo ||
+            !music.directory || music.directory->item["id"] != item["id"] ||
+            !waitFor([&] { return music.libraryItems().at(0).toObject()["id"] == firstTrack["id"]; })) {
+            qCritical() << "Portrait search did not open the collection in the archive" << item;
+            return false;
+        }
+        hud.draw(frame, 520., time + .5);
+        if (!hud.modal.isEmpty() || !hasAction(hud.hits, "archive:overview:open") ||
+            hud.state()["archiveName"] != item["title"] || music.player.current != playing ||
+            music.player.queue.items() != queue) {
+            qCritical() << "Portrait navigation did not show the archive or preserve playback" << item;
+            return false;
+        }
+        return true;
+    };
+    hud.openModal("search");
+    if (!checkPortraitCollection(playlist, first, 14.)) {
+        return false;
+    }
+    hud.openModal("search");
+    hud.setQuery("Spotlight", true);
+    if (!waitFor([&] { return !music.searchLoading; }) || !checkPortraitCollection(album, last, 15.)) {
+        return false;
+    }
     return true;
 }
 

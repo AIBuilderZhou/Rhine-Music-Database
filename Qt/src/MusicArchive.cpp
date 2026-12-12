@@ -178,8 +178,9 @@ QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
             if (total < 0 && folder && entry->loaded && (entry->lane <= 0 || !hasMore[entry->lane])) {
                 total = int(std::max(folder->ids.size(), folder->songs.size()));
             }
+            const bool searchSnapshot = key == SearchKey && item["virtual"].toBool();
             result.append(ArchiveColumn{key, item["title"].toString(),
-                                        key == SearchKey ? QStringLiteral("search") : item["kind"].toString(),
+                                        searchSnapshot ? QStringLiteral("search") : item["kind"].toString(),
                                         subtitle, position, folder ? folder->index : 0,
                                         folder ? folder->orderedSongs() : QJsonArray{},
                                         (!entry->loaded && entry->loading) ||
@@ -1605,6 +1606,13 @@ bool MusicLibrary::archiveHasReturn() const {
 
 bool MusicLibrary::openArchiveCollection(QJsonObject item, bool play, bool fromDiscovery) {
     return openArchiveCollectionColumn(std::move(item), play, fromDiscovery ? DiscoverKey : QString{});
+}
+
+bool MusicLibrary::openSearchCollection(QJsonObject item) {
+    if (item["kind"] != "album" && item["kind"] != "playlist") {
+        return false;
+    }
+    return openArchiveCollectionColumn(std::move(item), false, SearchKey);
 }
 
 bool MusicLibrary::openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId) {

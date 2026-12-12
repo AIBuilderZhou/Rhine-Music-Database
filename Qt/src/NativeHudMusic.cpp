@@ -280,8 +280,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             suspendLyricsControls();
             m_lyricsBrowse.reset();
         }
-        if (aggregateSearch && selected["kind"] != "song") {
-            music.enterDirectory(selected);
+        if (aggregateSearch) {
+            if (!compactSearchOpen() || !music.openSearchCollection(selected)) {
+                music.enterDirectory(selected);
+            }
         } else {
             music.selectResult(index, lane);
         }
