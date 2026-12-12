@@ -1369,7 +1369,7 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
 #ifdef Q_OS_WIN
     if (m_window && m_window != window) {
-        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowState);
     }
     delete m_fullscreenShortcut.data();
 #endif
@@ -1390,10 +1390,10 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
         m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
         m_fullscreenShortcut->setAutoRepeat(false);
         connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
-        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowState,
                 Qt::UniqueConnection);
-        syncWindowCorners();
     }
+    syncWindowState();
 #endif
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     disconnect(m_playerScreenChanged);
@@ -1446,10 +1446,15 @@ bool Engine::nativeFullscreenRequested() const {
     return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
 }
 
-void Engine::syncWindowCorners() {
+void Engine::syncWindowState() {
+    const bool fullscreen = nativeFullscreenRequested();
+    if (app->hud.escapeExitsFullscreen != fullscreen) {
+        app->hud.escapeExitsFullscreen = fullscreen;
+        wake(WakeSource::HudInput);
+    }
     if (m_window) {
         const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
-        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+        setWindowsRoundedCorners(m_window, !fullscreen && !maximized);
     }
 }
 #endif
@@ -1560,12 +1565,14 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
         break;
     case Qt::Key_Escape:
 #ifdef Q_OS_WIN
+        // 首次按下可能已经退出全屏，后续连发不能再触发页面返回。
+        if (modifiers == Qt::NoModifier && autoRepeat) {
+            return true;
+        }
         // 输入框自行处理 Esc，浮层、查看器和资料库概览也保留原来的返回行为。
         if (modifiers == Qt::NoModifier && nativeFullscreenRequested() && app->hud.modal.isEmpty() &&
             !scene.viewerOpen() && !m_archiveOverview) {
-            if (!autoRepeat) {
-                toggleFullscreen();
-            }
+            toggleFullscreen();
             return true;
         }
 #endif

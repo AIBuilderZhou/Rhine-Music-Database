@@ -1303,6 +1303,11 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             ensureOverlayFocus(overlay);
             QCoreApplication::sendEvent(overlay, event);
             break;
+#ifdef Q_OS_WIN
+        // 跨屏时原生窗口收到 Enter/Leave，离屏窗口需据此更新全屏标题栏的悬停状态。
+        case QEvent::Enter:
+        case QEvent::Leave:
+#endif
         case QEvent::KeyRelease:
             QCoreApplication::sendEvent(overlay, event);
             break;

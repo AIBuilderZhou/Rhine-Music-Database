@@ -1512,7 +1512,8 @@ void NativeHud::container(double width, double opacity) {
     }
     save();
     alpha(opacity);
-    button("← 返回曲目资料库   ESC", layout.left + 19, 211, sideWidth, 54, "music:directory", 20, "demibold");
+    button(escapeExitsFullscreen ? "← 返回曲目资料库" : "← 返回曲目资料库   ESC", layout.left + 19, 211,
+           sideWidth, 54, "music:directory", 20, "demibold");
     if (!card.returnToPlayback.action.isEmpty()) {
         button(card.returnToPlayback.label, layout.x, 211, 252, 54, card.returnToPlayback.action, 16);
     }

@@ -624,7 +624,7 @@ class Engine : public QObject {
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
-    void syncWindowCorners();
+    void syncWindowState();
     std::optional<bool> m_fullscreenTarget;
     QPointer<QShortcut> m_fullscreenShortcut;
 #endif

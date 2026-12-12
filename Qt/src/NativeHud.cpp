@@ -1786,9 +1786,11 @@ constexpr double shortcutGuideKeyHeight = 23.;
 void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     const double guideScale = textScale();
     const double rowHeight = 32. * guideScale;
-    const QString returnLabel = QStringLiteral("返回正在播放的列表");
+    const bool showEscape = escapeExitsFullscreen || canReturnToPlaying;
+    const QString escapeLabel = escapeExitsFullscreen ? QStringLiteral("退出全屏")
+                                                      : QStringLiteral("返回正在播放的列表");
     double labelWidth = std::max(m_glyphs->width("切换歌单 / 专辑", 15., "demibold"),
-                                 m_glyphs->width(returnLabel, 15., "demibold"));
+                                 m_glyphs->width(escapeLabel, 15., "demibold"));
     QList<QPair<QString, QString>> playBindings;
     if (shortcuts) {
         static const QList<QPair<QString, QString>> playActions{
@@ -1815,7 +1817,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
         }
     }
     const double keyX = 60. + labelWidth + 18.;
-    const int lastRow = 4 + int(playBindings.size()) + (canReturnToPlaying ? 1 : 0);
+    const int lastRow = 4 + int(playBindings.size()) + (showEscape ? 1 : 0);
     const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
@@ -1837,8 +1839,8 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     for (const auto &[label, binding] : playBindings) {
         row(playRow++, label, {binding});
     }
-    if (canReturnToPlaying) {
-        row(playRow, returnLabel, {"Esc"});
+    if (showEscape) {
+        row(playRow, escapeLabel, {"Esc"});
     }
     archiveTutorialClose(guideRight + 8. * guideScale, firstRowY);
 }

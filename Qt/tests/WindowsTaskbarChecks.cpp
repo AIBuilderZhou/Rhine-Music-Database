@@ -1,6 +1,7 @@
 #include "WindowsTaskbar.h"
 #include "AppIdentity.h"
 #include "Engine.h"
+#include "MusicData.h"
 #include "WindowsWindowSize.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -11,6 +12,7 @@
 #include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
+#include <algorithm>
 #include <dwmapi.h>
 #include <functional>
 #include <vector>
@@ -499,12 +501,41 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                      reinterpret_cast<HWND>(window.winId()) == hwnd;
           }),
           "switching displays preserves fullscreen and the native handle, including a single-screen no-op");
-    engine.toggleFullscreen();
+    // 让 Esc 在还原窗口后有可执行的资料库操作，验证一次长按只会退出全屏。
+    auto &music = engine.app->music;
+    auto &hud = engine.app->hud;
+    music.refreshArchive();
+    auto playing = MusicData::item("song", "51", "Playing");
+    auto browsing = MusicData::item("song", "52", "Browsing");
+    playing["provider"] = music.provider;
+    browsing["provider"] = music.provider;
+    check(music.openArchiveSnapshot("Playing collection", {playing}, playing, true, true) &&
+              music.openArchiveSnapshot("Other collection", {browsing}, browsing, false),
+          "archive has a separate playback source");
+    const auto guideShows = [&](const QString &label) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+            const auto cmd = value.toArray();
+            return cmd[0] == "text" && cmd[1] == label;
+        });
+    };
+    const QJsonObject archive{{"mode", "archive"}, {"selected", 0}, {"detail", 1}};
+    hud.draw(archive, 1920, 10.);
+    check(guideShows("Esc") && guideShows("退出全屏") && !guideShows("返回正在播放的列表"),
+          "the fullscreen archive guide shows the active Escape action");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {});
     check(waitFor([&] {
               return window.visibility() == QWindow::Windowed && window.screen() == target &&
                      target->availableGeometry().contains(window.geometry().center());
           }),
           "exiting fullscreen keeps the window on the target display");
+    hud.draw(archive, 1920, 10.5);
+    check(guideShows("Esc") && guideShows("返回正在播放的列表") && !guideShows("退出全屏"),
+          "the windowed archive guide restores the return shortcut");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {}, true);
+    check(music.current["id"] == browsing["id"], "holding Escape does not leave the browsing collection");
+    engine.keyEvent(Qt::Key_Escape, Qt::NoModifier, {});
+    check(music.archiveSelectionIsPlaybackSource() && music.current["id"] == playing["id"],
+          "a fresh Escape returns to the playback source");
     const auto handle = window.winId();
     window.hide();
     window.show();
