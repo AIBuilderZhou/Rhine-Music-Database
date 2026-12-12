@@ -17,7 +17,7 @@ int wrap(int value, int count) {
 }
 
 void keepTrackTranslation(QJsonObject &track, const QJsonObject &previous) {
-    if (track["kind"] == "song" && track["translatedTitle"].toString().isEmpty() &&
+    if (track.value("kind") == "song" && track.value("translatedTitle").toString().isEmpty() &&
         !previous["translatedTitle"].toString().isEmpty()) {
         track["translatedTitle"] = previous["translatedTitle"];
     }
